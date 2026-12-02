@@ -17,7 +17,6 @@ dist-ssr
 !.vscode/extensions.json
 *.sw?
 mcp.config.json
-CLAUDE.md
 DOGFOOD.md
 PRODUCT_MAP.md
 TOPOLOGY_DIAGNOSTICS.md
