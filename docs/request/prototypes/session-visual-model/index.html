@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>原型 · 会话在画布上的视觉模型（Frame 分区）</title>
+<link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <!-- PROTOTYPE, throwaway: docs/request/prototypes/session-visual-model/
+       选定方案：一个 session 一个 Frame 分区，分区内是原生轮次链。
+       B/C 只保留为已否决的 v2 结构对照（?variant=B|C，默认 A）。 -->
+
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark">TD</span>
+      <span>Agent 研究台</span>
+      <span class="topbar-sep">/</span>
+      <span class="topbar-muted">画布</span>
+    </div>
+    <div class="topbar-right">
+      <button class="ghost-btn" id="importBtn" title="模拟：从侧边栏导入会话">
+        <span class="icon">⇥</span> 从侧边栏导入
+      </button>
+      <button class="ghost-btn" id="newSessionBtn">＋ 新建会话</button>
+      <span class="zoom-group" role="group" aria-label="语义缩放">
+        <button class="zoom-btn is-on" data-zoom="work">工作层</button>
+        <button class="zoom-btn" data-zoom="map">地图层</button>
+      </span>
+    </div>
+  </header>
+
+  <div class="shell">
+    <aside class="sidebar">
+      <div class="sidebar-head">
+        <span>会话</span>
+        <button class="icon-btn" title="筛选">⌕</button>
+      </div>
+      <div class="sidebar-hint">来自 Claude Code 的本地会话 · 只读浏览</div>
+      <div class="sidebar-list" id="sidebarList"></div>
+      <div class="sidebar-foot">
+        <span class="dot dot-idle"></span> 侧边栏会话由运行器持有
+      </div>
+    </aside>
+
+    <main class="stage" id="stage">
+      <div class="canvas-tools">
+        <span class="canvas-title">会话与对话，同一张画布</span>
+        <span class="canvas-sub" id="canvasSub">工作层 · 细节可见</span>
+        <div class="legend">
+          <span><i class="lg lg-cont"></i>续接 / 分支（实线）</span>
+          <span><i class="lg lg-cross"></i>引用（虚线 · 语义见 #4）</span>
+        </div>
+      </div>
+      <div class="variant-banner" id="variantBanner" hidden></div>
+      <div class="world-wrap" id="worldWrap">
+        <div class="world" id="world"><!-- rendered by app.js --></div>
+      </div>
+    </main>
+  </div>
+
+  <!-- SVG defs for edge markers, shared by all variants -->
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <defs>
+      <marker id="arrow-cont" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+        <path d="M0,0 L10,5 L0,10 z" fill="#6B5CE7"></path>
+      </marker>
+      <marker id="arrow-cross" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+        <path d="M0,0 L10,5 L0,10 z" fill="#968C77"></path>
+      </marker>
+    </defs>
+  </svg>
+
+  <!-- Floating variant switcher (prototype chrome, not part of the design) -->
+  <div class="protobar" role="toolbar" aria-label="原型变体切换">
+    <button id="prevVariant" class="proto-arrow" aria-label="上一个变体">←</button>
+    <div class="proto-label">
+      <span id="variantKey">A</span>
+      <span class="proto-name" id="variantName">Frame 分区（选定）</span>
+    </div>
+    <button id="nextVariant" class="proto-arrow" aria-label="下一个变体">→</button>
+    <span class="proto-tag">PROTOTYPE</span>
+  </div>
+
+  <div class="import-pop" id="importPop" hidden>
+    <div class="import-head">从侧边栏导入</div>
+    <div class="import-body" id="importBody"></div>
+    <div class="import-foot">导入后以 live 会话出现；分区头部可原地「转为 compiled context」，节点随之变成普通画布节点。</div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
