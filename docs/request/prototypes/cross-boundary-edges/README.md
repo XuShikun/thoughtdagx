@@ -6,15 +6,16 @@
 
 ## 0. 一句话结论
 
-**同一上下文内用实线；任何跨上下文边都用普通虚线。**
+**同一上下文内用实线；agent session 与画布 compiled-context 节点之间的任何边都用普通虚线。**
 注入不是一种新的线型，而是“画布节点 → session 待输入轮”的跨边界虚线；
 没有注入按钮、没有 composer、没有独立的“发送注入”。连线即注入，session 自己的下一次发送就是提交，提交后源节点与边一起冻结。
+分支是 session 级血缘（新 session，不携带画布 compiled context），沿用 #3 的实线，不属于这里说的跨边界。
 
 ## 1. 本 issue（#4）决定了什么
 
 | 决定 | 结论 |
 | --- | --- |
-| 边语法 | 实线 = 同一上下文管理机制内的续接/分支；虚线 = 跨上下文。不新增第三种笔画、颜色或端口形状。 |
+| 边语法 | 实线 = session 级结构关系（续接/分支）；虚线 = agent session 与画布 compiled-context 之间的引用/注入。不新增第三种笔画、颜色或端口形状。 |
 | 引用 | session 轮 → 画布对话节点，普通虚线，只读；默认摘要引用，可选全文；工具调用默认不进入引用块。 |
 | 注入 | 画布节点/材料 → session 的 pending turn，普通虚线；方向指向待输入轮，不进入“合并序号”。 |
 | 注入入口 | 没有注入按钮。画线或 `@` 提及即注入；pending turn 的上下文行显示“将发送 N tokens · M 项”，点开是只读载荷预览。 |
@@ -30,7 +31,7 @@
 | Issue | 决策 / 待定边界 | 对 #4 的约束 |
 | --- | --- | --- |
 | [产品语义基线（Q1–Q13）](https://github.com/XuShikun/thoughtdagx/issues/2) | 一张画布 + session 一等分组；session 级 provider、创建时锁定；执行层换 Claude Agent SDK；双向导入；单会话旁路；对话分支与文件回退解耦；显式新建会话。 | 注入只发生在“画布 compiled-context 节点/材料”与“session 轮次”之间，不引入第二套执行模型。 |
-| [原型：会话在画布上的视觉模型（frame vs spine）](https://github.com/XuShikun/thoughtdagx/issues/3) | 选定 Frame 分区；一个 session 一个分区，分区内是原生轮次链；分支 = 新 session + 实线、无继承前缀；agent/普通节点仅样式区分；转换 session 级、原地、保留 frame 与轮次链。 | session 身份由 frame 承担；跨 frame 的边一律虚线；#3 明确把“注入边”留给 #4，本 issue 现在把它定为普通虚线。 |
+| [原型：会话在画布上的视觉模型（frame vs spine）](https://github.com/XuShikun/thoughtdagx/issues/3) | 选定 Frame 分区；一个 session 一个分区，分区内是原生轮次链；分支 = 新 session + 实线、无继承前缀；agent/普通节点仅样式区分；转换 session 级、原地、保留 frame 与轮次链。 | session 身份由 frame 承担；跨 frame 的上下文边（引用/注入）一律虚线，分支边仍按 #3 为实线；#3 明确把“注入边”留给 #4，本 issue 现在把它定为普通虚线。 |
 | [Grilling：注入载荷格式（对话/材料/文件，@path 指针）](https://github.com/XuShikun/thoughtdagx/issues/14) | 载荷模板、来源标注、拼接顺序、token 预算、截断/去重、敏感路径、root vs continuing 的格式一致性。 | #4 只定“怎么显示、怎么冻结、怎么触发”，不写死序列化细节；`@path` 只是指针，不再附加“你可以读这些文件”的提示词。 |
 | [Grilling：SessionProvider 抽象与运行时所有权](https://github.com/XuShikun/thoughtdagx/issues/5) | DSH 持有 session 写权；外部 provider 走 preset + LLM adapter；画布是客户端；每 session 串行队列；fork/rewind/cancel 接口。 | 运行时必须把跨边界入边排除在“唯一入边 = 续接”的判断之外；continuing 时也要发送 staged context；子 agent 执行归 provider。 |
 | [Grilling：画布数据模型与持久化（投影/账本/恢复）](https://github.com/XuShikun/thoughtdagx/issues/10) | session 轮次是投影还是副本；注册表/账本；重启恢复；删除/解绑保留；undo/redo 边界。 | 需要存：冻结标记（源节点 + 边）、注入边的目标轮、子 agent 运行记录（fork session id、fork point、结果、工具足迹）。 |
