@@ -1,0 +1,203 @@
+{
+  "plain_source": {
+    "id": "ab3d71ef-cb40-4426-822a-7ea1b2df390e",
+    "rows": {
+      "rows": 40,
+      "messages": [
+        {
+          "type": "user",
+          "uuid": "562d12e2-1849-46c6-bb0c-1ee0999349b6",
+          "parentUuid": null,
+          "text": "Reply with exactly: one"
+        },
+        {
+          "type": "assistant",
+          "uuid": "127c97b2-4158-400e-947e-edb47d4172d0",
+          "parentUuid": "a465622e-1a87-4349-a879-de58df42cbcd",
+          "text": "one"
+        },
+        {
+          "type": "user",
+          "uuid": "63a15c4c-4179-44ae-9d32-9af0b060fc20",
+          "parentUuid": "6e62a8ff-5e8f-40aa-9821-5145c290555b",
+          "text": "Reply with exactly: two"
+        },
+        {
+          "type": "assistant",
+          "uuid": "a16297ed-239c-4503-8fec-120986678ff4",
+          "parentUuid": "63a15c4c-4179-44ae-9d32-9af0b060fc20",
+          "text": "two"
+        },
+        {
+          "type": "user",
+          "uuid": "56150dbb-37c1-44a5-b8d0-94cffc7a5d0b",
+          "parentUuid": "a16297ed-239c-4503-8fec-120986678ff4",
+          "text": "Reply with exactly: three"
+        },
+        {
+          "type": "assistant",
+          "uuid": "9d7b7b1d-802d-41bc-87fa-cd6192842a4b",
+          "parentUuid": "56150dbb-37c1-44a5-b8d0-94cffc7a5d0b"
+        },
+        {
+          "type": "assistant",
+          "uuid": "7809ed58-9529-4b92-b088-d87aae3d8ef8",
+          "parentUuid": "9d7b7b1d-802d-41bc-87fa-cd6192842a4b",
+          "text": "three"
+        }
+      ]
+    }
+  },
+  "first_fork": {
+    "id": "41546955-0215-4675-b3c6-e90fc1f09633",
+    "rows": {
+      "rows": 40,
+      "messages": [
+        {
+          "type": "user",
+          "uuid": "562d12e2-1849-46c6-bb0c-1ee0999349b6",
+          "parentUuid": null,
+          "text": "Reply with exactly: one"
+        },
+        {
+          "type": "assistant",
+          "uuid": "127c97b2-4158-400e-947e-edb47d4172d0",
+          "parentUuid": "a465622e-1a87-4349-a879-de58df42cbcd",
+          "text": "one"
+        },
+        {
+          "type": "user",
+          "uuid": "63a15c4c-4179-44ae-9d32-9af0b060fc20",
+          "parentUuid": "6e62a8ff-5e8f-40aa-9821-5145c290555b",
+          "text": "Reply with exactly: two"
+        },
+        {
+          "type": "assistant",
+          "uuid": "a16297ed-239c-4503-8fec-120986678ff4",
+          "parentUuid": "63a15c4c-4179-44ae-9d32-9af0b060fc20",
+          "text": "two"
+        },
+        {
+          "type": "user",
+          "uuid": "b7bacf4d-3a88-4e57-8d77-58bb5f3d6f10",
+          "parentUuid": "a16297ed-239c-4503-8fec-120986678ff4",
+          "text": "Reply with exactly: next"
+        },
+        {
+          "type": "assistant",
+          "uuid": "76db1266-9620-43d2-8673-71734541be0f",
+          "parentUuid": "b7bacf4d-3a88-4e57-8d77-58bb5f3d6f10"
+        },
+        {
+          "type": "assistant",
+          "uuid": "f9575e8a-09e6-4a62-9afc-4aac1c787dbe",
+          "parentUuid": "76db1266-9620-43d2-8673-71734541be0f",
+          "text": "next"
+        }
+      ]
+    }
+  },
+  "first_fork_points": {
+    "Reply with exactly: one": {
+      "uuid": "562d12e2-1849-46c6-bb0c-1ee0999349b6",
+      "assistant": "127c97b2-4158-400e-947e-edb47d4172d0"
+    },
+    "Reply with exactly: two": {
+      "uuid": "63a15c4c-4179-44ae-9d32-9af0b060fc20",
+      "assistant": "a16297ed-239c-4503-8fec-120986678ff4"
+    },
+    "Reply with exactly: next": {
+      "uuid": "b7bacf4d-3a88-4e57-8d77-58bb5f3d6f10",
+      "assistant": "f9575e8a-09e6-4a62-9afc-4aac1c787dbe"
+    }
+  },
+  "fork_point": "a16297ed-239c-4503-8fec-120986678ff4",
+  "second_fork": {
+    "id": "0114af9f-53fd-49a2-a150-46ab193acb6c",
+    "result": "second-fork",
+    "rows": {
+      "rows": 40,
+      "messages": [
+        {
+          "type": "user",
+          "uuid": "562d12e2-1849-46c6-bb0c-1ee0999349b6",
+          "parentUuid": null,
+          "text": "Reply with exactly: one"
+        },
+        {
+          "type": "assistant",
+          "uuid": "127c97b2-4158-400e-947e-edb47d4172d0",
+          "parentUuid": "a465622e-1a87-4349-a879-de58df42cbcd",
+          "text": "one"
+        },
+        {
+          "type": "user",
+          "uuid": "63a15c4c-4179-44ae-9d32-9af0b060fc20",
+          "parentUuid": "6e62a8ff-5e8f-40aa-9821-5145c290555b",
+          "text": "Reply with exactly: two"
+        },
+        {
+          "type": "assistant",
+          "uuid": "a16297ed-239c-4503-8fec-120986678ff4",
+          "parentUuid": "63a15c4c-4179-44ae-9d32-9af0b060fc20",
+          "text": "two"
+        },
+        {
+          "type": "user",
+          "uuid": "ecff9007-7fea-4d6b-9270-5479d1e00b6f",
+          "parentUuid": "a16297ed-239c-4503-8fec-120986678ff4",
+          "text": "Reply with exactly: second-fork"
+        },
+        {
+          "type": "assistant",
+          "uuid": "1614f093-7414-48e8-8222-f19720cb337e",
+          "parentUuid": "ecff9007-7fea-4d6b-9270-5479d1e00b6f"
+        },
+        {
+          "type": "assistant",
+          "uuid": "e7cd8d9c-2f9f-4a90-a2c6-3d6d5bfe783c",
+          "parentUuid": "1614f093-7414-48e8-8222-f19720cb337e",
+          "text": "second-fork"
+        }
+      ]
+    }
+  },
+  "standalone_fork_at_assistant": {
+    "id": "c31c6af7-cc44-4478-a85b-0d5bc49e8fda",
+    "rows": {
+      "rows": 15,
+      "messages": [
+        {
+          "type": "user",
+          "uuid": "69f47574-93cc-4af2-902a-4e6790aa6bc7",
+          "parentUuid": null,
+          "text": "Reply with exactly: one",
+          "forkedFrom": {
+            "sessionId": "ab3d71ef-cb40-4426-822a-7ea1b2df390e",
+            "messageUuid": "562d12e2-1849-46c6-bb0c-1ee0999349b6"
+          }
+        },
+        {
+          "type": "assistant",
+          "uuid": "992f62d7-8485-4999-af54-2d27e8f85cc9",
+          "parentUuid": "0f5306aa-f114-4c2d-8c42-5bda5c706073",
+          "text": "one",
+          "forkedFrom": {
+            "sessionId": "ab3d71ef-cb40-4426-822a-7ea1b2df390e",
+            "messageUuid": "127c97b2-4158-400e-947e-edb47d4172d0"
+          }
+        },
+        {
+          "type": "user",
+          "uuid": "21f2ab82-5c20-4a31-a090-f06ef7ae8815",
+          "parentUuid": "57e7b514-1da3-464d-9025-ea9e7bfeca4f",
+          "text": "Reply with exactly: two",
+          "forkedFrom": {
+            "sessionId": "ab3d71ef-cb40-4426-822a-7ea1b2df390e",
+            "messageUuid": "63a15c4c-4179-44ae-9d32-9af0b060fc20"
+          }
+        }
+      ]
+    }
+  }
+}

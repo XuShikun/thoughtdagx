@@ -1,0 +1,127 @@
+{
+  "before_turn": {
+    "t": 0,
+    "exists": false
+  },
+  "turn": {
+    "uuid": "565fa746-cb36-433c-8939-d95b39144e70",
+    "ms": 9519,
+    "subtype": "success",
+    "user_message_uuid": "565fa746-cb36-433c-8939-d95b39144e70",
+    "result_len": 3091
+  },
+  "after_turn": {
+    "t": 9518,
+    "exists": true,
+    "bytes": 134407,
+    "rows": 26,
+    "lastLineParses": true,
+    "lastLineBytes": 82
+  },
+  "midTurnRead": {
+    "t": 3051,
+    "count": 1,
+    "lastRoles": [
+      "user"
+    ],
+    "lastText": "Write a 600-word story about a lighthous"
+  },
+  "sampleCount": 63,
+  "firstExisting": {
+    "t": 1366,
+    "exists": true,
+    "bytes": 25220,
+    "rows": 14,
+    "lastLineParses": true,
+    "lastLineBytes": 439
+  },
+  "maxBytes": 73328,
+  "sampleEvery10th": [
+    {
+      "t": 151,
+      "exists": false
+    },
+    {
+      "t": 1667,
+      "exists": true,
+      "bytes": 73221,
+      "rows": 20,
+      "lastLineParses": true,
+      "lastLineBytes": 82
+    },
+    {
+      "t": 3176,
+      "exists": true,
+      "bytes": 73328,
+      "rows": 21,
+      "lastLineParses": true,
+      "lastLineBytes": 106
+    },
+    {
+      "t": 4683,
+      "exists": true,
+      "bytes": 73328,
+      "rows": 21,
+      "lastLineParses": true,
+      "lastLineBytes": 106
+    },
+    {
+      "t": 6184,
+      "exists": true,
+      "bytes": 73328,
+      "rows": 21,
+      "lastLineParses": true,
+      "lastLineBytes": 106
+    },
+    {
+      "t": 7687,
+      "exists": true,
+      "bytes": 73328,
+      "rows": 21,
+      "lastLineParses": true,
+      "lastLineBytes": 106
+    },
+    {
+      "t": 9193,
+      "exists": true,
+      "bytes": 73328,
+      "rows": 21,
+      "lastLineParses": true,
+      "lastLineBytes": 106
+    }
+  ],
+  "secondTurnSamples": [
+    {
+      "t": 101,
+      "exists": true,
+      "bytes": 134407,
+      "rows": 26,
+      "lastLineParses": true,
+      "lastLineBytes": 82
+    },
+    {
+      "t": 601,
+      "exists": true,
+      "bytes": 136922,
+      "rows": 31,
+      "lastLineParses": true,
+      "lastLineBytes": 1232
+    },
+    {
+      "t": 1102,
+      "exists": true,
+      "bytes": 136922,
+      "rows": 31,
+      "lastLineParses": true,
+      "lastLineBytes": 1232
+    },
+    {
+      "t": 1605,
+      "exists": true,
+      "bytes": 136922,
+      "rows": 31,
+      "lastLineParses": true,
+      "lastLineBytes": 1232
+    }
+  ]
+}

@@ -1,0 +1,661 @@
+{
+  "samples": [
+    {
+      "t": 151,
+      "exists": false
+    },
+    {
+      "t": 301,
+      "exists": false
+    },
+    {
+      "t": 453,
+      "exists": false
+    },
+    {
+      "t": 602,
+      "exists": false
+    },
+    {
+      "t": 753,
+      "exists": false
+    },
+    {
+      "t": 906,
+      "exists": false
+    },
+    {
+      "t": 1057,
+      "exists": false
+    },
+    {
+      "t": 1208,
+      "exists": false
+    },
+    {
+      "t": 1366,
+      "exists": true,
+      "bytes": 25220,
+      "rows": 14,
+      "lastLineParses": true,
+      "lastLineBytes": 439
+    },
+    {
+      "t": 1516,
+      "exists": true,
+      "bytes": 25220,
+      "rows": 14,
+      "lastLineParses": true,
+      "lastLineBytes": 439
+    },
+    {
+      "t": 1667,
+      "exists": true,
+      "bytes": 73221,
+      "rows": 20,
+      "lastLineParses": true,
+      "lastLineBytes": 82
+    },
+    {
+      "t": 1816,
+      "exists": true,
+      "bytes": 73221,
+      "rows": 20,
+      "lastLineParses": true,
+      "lastLineBytes": 82
+    },
+    {
+      "t": 1967,
+      "exists": true,
+      "bytes": 73221,
+      "rows": 20,
+      "lastLineParses": true,
+      "lastLineBytes": 82
+    },
+    {
+      "t": 2120,
+      "exists": true,
+      "bytes": 73221,
+      "rows": 20,
+      "lastLineParses": true,
+      "lastLineBytes": 82
+    },
+    {
+      "t": 2271,
+      "exists": true,
+      "bytes": 73221,
+      "rows": 20,
+      "lastLineParses": true,
+      "lastLineBytes": 82
+    },
+    {
+      "t": 2421,
+      "exists": true,
+      "bytes": 73221,
+      "rows": 20,
+      "lastLineParses": true,
+      "lastLineBytes": 82
+    },
+    {
+      "t": 2571,
+      "exists": true,
+      "bytes": 73221,
+      "rows": 20,
+      "lastLineParses": true,
+      "lastLineBytes": 82
+    },
+    {
+      "t": 2722,
+      "exists": true,
+      "bytes": 73221,
+      "rows": 20,
+      "lastLineParses": true,
+      "lastLineBytes": 82
+    },
+    {
+      "t": 2873,
+      "exists": true,
+      "bytes": 73221,
+      "rows": 20,
+      "lastLineParses": true,
+      "lastLineBytes": 82
+    },
+    {
+      "t": 3024,
+      "exists": true,
+      "bytes": 73328,
+      "rows": 21,
+      "lastLineParses": true,
+      "lastLineBytes": 106
+    },
+    {
+      "t": 3176,
+      "exists": true,
+      "bytes": 73328,
+      "rows": 21,
+      "lastLineParses": true,
+      "lastLineBytes": 106
+    },
+    {
+      "t": 3325,
+      "exists": true,
+      "bytes": 73328,
+      "rows": 21,
+      "lastLineParses": true,
+      "lastLineBytes": 106
+    },
+    {
+      "t": 3476,
+      "exists": true,
+      "bytes": 73328,
+      "rows": 21,
+      "lastLineParses": true,
+      "lastLineBytes": 106
+    },
+    {
+      "t": 3626,
+      "exists": true,
+      "bytes": 73328,
+      "rows": 21,
+      "lastLineParses": true,
+      "lastLineBytes": 106
+    },
+    {
+      "t": 3776,
+      "exists": true,
+      "bytes": 73328,
+      "rows": 21,
+      "lastLineParses": true,
+      "lastLineBytes": 106
+    },
+    {
+      "t": 3928,
+      "exists": true,
+      "bytes": 73328,
+      "rows": 21,
+      "lastLineParses": true,
+      "lastLineBytes": 106
+    },
+    {
+      "t": 4079,
+      "exists": true,
+      "bytes": 73328,
+      "rows": 21,
+      "lastLineParses": true,
+      "lastLineBytes": 106
+    },
+    {
+      "t": 4229,
+      "exists": true,
+      "bytes": 73328,
+      "rows": 21,
+      "lastLineParses": true,
+      "lastLineBytes": 106
+    },
+    {
+      "t": 4380,
+      "exists": true,
+      "bytes": 73328,
+      "rows": 21,
+      "lastLineParses": true,
+      "lastLineBytes": 106
+    },
+    {
+      "t": 4533,
+      "exists": true,
+      "bytes": 73328,
+      "rows": 21,
+      "lastLineParses": true,
+      "lastLineBytes": 106
+    },
+    {
+      "t": 4683,
+      "exists": true,
+      "bytes": 73328,
+      "rows": 21,
+      "lastLineParses": true,
+      "lastLineBytes": 106
+    },
+    {
+      "t": 4834,
+      "exists": true,
+      "bytes": 73328,
+      "rows": 21,
+      "lastLineParses": true,
+      "lastLineBytes": 106
+    },
+    {
+      "t": 4983,
+      "exists": true,
+      "bytes": 73328,
+      "rows": 21,
+      "lastLineParses": true,
+      "lastLineBytes": 106
+    },
+    {
+      "t": 5133,
+      "exists": true,
+      "bytes": 73328,
+      "rows": 21,
+      "lastLineParses": true,
+      "lastLineBytes": 106
+    },
+    {
+      "t": 5284,
+      "exists": true,
+      "bytes": 73328,
+      "rows": 21,
+      "lastLineParses": true,
+      "lastLineBytes": 106
+    },
+    {
+      "t": 5433,
+      "exists": true,
+      "bytes": 73328,
+      "rows": 21,
+      "lastLineParses": true,
+      "lastLineBytes": 106
+    },
+    {
+      "t": 5584,
+      "exists": true,
+      "bytes": 73328,
+      "rows": 21,
+      "lastLineParses": true,
+      "lastLineBytes": 106
+    },
+    {
+      "t": 5733,
+      "exists": true,
+      "bytes": 73328,
+      "rows": 21,
+      "lastLineParses": true,
+      "lastLineBytes": 106
+    },
+    {
+      "t": 5889,
+      "exists": true,
+      "bytes": 73328,
+      "rows": 21,
+      "lastLineParses": true,
+      "lastLineBytes": 106
+    },
+    {
+      "t": 6034,
+      "exists": true,
+      "bytes": 73328,
+      "rows": 21,
+      "lastLineParses": true,
+      "lastLineBytes": 106
+    },
+    {
+      "t": 6184,
+      "exists": true,
+      "bytes": 73328,
+      "rows": 21,
+      "lastLineParses": true,
+      "lastLineBytes": 106
+    },
+    {
+      "t": 6334,
+      "exists": true,
+      "bytes": 73328,
+      "rows": 21,
+      "lastLineParses": true,
+      "lastLineBytes": 106
+    },
+    {
+      "t": 6485,
+      "exists": true,
+      "bytes": 73328,
+      "rows": 21,
+      "lastLineParses": true,
+      "lastLineBytes": 106
+    },
+    {
+      "t": 6636,
+      "exists": true,
+      "bytes": 73328,
+      "rows": 21,
+      "lastLineParses": true,
+      "lastLineBytes": 106
+    },
+    {
+      "t": 6786,
+      "exists": true,
+      "bytes": 73328,
+      "rows": 21,
+      "lastLineParses": true,
+      "lastLineBytes": 106
+    },
+    {
+      "t": 6937,
+      "exists": true,
+      "bytes": 73328,
+      "rows": 21,
+      "lastLineParses": true,
+      "lastLineBytes": 106
+    },
+    {
+      "t": 7086,
+      "exists": true,
+      "bytes": 73328,
+      "rows": 21,
+      "lastLineParses": true,
+      "lastLineBytes": 106
+    },
+    {
+      "t": 7237,
+      "exists": true,
+      "bytes": 73328,
+      "rows": 21,
+      "lastLineParses": true,
+      "lastLineBytes": 106
+    },
+    {
+      "t": 7386,
+      "exists": true,
+      "bytes": 73328,
+      "rows": 21,
+      "lastLineParses": true,
+      "lastLineBytes": 106
+    },
+    {
+      "t": 7537,
+      "exists": true,
+      "bytes": 73328,
+      "rows": 21,
+      "lastLineParses": true,
+      "lastLineBytes": 106
+    },
+    {
+      "t": 7687,
+      "exists": true,
+      "bytes": 73328,
+      "rows": 21,
+      "lastLineParses": true,
+      "lastLineBytes": 106
+    },
+    {
+      "t": 7838,
+      "exists": true,
+      "bytes": 73328,
+      "rows": 21,
+      "lastLineParses": true,
+      "lastLineBytes": 106
+    },
+    {
+      "t": 7989,
+      "exists": true,
+      "bytes": 73328,
+      "rows": 21,
+      "lastLineParses": true,
+      "lastLineBytes": 106
+    },
+    {
+      "t": 8140,
+      "exists": true,
+      "bytes": 73328,
+      "rows": 21,
+      "lastLineParses": true,
+      "lastLineBytes": 106
+    },
+    {
+      "t": 8290,
+      "exists": true,
+      "bytes": 73328,
+      "rows": 21,
+      "lastLineParses": true,
+      "lastLineBytes": 106
+    },
+    {
+      "t": 8441,
+      "exists": true,
+      "bytes": 73328,
+      "rows": 21,
+      "lastLineParses": true,
+      "lastLineBytes": 106
+    },
+    {
+      "t": 8592,
+      "exists": true,
+      "bytes": 73328,
+      "rows": 21,
+      "lastLineParses": true,
+      "lastLineBytes": 106
+    },
+    {
+      "t": 8742,
+      "exists": true,
+      "bytes": 73328,
+      "rows": 21,
+      "lastLineParses": true,
+      "lastLineBytes": 106
+    },
+    {
+      "t": 8892,
+      "exists": true,
+      "bytes": 73328,
+      "rows": 21,
+      "lastLineParses": true,
+      "lastLineBytes": 106
+    },
+    {
+      "t": 9044,
+      "exists": true,
+      "bytes": 73328,
+      "rows": 21,
+      "lastLineParses": true,
+      "lastLineBytes": 106
+    },
+    {
+      "t": 9193,
+      "exists": true,
+      "bytes": 73328,
+      "rows": 21,
+      "lastLineParses": true,
+      "lastLineBytes": 106
+    },
+    {
+      "t": 9344,
+      "exists": true,
+      "bytes": 73328,
+      "rows": 21,
+      "lastLineParses": true,
+      "lastLineBytes": 106
+    },
+    {
+      "t": 9493,
+      "exists": true,
+      "bytes": 73328,
+      "rows": 21,
+      "lastLineParses": true,
+      "lastLineBytes": 106
+    }
+  ],
+  "before_turn": {
+    "t": 0,
+    "exists": false
+  },
+  "turn": {
+    "uuid": "565fa746-cb36-433c-8939-d95b39144e70",
+    "ms": 9519,
+    "subtype": "success",
+    "user_message_uuid": "565fa746-cb36-433c-8939-d95b39144e70",
+    "result_len": 3091
+  },
+  "after_turn": {
+    "t": 9518,
+    "exists": true,
+    "bytes": 134407,
+    "rows": 26,
+    "lastLineParses": true,
+    "lastLineBytes": 82
+  },
+  "midTurnRead": {
+    "t": 3051,
+    "count": 1,
+    "lastRoles": [
+      "user"
+    ],
+    "lastText": "Write a 600-word story about a lighthous"
+  },
+  "firstExistingSample": {
+    "t": 1366,
+    "exists": true,
+    "bytes": 25220,
+    "rows": 14,
+    "lastLineParses": true,
+    "lastLineBytes": 439
+  },
+  "firstAssistantSample": null,
+  "maxBytes": 73328,
+  "bytesAtMid": {
+    "t": 4834,
+    "exists": true,
+    "bytes": 73328,
+    "rows": 21,
+    "lastLineParses": true,
+    "lastLineBytes": 106
+  },
+  "secondTurn": {
+    "samples": [
+      {
+        "t": 101,
+        "exists": true,
+        "bytes": 134407,
+        "rows": 26,
+        "lastLineParses": true,
+        "lastLineBytes": 82
+      },
+      {
+        "t": 201,
+        "exists": true,
+        "bytes": 136922,
+        "rows": 31,
+        "lastLineParses": true,
+        "lastLineBytes": 1232
+      },
+      {
+        "t": 301,
+        "exists": true,
+        "bytes": 136922,
+        "rows": 31,
+        "lastLineParses": true,
+        "lastLineBytes": 1232
+      },
+      {
+        "t": 402,
+        "exists": true,
+        "bytes": 136922,
+        "rows": 31,
+        "lastLineParses": true,
+        "lastLineBytes": 1232
+      },
+      {
+        "t": 501,
+        "exists": true,
+        "bytes": 136922,
+        "rows": 31,
+        "lastLineParses": true,
+        "lastLineBytes": 1232
+      },
+      {
+        "t": 601,
+        "exists": true,
+        "bytes": 136922,
+        "rows": 31,
+        "lastLineParses": true,
+        "lastLineBytes": 1232
+      },
+      {
+        "t": 701,
+        "exists": true,
+        "bytes": 136922,
+        "rows": 31,
+        "lastLineParses": true,
+        "lastLineBytes": 1232
+      },
+      {
+        "t": 801,
+        "exists": true,
+        "bytes": 136922,
+        "rows": 31,
+        "lastLineParses": true,
+        "lastLineBytes": 1232
+      },
+      {
+        "t": 901,
+        "exists": true,
+        "bytes": 136922,
+        "rows": 31,
+        "lastLineParses": true,
+        "lastLineBytes": 1232
+      },
+      {
+        "t": 1002,
+        "exists": true,
+        "bytes": 136922,
+        "rows": 31,
+        "lastLineParses": true,
+        "lastLineBytes": 1232
+      },
+      {
+        "t": 1102,
+        "exists": true,
+        "bytes": 136922,
+        "rows": 31,
+        "lastLineParses": true,
+        "lastLineBytes": 1232
+      },
+      {
+        "t": 1203,
+        "exists": true,
+        "bytes": 136922,
+        "rows": 31,
+        "lastLineParses": true,
+        "lastLineBytes": 1232
+      },
+      {
+        "t": 1304,
+        "exists": true,
+        "bytes": 136922,
+        "rows": 31,
+        "lastLineParses": true,
+        "lastLineBytes": 1232
+      },
+      {
+        "t": 1404,
+        "exists": true,
+        "bytes": 136922,
+        "rows": 31,
+        "lastLineParses": true,
+        "lastLineBytes": 1232
+      },
+      {
+        "t": 1503,
+        "exists": true,
+        "bytes": 136922,
+        "rows": 31,
+        "lastLineParses": true,
+        "lastLineBytes": 1232
+      },
+      {
+        "t": 1605,
+        "exists": true,
+        "bytes": 136922,
+        "rows": 31,
+        "lastLineParses": true,
+        "lastLineBytes": 1232
+      }
+    ],
+    "final": {
+      "t": 11157,
+      "exists": true,
+      "bytes": 138098,
+      "rows": 32,
+      "lastLineParses": true,
+      "lastLineBytes": 1175
+    }
+  }
+}

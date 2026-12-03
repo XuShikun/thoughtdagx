@@ -1,0 +1,111 @@
+{
+  "plain_source_id": "ab3d71ef-cb40-4426-822a-7ea1b2df390e",
+  "plain_source_stamps": 0,
+  "first_fork_id": "41546955-0215-4675-b3c6-e90fc1f09633",
+  "first_fork_stamps": 0,
+  "first_fork_uuids": [
+    {
+      "t": "user",
+      "u": "562d12e2",
+      "text": "Reply with"
+    },
+    {
+      "t": "assistant",
+      "u": "127c97b2",
+      "text": "one"
+    },
+    {
+      "t": "user",
+      "u": "63a15c4c",
+      "text": "Reply with"
+    },
+    {
+      "t": "assistant",
+      "u": "a16297ed",
+      "text": "two"
+    },
+    {
+      "t": "user",
+      "u": "b7bacf4d",
+      "text": "Reply with"
+    },
+    {
+      "t": "assistant",
+      "u": "76db1266",
+      "text": ""
+    },
+    {
+      "t": "assistant",
+      "u": "f9575e8a",
+      "text": "next"
+    }
+  ],
+  "fork_point": "a16297ed-239c-4503-8fec-120986678ff4",
+  "second_fork_id": "0114af9f-53fd-49a2-a150-46ab193acb6c",
+  "second_fork_stamps": 0,
+  "second_fork_chain": [
+    {
+      "t": "user",
+      "u": "562d12e2",
+      "text": "Reply with",
+      "from": null
+    },
+    {
+      "t": "assistant",
+      "u": "127c97b2",
+      "text": "one",
+      "from": null
+    },
+    {
+      "t": "user",
+      "u": "63a15c4c",
+      "text": "Reply with",
+      "from": null
+    },
+    {
+      "t": "assistant",
+      "u": "a16297ed",
+      "text": "two",
+      "from": null
+    },
+    {
+      "t": "user",
+      "u": "ecff9007",
+      "text": "Reply with",
+      "from": null
+    },
+    {
+      "t": "assistant",
+      "u": "1614f093",
+      "text": "",
+      "from": null
+    },
+    {
+      "t": "assistant",
+      "u": "e7cd8d9c",
+      "text": "second-for",
+      "from": null
+    }
+  ],
+  "standalone_at_assistant": {
+    "id": "c31c6af7-cc44-4478-a85b-0d5bc49e8fda",
+    "stamps": 3,
+    "chain": [
+      {
+        "t": "user",
+        "u": "69f47574",
+        "from": "562d12e2"
+      },
+      {
+        "t": "assistant",
+        "u": "992f62d7",
+        "from": "127c97b2"
+      },
+      {
+        "t": "user",
+        "u": "21f2ab82",
+        "from": "63a15c4c"
+      }
+    ]
+  }
+}

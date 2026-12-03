@@ -1,0 +1,664 @@
+{
+  "source": {
+    "session_id": "ab3d71ef-cb40-4426-822a-7ea1b2df390e",
+    "u1": "562d12e2-1849-46c6-bb0c-1ee0999349b6",
+    "u2": "63a15c4c-4179-44ae-9d32-9af0b060fc20",
+    "u3": "56150dbb-37c1-44a5-b8d0-94cffc7a5d0b",
+    "echoes": [
+      "562d12e2-1849-46c6-bb0c-1ee0999349b6",
+      "63a15c4c-4179-44ae-9d32-9af0b060fc20",
+      "56150dbb-37c1-44a5-b8d0-94cffc7a5d0b"
+    ],
+    "chain": [
+      {
+        "type": "user",
+        "uuid": "562d12e2-1849-46c6-bb0c-1ee0999349b6",
+        "parentUuid": null,
+        "role": "user",
+        "text": "Reply with exactly: one"
+      },
+      {
+        "type": "assistant",
+        "uuid": "127c97b2-4158-400e-947e-edb47d4172d0",
+        "parentUuid": "a465622e-1a87-4349-a879-de58df42cbcd",
+        "role": "assistant",
+        "text": "one"
+      },
+      {
+        "type": "user",
+        "uuid": "63a15c4c-4179-44ae-9d32-9af0b060fc20",
+        "parentUuid": "6e62a8ff-5e8f-40aa-9821-5145c290555b",
+        "role": "user",
+        "text": "Reply with exactly: two"
+      },
+      {
+        "type": "assistant",
+        "uuid": "a16297ed-239c-4503-8fec-120986678ff4",
+        "parentUuid": "63a15c4c-4179-44ae-9d32-9af0b060fc20",
+        "role": "assistant",
+        "text": "two"
+      },
+      {
+        "type": "user",
+        "uuid": "56150dbb-37c1-44a5-b8d0-94cffc7a5d0b",
+        "parentUuid": "a16297ed-239c-4503-8fec-120986678ff4",
+        "role": "user",
+        "text": "Reply with exactly: three"
+      },
+      {
+        "type": "assistant",
+        "uuid": "9d7b7b1d-802d-41bc-87fa-cd6192842a4b",
+        "parentUuid": "56150dbb-37c1-44a5-b8d0-94cffc7a5d0b",
+        "role": "assistant"
+      },
+      {
+        "type": "assistant",
+        "uuid": "7809ed58-9529-4b92-b088-d87aae3d8ef8",
+        "parentUuid": "9d7b7b1d-802d-41bc-87fa-cd6192842a4b",
+        "role": "assistant",
+        "text": "three"
+      }
+    ]
+  },
+  "caseA_valid_drop": {
+    "copy": {
+      "name": "A",
+      "session_id": "3f2eda8f-a0a0-41e3-8cfb-c56598c04dec",
+      "u1": "c5f5111e-de2d-4791-af13-14c586c2d534",
+      "u2": "1390549d-9c39-4dac-acfb-80eff5e8a4ca",
+      "u3": "b3d6caa9-0083-43a2-8223-26ad5a7208fa",
+      "a1": "997d65e1-34af-4947-8de5-984afcc85f41",
+      "a2": "4616508c-500e-4b37-8ac8-0a0726530d48",
+      "chain": {
+        "exists": true,
+        "rows": 19,
+        "messages": [
+          {
+            "type": "user",
+            "uuid": "c5f5111e-de2d-4791-af13-14c586c2d534",
+            "parentUuid": null,
+            "role": "user",
+            "text": "Reply with exactly: one",
+            "forkedFrom": {
+              "sessionId": "ab3d71ef-cb40-4426-822a-7ea1b2df390e",
+              "messageUuid": "562d12e2-1849-46c6-bb0c-1ee0999349b6"
+            }
+          },
+          {
+            "type": "assistant",
+            "uuid": "997d65e1-34af-4947-8de5-984afcc85f41",
+            "parentUuid": "b5026f38-78f8-4fed-b610-af313a6ea3b1",
+            "role": "assistant",
+            "text": "one",
+            "forkedFrom": {
+              "sessionId": "ab3d71ef-cb40-4426-822a-7ea1b2df390e",
+              "messageUuid": "127c97b2-4158-400e-947e-edb47d4172d0"
+            }
+          },
+          {
+            "type": "user",
+            "uuid": "1390549d-9c39-4dac-acfb-80eff5e8a4ca",
+            "parentUuid": "f83f0d21-db4a-4e33-9a21-3e86874e0d27",
+            "role": "user",
+            "text": "Reply with exactly: two",
+            "forkedFrom": {
+              "sessionId": "ab3d71ef-cb40-4426-822a-7ea1b2df390e",
+              "messageUuid": "63a15c4c-4179-44ae-9d32-9af0b060fc20"
+            }
+          },
+          {
+            "type": "assistant",
+            "uuid": "4616508c-500e-4b37-8ac8-0a0726530d48",
+            "parentUuid": "1390549d-9c39-4dac-acfb-80eff5e8a4ca",
+            "role": "assistant",
+            "text": "two",
+            "forkedFrom": {
+              "sessionId": "ab3d71ef-cb40-4426-822a-7ea1b2df390e",
+              "messageUuid": "a16297ed-239c-4503-8fec-120986678ff4"
+            }
+          },
+          {
+            "type": "user",
+            "uuid": "b3d6caa9-0083-43a2-8223-26ad5a7208fa",
+            "parentUuid": "4616508c-500e-4b37-8ac8-0a0726530d48",
+            "role": "user",
+            "text": "Reply with exactly: three",
+            "forkedFrom": {
+              "sessionId": "ab3d71ef-cb40-4426-822a-7ea1b2df390e",
+              "messageUuid": "56150dbb-37c1-44a5-b8d0-94cffc7a5d0b"
+            }
+          },
+          {
+            "type": "assistant",
+            "uuid": "b5568b04-4dc6-4823-a203-3ca2e2c2a827",
+            "parentUuid": "b3d6caa9-0083-43a2-8223-26ad5a7208fa",
+            "role": "assistant",
+            "forkedFrom": {
+              "sessionId": "ab3d71ef-cb40-4426-822a-7ea1b2df390e",
+              "messageUuid": "9d7b7b1d-802d-41bc-87fa-cd6192842a4b"
+            }
+          },
+          {
+            "type": "assistant",
+            "uuid": "c3a5e533-1d9b-4da1-80ed-87aa83138b87",
+            "parentUuid": "b5568b04-4dc6-4823-a203-3ca2e2c2a827",
+            "role": "assistant",
+            "text": "three",
+            "forkedFrom": {
+              "sessionId": "ab3d71ef-cb40-4426-822a-7ea1b2df390e",
+              "messageUuid": "7809ed58-9529-4b92-b088-d87aae3d8ef8"
+            }
+          }
+        ]
+      }
+    },
+    "new_session_id": "0d51dc14-86b8-4e6f-b86f-29a2628029ab",
+    "is_new": true,
+    "result": {
+      "subtype": "error_during_execution",
+      "is_error": true,
+      "errors": [
+        "Resume rejected by --resume-drops-turn: resuming at 997d65e1-34af-4947-8de5-984afcc85f41 would discard entries not attributable to turn 1390549d-9c39-4dac-acfb-80eff5e8a4ca: range contains a user entry not attributable to the declared turn; entry 3 [type=user, uuid=b3d6caa9-0083-43a2-8223-26ad5a7208fa]"
+      ]
+    },
+    "chain": {
+      "exists": false
+    }
+  },
+  "caseB_wrong_drop": {
+    "copy": {
+      "name": "B",
+      "session_id": "481f4bae-c014-449a-a1c6-c3d5592bb798",
+      "u1": "58cac2d3-ff45-49d7-9fcd-3a4ece25bcc6",
+      "u2": "01408e3c-08cf-425b-9f3e-fe1931f8734e",
+      "u3": "3b56ac11-db23-482b-8fcb-ee22da6ac6fd",
+      "a1": "6e4ebea2-0e33-481b-9a58-10b4d6a65da3",
+      "a2": "a79dd880-58bd-41e7-b166-de9de465d4f3",
+      "chain": {
+        "exists": true,
+        "rows": 19,
+        "messages": [
+          {
+            "type": "user",
+            "uuid": "58cac2d3-ff45-49d7-9fcd-3a4ece25bcc6",
+            "parentUuid": null,
+            "role": "user",
+            "text": "Reply with exactly: one",
+            "forkedFrom": {
+              "sessionId": "ab3d71ef-cb40-4426-822a-7ea1b2df390e",
+              "messageUuid": "562d12e2-1849-46c6-bb0c-1ee0999349b6"
+            }
+          },
+          {
+            "type": "assistant",
+            "uuid": "6e4ebea2-0e33-481b-9a58-10b4d6a65da3",
+            "parentUuid": "5ebf494d-f075-4e36-b4af-85fbc7c1630c",
+            "role": "assistant",
+            "text": "one",
+            "forkedFrom": {
+              "sessionId": "ab3d71ef-cb40-4426-822a-7ea1b2df390e",
+              "messageUuid": "127c97b2-4158-400e-947e-edb47d4172d0"
+            }
+          },
+          {
+            "type": "user",
+            "uuid": "01408e3c-08cf-425b-9f3e-fe1931f8734e",
+            "parentUuid": "4ac1fc5e-1461-449b-a632-0691b994015c",
+            "role": "user",
+            "text": "Reply with exactly: two",
+            "forkedFrom": {
+              "sessionId": "ab3d71ef-cb40-4426-822a-7ea1b2df390e",
+              "messageUuid": "63a15c4c-4179-44ae-9d32-9af0b060fc20"
+            }
+          },
+          {
+            "type": "assistant",
+            "uuid": "a79dd880-58bd-41e7-b166-de9de465d4f3",
+            "parentUuid": "01408e3c-08cf-425b-9f3e-fe1931f8734e",
+            "role": "assistant",
+            "text": "two",
+            "forkedFrom": {
+              "sessionId": "ab3d71ef-cb40-4426-822a-7ea1b2df390e",
+              "messageUuid": "a16297ed-239c-4503-8fec-120986678ff4"
+            }
+          },
+          {
+            "type": "user",
+            "uuid": "3b56ac11-db23-482b-8fcb-ee22da6ac6fd",
+            "parentUuid": "a79dd880-58bd-41e7-b166-de9de465d4f3",
+            "role": "user",
+            "text": "Reply with exactly: three",
+            "forkedFrom": {
+              "sessionId": "ab3d71ef-cb40-4426-822a-7ea1b2df390e",
+              "messageUuid": "56150dbb-37c1-44a5-b8d0-94cffc7a5d0b"
+            }
+          },
+          {
+            "type": "assistant",
+            "uuid": "b12dc5ea-18a5-4a47-b61c-8967c27dba13",
+            "parentUuid": "3b56ac11-db23-482b-8fcb-ee22da6ac6fd",
+            "role": "assistant",
+            "forkedFrom": {
+              "sessionId": "ab3d71ef-cb40-4426-822a-7ea1b2df390e",
+              "messageUuid": "9d7b7b1d-802d-41bc-87fa-cd6192842a4b"
+            }
+          },
+          {
+            "type": "assistant",
+            "uuid": "7127e676-6620-4693-8207-9cae7bab145c",
+            "parentUuid": "b12dc5ea-18a5-4a47-b61c-8967c27dba13",
+            "role": "assistant",
+            "text": "three",
+            "forkedFrom": {
+              "sessionId": "ab3d71ef-cb40-4426-822a-7ea1b2df390e",
+              "messageUuid": "7809ed58-9529-4b92-b088-d87aae3d8ef8"
+            }
+          }
+        ]
+      }
+    },
+    "new_session_id": "fc42f43c-b81e-4e46-b5f4-ffe60214990c",
+    "result": {
+      "subtype": "error_during_execution",
+      "is_error": true,
+      "errors": [
+        "Resume rejected by --resume-drops-turn: resuming at 6e4ebea2-0e33-481b-9a58-10b4d6a65da3 would discard entries not attributable to turn 3b56ac11-db23-482b-8fcb-ee22da6ac6fd: range does not start with the declared turn prompt; first discarded entry 1 [type=user, uuid=01408e3c-08cf-425b-9f3e-fe1931f8734e]"
+      ]
+    },
+    "error": null,
+    "chain": {
+      "exists": false
+    }
+  },
+  "caseC_undeclared_drop": {
+    "copy": {
+      "name": "C",
+      "session_id": "45f4535a-6234-47da-b2b8-cb90ef25ab26",
+      "u1": "fd581436-fdf0-482d-8013-8fdcd206c3f3",
+      "u2": "d7a161ed-f47a-47cf-9dc0-d175d0f13689",
+      "u3": "0f579588-3968-4a7c-9a92-9b30a46ee42d",
+      "a1": "cea5beff-a9cb-4b61-882e-94ba40a45b26",
+      "a2": "22fd31bd-f5b7-40cd-84d8-284a86f48cc2",
+      "chain": {
+        "exists": true,
+        "rows": 19,
+        "messages": [
+          {
+            "type": "user",
+            "uuid": "fd581436-fdf0-482d-8013-8fdcd206c3f3",
+            "parentUuid": null,
+            "role": "user",
+            "text": "Reply with exactly: one",
+            "forkedFrom": {
+              "sessionId": "ab3d71ef-cb40-4426-822a-7ea1b2df390e",
+              "messageUuid": "562d12e2-1849-46c6-bb0c-1ee0999349b6"
+            }
+          },
+          {
+            "type": "assistant",
+            "uuid": "cea5beff-a9cb-4b61-882e-94ba40a45b26",
+            "parentUuid": "8e54b3cf-ed24-43fd-8ef0-63d71e29ab8c",
+            "role": "assistant",
+            "text": "one",
+            "forkedFrom": {
+              "sessionId": "ab3d71ef-cb40-4426-822a-7ea1b2df390e",
+              "messageUuid": "127c97b2-4158-400e-947e-edb47d4172d0"
+            }
+          },
+          {
+            "type": "user",
+            "uuid": "d7a161ed-f47a-47cf-9dc0-d175d0f13689",
+            "parentUuid": "7bf42b60-96d3-4bf5-9b69-ed8051b87a91",
+            "role": "user",
+            "text": "Reply with exactly: two",
+            "forkedFrom": {
+              "sessionId": "ab3d71ef-cb40-4426-822a-7ea1b2df390e",
+              "messageUuid": "63a15c4c-4179-44ae-9d32-9af0b060fc20"
+            }
+          },
+          {
+            "type": "assistant",
+            "uuid": "22fd31bd-f5b7-40cd-84d8-284a86f48cc2",
+            "parentUuid": "d7a161ed-f47a-47cf-9dc0-d175d0f13689",
+            "role": "assistant",
+            "text": "two",
+            "forkedFrom": {
+              "sessionId": "ab3d71ef-cb40-4426-822a-7ea1b2df390e",
+              "messageUuid": "a16297ed-239c-4503-8fec-120986678ff4"
+            }
+          },
+          {
+            "type": "user",
+            "uuid": "0f579588-3968-4a7c-9a92-9b30a46ee42d",
+            "parentUuid": "22fd31bd-f5b7-40cd-84d8-284a86f48cc2",
+            "role": "user",
+            "text": "Reply with exactly: three",
+            "forkedFrom": {
+              "sessionId": "ab3d71ef-cb40-4426-822a-7ea1b2df390e",
+              "messageUuid": "56150dbb-37c1-44a5-b8d0-94cffc7a5d0b"
+            }
+          },
+          {
+            "type": "assistant",
+            "uuid": "d422e466-b2d6-451f-b534-aa370f3cce80",
+            "parentUuid": "0f579588-3968-4a7c-9a92-9b30a46ee42d",
+            "role": "assistant",
+            "forkedFrom": {
+              "sessionId": "ab3d71ef-cb40-4426-822a-7ea1b2df390e",
+              "messageUuid": "9d7b7b1d-802d-41bc-87fa-cd6192842a4b"
+            }
+          },
+          {
+            "type": "assistant",
+            "uuid": "170d35b6-5ca3-47fc-86d4-ca29f0e847b1",
+            "parentUuid": "d422e466-b2d6-451f-b534-aa370f3cce80",
+            "role": "assistant",
+            "text": "three",
+            "forkedFrom": {
+              "sessionId": "ab3d71ef-cb40-4426-822a-7ea1b2df390e",
+              "messageUuid": "7809ed58-9529-4b92-b088-d87aae3d8ef8"
+            }
+          }
+        ]
+      }
+    },
+    "new_session_id": "4751431f-5ee8-418a-a590-fe626a1cf1b6",
+    "is_new": true,
+    "result": {
+      "subtype": "success",
+      "is_error": false,
+      "result": "undeclared-drop",
+      "user_message_uuid": "6af8bd52-46d0-4d5f-8f7b-0b450118a12b",
+      "user_message_uuids": [
+        "6af8bd52-46d0-4d5f-8f7b-0b450118a12b"
+      ]
+    },
+    "chain": {
+      "exists": true,
+      "rows": 34,
+      "messages": [
+        {
+          "type": "user",
+          "uuid": "fd581436-fdf0-482d-8013-8fdcd206c3f3",
+          "parentUuid": null,
+          "role": "user",
+          "text": "Reply with exactly: one",
+          "forkedFrom": {
+            "sessionId": "ab3d71ef-cb40-4426-822a-7ea1b2df390e",
+            "messageUuid": "562d12e2-1849-46c6-bb0c-1ee0999349b6"
+          }
+        },
+        {
+          "type": "assistant",
+          "uuid": "cea5beff-a9cb-4b61-882e-94ba40a45b26",
+          "parentUuid": "8e54b3cf-ed24-43fd-8ef0-63d71e29ab8c",
+          "role": "assistant",
+          "text": "one",
+          "forkedFrom": {
+            "sessionId": "ab3d71ef-cb40-4426-822a-7ea1b2df390e",
+            "messageUuid": "127c97b2-4158-400e-947e-edb47d4172d0"
+          }
+        },
+        {
+          "type": "user",
+          "uuid": "6af8bd52-46d0-4d5f-8f7b-0b450118a12b",
+          "parentUuid": "cea5beff-a9cb-4b61-882e-94ba40a45b26",
+          "role": "user",
+          "text": "Reply with exactly: undeclared-drop"
+        },
+        {
+          "type": "assistant",
+          "uuid": "bec56633-7a4d-42a0-a965-09af497396ab",
+          "parentUuid": "6af8bd52-46d0-4d5f-8f7b-0b450118a12b",
+          "role": "assistant"
+        },
+        {
+          "type": "assistant",
+          "uuid": "b0c80f59-056e-484a-9102-a57e74bcc565",
+          "parentUuid": "bec56633-7a4d-42a0-a965-09af497396ab",
+          "role": "assistant",
+          "text": "undeclared-drop"
+        }
+      ]
+    }
+  },
+  "caseD_in_place": {
+    "copy": {
+      "name": "D",
+      "session_id": "6ce8f8d4-d853-4317-99d3-4d58e8434a3c",
+      "u1": "c5bf19fb-71ba-4cf2-ac88-81162edc0a2c",
+      "u2": "105c3c5f-c9b9-42bd-b44a-5d1dfa2cac10",
+      "u3": "8de036f7-783a-4c6d-a0ff-77b641d7f40d",
+      "a1": "65a92f61-1ec1-4c60-be28-09b9c45d1ff9",
+      "a2": "1390d841-3e89-49e2-a252-257e444bf3d6",
+      "chain": {
+        "exists": true,
+        "rows": 19,
+        "messages": [
+          {
+            "type": "user",
+            "uuid": "c5bf19fb-71ba-4cf2-ac88-81162edc0a2c",
+            "parentUuid": null,
+            "role": "user",
+            "text": "Reply with exactly: one",
+            "forkedFrom": {
+              "sessionId": "ab3d71ef-cb40-4426-822a-7ea1b2df390e",
+              "messageUuid": "562d12e2-1849-46c6-bb0c-1ee0999349b6"
+            }
+          },
+          {
+            "type": "assistant",
+            "uuid": "65a92f61-1ec1-4c60-be28-09b9c45d1ff9",
+            "parentUuid": "4d4c7b7c-37ee-4841-a81c-42cab8ca20d5",
+            "role": "assistant",
+            "text": "one",
+            "forkedFrom": {
+              "sessionId": "ab3d71ef-cb40-4426-822a-7ea1b2df390e",
+              "messageUuid": "127c97b2-4158-400e-947e-edb47d4172d0"
+            }
+          },
+          {
+            "type": "user",
+            "uuid": "105c3c5f-c9b9-42bd-b44a-5d1dfa2cac10",
+            "parentUuid": "7093c439-8ea8-44b7-a249-daf3b3909247",
+            "role": "user",
+            "text": "Reply with exactly: two",
+            "forkedFrom": {
+              "sessionId": "ab3d71ef-cb40-4426-822a-7ea1b2df390e",
+              "messageUuid": "63a15c4c-4179-44ae-9d32-9af0b060fc20"
+            }
+          },
+          {
+            "type": "assistant",
+            "uuid": "1390d841-3e89-49e2-a252-257e444bf3d6",
+            "parentUuid": "105c3c5f-c9b9-42bd-b44a-5d1dfa2cac10",
+            "role": "assistant",
+            "text": "two",
+            "forkedFrom": {
+              "sessionId": "ab3d71ef-cb40-4426-822a-7ea1b2df390e",
+              "messageUuid": "a16297ed-239c-4503-8fec-120986678ff4"
+            }
+          },
+          {
+            "type": "user",
+            "uuid": "8de036f7-783a-4c6d-a0ff-77b641d7f40d",
+            "parentUuid": "1390d841-3e89-49e2-a252-257e444bf3d6",
+            "role": "user",
+            "text": "Reply with exactly: three",
+            "forkedFrom": {
+              "sessionId": "ab3d71ef-cb40-4426-822a-7ea1b2df390e",
+              "messageUuid": "56150dbb-37c1-44a5-b8d0-94cffc7a5d0b"
+            }
+          },
+          {
+            "type": "assistant",
+            "uuid": "0e1038d3-8c53-4519-b7f7-c4bb51bf3d37",
+            "parentUuid": "8de036f7-783a-4c6d-a0ff-77b641d7f40d",
+            "role": "assistant",
+            "forkedFrom": {
+              "sessionId": "ab3d71ef-cb40-4426-822a-7ea1b2df390e",
+              "messageUuid": "9d7b7b1d-802d-41bc-87fa-cd6192842a4b"
+            }
+          },
+          {
+            "type": "assistant",
+            "uuid": "a6fc865d-8e57-4ad8-9647-fdabec5f8105",
+            "parentUuid": "0e1038d3-8c53-4519-b7f7-c4bb51bf3d37",
+            "role": "assistant",
+            "text": "three",
+            "forkedFrom": {
+              "sessionId": "ab3d71ef-cb40-4426-822a-7ea1b2df390e",
+              "messageUuid": "7809ed58-9529-4b92-b088-d87aae3d8ef8"
+            }
+          }
+        ]
+      }
+    },
+    "session_id_after": "6ce8f8d4-d853-4317-99d3-4d58e8434a3c",
+    "same_id": true,
+    "result": {
+      "subtype": "error_during_execution",
+      "is_error": true,
+      "errors": [
+        "Resume rejected by --resume-drops-turn: resuming at 65a92f61-1ec1-4c60-be28-09b9c45d1ff9 would discard entries not attributable to turn 105c3c5f-c9b9-42bd-b44a-5d1dfa2cac10: range contains a user entry not attributable to the declared turn; entry 3 [type=user, uuid=8de036f7-783a-4c6d-a0ff-77b641d7f40d]"
+      ]
+    },
+    "chain": {
+      "exists": true,
+      "rows": 19,
+      "messages": [
+        {
+          "type": "user",
+          "uuid": "c5bf19fb-71ba-4cf2-ac88-81162edc0a2c",
+          "parentUuid": null,
+          "role": "user",
+          "text": "Reply with exactly: one",
+          "forkedFrom": {
+            "sessionId": "ab3d71ef-cb40-4426-822a-7ea1b2df390e",
+            "messageUuid": "562d12e2-1849-46c6-bb0c-1ee0999349b6"
+          }
+        },
+        {
+          "type": "assistant",
+          "uuid": "65a92f61-1ec1-4c60-be28-09b9c45d1ff9",
+          "parentUuid": "4d4c7b7c-37ee-4841-a81c-42cab8ca20d5",
+          "role": "assistant",
+          "text": "one",
+          "forkedFrom": {
+            "sessionId": "ab3d71ef-cb40-4426-822a-7ea1b2df390e",
+            "messageUuid": "127c97b2-4158-400e-947e-edb47d4172d0"
+          }
+        },
+        {
+          "type": "user",
+          "uuid": "105c3c5f-c9b9-42bd-b44a-5d1dfa2cac10",
+          "parentUuid": "7093c439-8ea8-44b7-a249-daf3b3909247",
+          "role": "user",
+          "text": "Reply with exactly: two",
+          "forkedFrom": {
+            "sessionId": "ab3d71ef-cb40-4426-822a-7ea1b2df390e",
+            "messageUuid": "63a15c4c-4179-44ae-9d32-9af0b060fc20"
+          }
+        },
+        {
+          "type": "assistant",
+          "uuid": "1390d841-3e89-49e2-a252-257e444bf3d6",
+          "parentUuid": "105c3c5f-c9b9-42bd-b44a-5d1dfa2cac10",
+          "role": "assistant",
+          "text": "two",
+          "forkedFrom": {
+            "sessionId": "ab3d71ef-cb40-4426-822a-7ea1b2df390e",
+            "messageUuid": "a16297ed-239c-4503-8fec-120986678ff4"
+          }
+        },
+        {
+          "type": "user",
+          "uuid": "8de036f7-783a-4c6d-a0ff-77b641d7f40d",
+          "parentUuid": "1390d841-3e89-49e2-a252-257e444bf3d6",
+          "role": "user",
+          "text": "Reply with exactly: three",
+          "forkedFrom": {
+            "sessionId": "ab3d71ef-cb40-4426-822a-7ea1b2df390e",
+            "messageUuid": "56150dbb-37c1-44a5-b8d0-94cffc7a5d0b"
+          }
+        },
+        {
+          "type": "assistant",
+          "uuid": "0e1038d3-8c53-4519-b7f7-c4bb51bf3d37",
+          "parentUuid": "8de036f7-783a-4c6d-a0ff-77b641d7f40d",
+          "role": "assistant",
+          "forkedFrom": {
+            "sessionId": "ab3d71ef-cb40-4426-822a-7ea1b2df390e",
+            "messageUuid": "9d7b7b1d-802d-41bc-87fa-cd6192842a4b"
+          }
+        },
+        {
+          "type": "assistant",
+          "uuid": "a6fc865d-8e57-4ad8-9647-fdabec5f8105",
+          "parentUuid": "0e1038d3-8c53-4519-b7f7-c4bb51bf3d37",
+          "role": "assistant",
+          "text": "three",
+          "forkedFrom": {
+            "sessionId": "ab3d71ef-cb40-4426-822a-7ea1b2df390e",
+            "messageUuid": "7809ed58-9529-4b92-b088-d87aae3d8ef8"
+          }
+        }
+      ]
+    }
+  },
+  "fork_lineage_stability": {
+    "source": "ab3d71ef-cb40-4426-822a-7ea1b2df390e",
+    "copy": "b40f3273-4dd9-4dd1-97eb-4927a5227887",
+    "froms": [
+      {
+        "uuid": "15985fa4-658f-4651-a2de-35e6156c315b",
+        "forkedFrom": {
+          "sessionId": "ab3d71ef-cb40-4426-822a-7ea1b2df390e",
+          "messageUuid": "562d12e2-1849-46c6-bb0c-1ee0999349b6"
+        }
+      },
+      {
+        "uuid": "1c883b65-ea72-4715-9bb7-53f7827762b6",
+        "forkedFrom": {
+          "sessionId": "ab3d71ef-cb40-4426-822a-7ea1b2df390e",
+          "messageUuid": "127c97b2-4158-400e-947e-edb47d4172d0"
+        }
+      },
+      {
+        "uuid": "93a843e5-057b-4f2d-962a-4b7fdf5f83ba",
+        "forkedFrom": {
+          "sessionId": "ab3d71ef-cb40-4426-822a-7ea1b2df390e",
+          "messageUuid": "63a15c4c-4179-44ae-9d32-9af0b060fc20"
+        }
+      },
+      {
+        "uuid": "d5fd624b-f017-47d4-bc93-ad9f543986c7",
+        "forkedFrom": {
+          "sessionId": "ab3d71ef-cb40-4426-822a-7ea1b2df390e",
+          "messageUuid": "a16297ed-239c-4503-8fec-120986678ff4"
+        }
+      },
+      {
+        "uuid": "ff27b22e-7765-46b6-aee9-5878b4612adb",
+        "forkedFrom": {
+          "sessionId": "ab3d71ef-cb40-4426-822a-7ea1b2df390e",
+          "messageUuid": "56150dbb-37c1-44a5-b8d0-94cffc7a5d0b"
+        }
+      },
+      {
+        "uuid": "c9bb13f5-7b6f-417c-a62a-ef84bdc30509",
+        "forkedFrom": {
+          "sessionId": "ab3d71ef-cb40-4426-822a-7ea1b2df390e",
+          "messageUuid": "9d7b7b1d-802d-41bc-87fa-cd6192842a4b"
+        }
+      },
+      {
+        "uuid": "c60cef4c-eb88-4474-9ed3-871520e833a1",
+        "forkedFrom": {
+          "sessionId": "ab3d71ef-cb40-4426-822a-7ea1b2df390e",
+          "messageUuid": "7809ed58-9529-4b92-b088-d87aae3d8ef8"
+        }
+      }
+    ]
+  }
+}

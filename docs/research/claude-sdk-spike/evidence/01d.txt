@@ -1,0 +1,59 @@
+{
+  "source": {
+    "id": "3b76ecf2-0677-4b1d-93d1-4b46dc661f61",
+    "w1": "39510efc-ab18-4264-a308-bb7681018c9d",
+    "w2": "fcab30a4-20bb-4772-b4c5-b75d21a300e8",
+    "file": "beta",
+    "file_history": [
+      "f7d01a6999873246@v2"
+    ]
+  },
+  "fork": {
+    "sessionId": "a08ea569-4c57-48d0-bbf1-345d9109e65d",
+    "transcript_exists": true,
+    "file_history": null,
+    "copied_user_rows": [
+      {
+        "uuid": "86d2e7a7-b4c6-42d1-8b06-2088c56fb391",
+        "forkedFrom": {
+          "sessionId": "3b76ecf2-0677-4b1d-93d1-4b46dc661f61",
+          "messageUuid": "39510efc-ab18-4264-a308-bb7681018c9d"
+        }
+      },
+      {
+        "uuid": "1928fbf8-9374-4da9-826d-57c97d20d0e8",
+        "forkedFrom": {
+          "sessionId": "3b76ecf2-0677-4b1d-93d1-4b46dc661f61",
+          "messageUuid": "2b765014-88b4-4615-a2b0-56baa1ea539c"
+        }
+      },
+      {
+        "uuid": "0a47a1dc-9211-42d3-992e-ea0299a7ed85",
+        "forkedFrom": {
+          "sessionId": "3b76ecf2-0677-4b1d-93d1-4b46dc661f61",
+          "messageUuid": "fcab30a4-20bb-4772-b4c5-b75d21a300e8"
+        }
+      },
+      {
+        "uuid": "841b3a5c-7da6-4000-afe1-5766eb687dcd",
+        "forkedFrom": {
+          "sessionId": "3b76ecf2-0677-4b1d-93d1-4b46dc661f61",
+          "messageUuid": "206d318b-720b-49c2-a770-d61288bb766e"
+        }
+      }
+    ]
+  },
+  "rewind_by_original_uuid": {
+    "canRewind": false,
+    "error": "No file checkpoint found for this message."
+  },
+  "rewind_by_fork_uuid": {
+    "canRewind": false,
+    "error": "No file checkpoint found for this message."
+  },
+  "rewind_by_original_real": {
+    "threw": "Error: No file checkpoint found for this message."
+  },
+  "d_after_real": "beta",
+  "fork_file_history_after": null
+}

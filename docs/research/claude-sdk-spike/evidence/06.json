@@ -1,0 +1,40 @@
+{
+  "turn1": {
+    "subtype": "success",
+    "note": "changed"
+  },
+  "turn2": {
+    "subtype": "success",
+    "bashfile_exists": true,
+    "bashfile": "hi\n",
+    "note": "changed"
+  },
+  "rewind_dry_to_u1": {
+    "canRewind": true,
+    "filesChanged": [
+      "/tmp/tdag-sdk-spike/work/s9/note.txt"
+    ],
+    "insertions": 1,
+    "deletions": 1
+  },
+  "before_real": {
+    "note": "changed",
+    "bashfile": true
+  },
+  "rewind_real_to_u1": {
+    "canRewind": true,
+    "skippedLinks": 0
+  },
+  "after_real": {
+    "note": "original\n",
+    "bashfile_exists": true
+  },
+  "rewind_unknown_uuid": {
+    "canRewind": false,
+    "error": "No file checkpoint found for this message."
+  },
+  "disabled_rewind": {
+    "canRewind": false,
+    "error": "File rewinding is not enabled."
+  }
+}

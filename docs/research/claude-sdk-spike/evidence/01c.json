@@ -1,0 +1,47 @@
+{
+  "session_c": {
+    "session_id": "41b6f950-ea07-4277-8bd7-73bf7d235e45",
+    "w1": "f1d72a61-f42b-41ad-acaf-caed18dbc14c",
+    "w2": "97a8cbd1-004f-4d17-874b-674be6e091c7",
+    "c_txt": "beta",
+    "rows": 43,
+    "file_history": [
+      "82bf5f5ccd199bd9@v2"
+    ]
+  },
+  "fork": {
+    "new_session_id": "358577be-662c-4432-8ab5-31c009d400b0",
+    "file_history_before": [
+      "82bf5f5ccd199bd9@v2",
+      "82bf5f5ccd199bd9@v3"
+    ],
+    "rewind": null,
+    "is_new": true,
+    "rows": 43,
+    "rewind_to_w1": {
+      "canRewind": true,
+      "filesChanged": [
+        "/tmp/tdag-sdk-spike/work/s3/c.txt"
+      ],
+      "insertions": 0,
+      "deletions": 1
+    },
+    "rewind_to_w2": {
+      "canRewind": true,
+      "filesChanged": [
+        "/tmp/tdag-sdk-spike/work/s3/c.txt"
+      ],
+      "insertions": 1,
+      "deletions": 1
+    },
+    "rewind_real_to_w1": {
+      "canRewind": true,
+      "skippedLinks": 0
+    },
+    "c_txt_after": null,
+    "file_history_after": [
+      "82bf5f5ccd199bd9@v2",
+      "82bf5f5ccd199bd9@v3"
+    ]
+  }
+}

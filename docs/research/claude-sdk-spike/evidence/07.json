@@ -1,0 +1,76 @@
+{
+  "sdk_session": {
+    "id": "a1b9ea6d-58f8-4868-acbe-b03952cf6850",
+    "result": "sdk-one",
+    "path": "/tmp/tdag-sdk-spike/home/.claude/projects/-tmp-tdag-sdk-spike-work-s11/a1b9ea6d-58f8-4868-acbe-b03952cf6850.jsonl",
+    "exists": true
+  },
+  "cli_resume": {
+    "out": "{\"duration_api_ms\":4469,\"stop_reason\":\"end_turn\",\"session_id\":\"a1b9ea6d-58f8-4868-acbe-b03952cf6850\",\"total_cost_usd\":0.079176,\"usage\":{\"input_tokens\":11479,\"cache_creation_input_tokens\":0,\"cache_read_input_tokens\":0,\"output_tokens\":4,\"output_tokens_details\":{\"thinking_tokens\":0},\"server_tool_use\":{\"web_search_requests\":0,\"web_fetch_requests\":0},\"service_tier\":\"standard\",\"cache_creation\":{\"ephemer"
+  },
+  "after_cli_messages": [
+    {
+      "role": "user",
+      "uuid": "58ee6320-d83c-4504-ad03-5c913e1c396c",
+      "text": "Reply with exactly: sdk-one"
+    },
+    {
+      "role": "assistant",
+      "uuid": "5547b243-cd84-4be0-83c2-54707c2b4505"
+    },
+    {
+      "role": "assistant",
+      "uuid": "37a2f188-1564-493a-a458-4a2ebe40ffec"
+    },
+    {
+      "role": "user",
+      "uuid": "d2dfb68f-ba80-49f2-bc6d-9740b16d789d",
+      "text": "Reply with exactly: cli-two"
+    },
+    {
+      "role": "assistant",
+      "uuid": "f03585f9-8048-47fb-a59c-d6f87ad269b1"
+    }
+  ],
+  "cli_created": {
+    "id": "61400120-4d83-4ff6-860f-64cb9c82f5d8",
+    "out": "{\"duration_api_ms\":2071,\"stop_reason\":\"end_turn\",\"session_id\":\"61400120-4d83-4ff6-860f-64cb9c82f5d8\",\"total_cost_usd\":0.057497,\"usage\":{\"input_tokens\":11221,\"cache_creation_input_tokens\":0,\"cache_read_input_tokens\":384,\"output_tokens\":48,\"output_tokens_details\":{\"thinking_tokens\":0},\"server_tool_use",
+    "path": "/tmp/tdag-sdk-spike/home/.claude/projects/-tmp-tdag-sdk-spike-work-s11/61400120-4d83-4ff6-860f-64cb9c82f5d8.jsonl",
+    "exists": true
+  },
+  "sdk_reads_cli_session": [
+    {
+      "role": "user",
+      "uuid": "9e7b6424-7814-4b05-8e56-ddc75a4c644b",
+      "text": "Reply with exactly: cli-three"
+    },
+    {
+      "role": "assistant",
+      "uuid": "dba2494d-5f90-49c1-8348-7db037dd7b5a"
+    },
+    {
+      "role": "assistant",
+      "uuid": "dcc1210e-31e1-47ed-8d30-6058233f6ac8"
+    }
+  ],
+  "sdk_session_info": {
+    "sessionId": "61400120-4d83-4ff6-860f-64cb9c82f5d8",
+    "summary": "Reply with exactly: cli-three",
+    "lastModified": 1796300499013,
+    "fileSize": 140236,
+    "firstPrompt": "Reply with exactly: cli-three",
+    "gitBranch": "HEAD",
+    "cwd": "/tmp/tdag-sdk-spike/work/s11",
+    "createdAt": 1796300496625
+  },
+  "sdk_list": [
+    {
+      "id": "61400120-4d83-4ff6-860f-64cb9c82f5d8",
+      "summary": "Reply with exactly: cli-three"
+    },
+    {
+      "id": "a1b9ea6d-58f8-4868-acbe-b03952cf6850",
+      "summary": "Reply with exactly: cli-two"
+    }
+  ]
+}

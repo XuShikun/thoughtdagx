@@ -1,0 +1,276 @@
+{
+  "source": "ad10f523-cb15-4006-b09f-0eb1f9a8b323",
+  "init_session_id": "ffaa38e8-fdd7-45f3-95a9-895e52fba600",
+  "new_session_is_different": true,
+  "result": {
+    "subtype": "success",
+    "user_message_uuid": "78729ae5-4930-41c9-b758-2bfdab69a815",
+    "text": "branched"
+  },
+  "new_transcript": {
+    "exists": true,
+    "rows": 41,
+    "entries": [
+      {
+        "type": "ai-title",
+        "sessionId": "ffaa38e8-fdd7-45f3-95a9-895e52fba600"
+      },
+      {
+        "type": "mode",
+        "sessionId": "ffaa38e8-fdd7-45f3-95a9-895e52fba600"
+      },
+      {
+        "type": "atis-latch",
+        "sessionId": "ffaa38e8-fdd7-45f3-95a9-895e52fba600"
+      },
+      {
+        "type": "file-history-snapshot"
+      },
+      {
+        "type": "file-history-snapshot"
+      },
+      {
+        "type": "file-history-snapshot"
+      },
+      {
+        "type": "queue-operation",
+        "sessionId": "ffaa38e8-fdd7-45f3-95a9-895e52fba600"
+      },
+      {
+        "type": "queue-operation",
+        "sessionId": "ffaa38e8-fdd7-45f3-95a9-895e52fba600"
+      },
+      {
+        "type": "user",
+        "uuid": "76d44e02-f4d9-4c69-b5b8-b7cd65fd04c6",
+        "parentUuid": null,
+        "sessionId": "ffaa38e8-fdd7-45f3-95a9-895e52fba600",
+        "role": "user"
+      },
+      {
+        "type": "attachment",
+        "uuid": "c9f01221-1095-4201-a993-62914d2cfc02",
+        "parentUuid": "76d44e02-f4d9-4c69-b5b8-b7cd65fd04c6",
+        "sessionId": "ffaa38e8-fdd7-45f3-95a9-895e52fba600"
+      },
+      {
+        "type": "attachment",
+        "uuid": "1e9b1add-785f-4599-a90b-61ebf6270afb",
+        "parentUuid": "c9f01221-1095-4201-a993-62914d2cfc02",
+        "sessionId": "ffaa38e8-fdd7-45f3-95a9-895e52fba600"
+      },
+      {
+        "type": "attachment",
+        "uuid": "795f5087-109e-4ea7-9717-3ecf36928e64",
+        "parentUuid": "1e9b1add-785f-4599-a90b-61ebf6270afb",
+        "sessionId": "ffaa38e8-fdd7-45f3-95a9-895e52fba600"
+      },
+      {
+        "type": "attachment",
+        "uuid": "a3f7e541-edca-48b3-9128-03e8d4f05f3f",
+        "parentUuid": "795f5087-109e-4ea7-9717-3ecf36928e64",
+        "sessionId": "ffaa38e8-fdd7-45f3-95a9-895e52fba600"
+      },
+      {
+        "type": "attachment",
+        "uuid": "8983386d-8d07-4bdf-8eff-f9a88c1ae8b7",
+        "parentUuid": "a3f7e541-edca-48b3-9128-03e8d4f05f3f",
+        "sessionId": "ffaa38e8-fdd7-45f3-95a9-895e52fba600"
+      },
+      {
+        "type": "attachment",
+        "uuid": "860d283e-8ade-4f80-87a9-bd621502ef50",
+        "parentUuid": "8983386d-8d07-4bdf-8eff-f9a88c1ae8b7",
+        "sessionId": "ffaa38e8-fdd7-45f3-95a9-895e52fba600"
+      },
+      {
+        "type": "attachment",
+        "uuid": "d05f533e-61da-429e-af92-cb55a2cb7ca6",
+        "parentUuid": "860d283e-8ade-4f80-87a9-bd621502ef50",
+        "sessionId": "ffaa38e8-fdd7-45f3-95a9-895e52fba600"
+      },
+      {
+        "type": "attachment",
+        "uuid": "2d8403fd-38f5-4347-9866-a693416b7364",
+        "parentUuid": "d05f533e-61da-429e-af92-cb55a2cb7ca6",
+        "sessionId": "ffaa38e8-fdd7-45f3-95a9-895e52fba600"
+      },
+      {
+        "type": "attachment",
+        "uuid": "85c916f8-73b8-4106-853b-19ff021066c8",
+        "parentUuid": "2d8403fd-38f5-4347-9866-a693416b7364",
+        "sessionId": "ffaa38e8-fdd7-45f3-95a9-895e52fba600"
+      },
+      {
+        "type": "assistant",
+        "uuid": "cceb0fa8-b892-4589-914c-413e98af6c4f",
+        "parentUuid": "85c916f8-73b8-4106-853b-19ff021066c8",
+        "sessionId": "ffaa38e8-fdd7-45f3-95a9-895e52fba600",
+        "role": "assistant",
+        "blocks": [
+          "thinking"
+        ]
+      },
+      {
+        "type": "assistant",
+        "uuid": "9dd6e658-0465-47be-a1a2-72de4c4c8b8d",
+        "parentUuid": "cceb0fa8-b892-4589-914c-413e98af6c4f",
+        "sessionId": "ffaa38e8-fdd7-45f3-95a9-895e52fba600",
+        "role": "assistant",
+        "blocks": [
+          "text"
+        ]
+      },
+      {
+        "type": "attachment",
+        "uuid": "665bba1b-2004-4092-8580-89fc4e19b330",
+        "parentUuid": "9dd6e658-0465-47be-a1a2-72de4c4c8b8d",
+        "sessionId": "ffaa38e8-fdd7-45f3-95a9-895e52fba600"
+      },
+      {
+        "type": "user",
+        "uuid": "e679f159-fb04-494b-9b5f-c4ad6f627c79",
+        "parentUuid": "665bba1b-2004-4092-8580-89fc4e19b330",
+        "sessionId": "ffaa38e8-fdd7-45f3-95a9-895e52fba600",
+        "role": "user"
+      },
+      {
+        "type": "user",
+        "uuid": "78729ae5-4930-41c9-b758-2bfdab69a815",
+        "parentUuid": "e679f159-fb04-494b-9b5f-c4ad6f627c79",
+        "sessionId": "ffaa38e8-fdd7-45f3-95a9-895e52fba600",
+        "role": "user"
+      },
+      {
+        "type": "file-history-snapshot"
+      },
+      {
+        "type": "last-prompt",
+        "sessionId": "ffaa38e8-fdd7-45f3-95a9-895e52fba600"
+      },
+      {
+        "type": "ai-title",
+        "sessionId": "ffaa38e8-fdd7-45f3-95a9-895e52fba600"
+      },
+      {
+        "type": "mode",
+        "sessionId": "ffaa38e8-fdd7-45f3-95a9-895e52fba600"
+      },
+      {
+        "type": "atis-latch",
+        "sessionId": "ffaa38e8-fdd7-45f3-95a9-895e52fba600"
+      },
+      {
+        "type": "api-request-shape",
+        "sessionId": "ffaa38e8-fdd7-45f3-95a9-895e52fba600"
+      },
+      {
+        "type": "api-request-blob",
+        "sessionId": "ffaa38e8-fdd7-45f3-95a9-895e52fba600",
+        "role": "user",
+        "blocks": [
+          "text",
+          "text"
+        ]
+      },
+      {
+        "type": "api-request-blob",
+        "sessionId": "ffaa38e8-fdd7-45f3-95a9-895e52fba600",
+        "role": "system"
+      },
+      {
+        "type": "api-request-blob",
+        "sessionId": "ffaa38e8-fdd7-45f3-95a9-895e52fba600",
+        "role": "user",
+        "blocks": [
+          "text",
+          "text"
+        ]
+      },
+      {
+        "type": "api-request",
+        "sessionId": "ffaa38e8-fdd7-45f3-95a9-895e52fba600"
+      },
+      {
+        "type": "last-prompt",
+        "sessionId": "ffaa38e8-fdd7-45f3-95a9-895e52fba600"
+      },
+      {
+        "type": "ai-title",
+        "sessionId": "ffaa38e8-fdd7-45f3-95a9-895e52fba600"
+      },
+      {
+        "type": "mode",
+        "sessionId": "ffaa38e8-fdd7-45f3-95a9-895e52fba600"
+      },
+      {
+        "type": "atis-latch",
+        "sessionId": "ffaa38e8-fdd7-45f3-95a9-895e52fba600"
+      },
+      {
+        "type": "assistant",
+        "uuid": "cf36f4f2-b7f5-4f70-b702-369a5bdba26e",
+        "parentUuid": "78729ae5-4930-41c9-b758-2bfdab69a815",
+        "sessionId": "ffaa38e8-fdd7-45f3-95a9-895e52fba600",
+        "role": "assistant",
+        "blocks": [
+          "thinking"
+        ]
+      },
+      {
+        "type": "assistant",
+        "uuid": "8306a900-1a31-44e1-af03-310591e35142",
+        "parentUuid": "cf36f4f2-b7f5-4f70-b702-369a5bdba26e",
+        "sessionId": "ffaa38e8-fdd7-45f3-95a9-895e52fba600",
+        "role": "assistant",
+        "blocks": [
+          "text"
+        ]
+      },
+      {
+        "type": "last-prompt",
+        "sessionId": "ffaa38e8-fdd7-45f3-95a9-895e52fba600"
+      },
+      {
+        "type": "cost-state",
+        "sessionId": "ffaa38e8-fdd7-45f3-95a9-895e52fba600"
+      }
+    ]
+  },
+  "new_file_history_exists": true,
+  "source_file_history_exists": false,
+  "new_session_messages": [
+    {
+      "uuid": "76d44e02-f4d9-4c69-b5b8-b7cd65fd04c6",
+      "role": "user",
+      "text": "Reply with exactly: one"
+    },
+    {
+      "uuid": "cceb0fa8-b892-4589-914c-413e98af6c4f",
+      "role": "assistant"
+    },
+    {
+      "uuid": "9dd6e658-0465-47be-a1a2-72de4c4c8b8d",
+      "role": "assistant"
+    },
+    {
+      "uuid": "e679f159-fb04-494b-9b5f-c4ad6f627c79",
+      "role": "user",
+      "text": "Reply with exactly: two"
+    },
+    {
+      "uuid": "78729ae5-4930-41c9-b758-2bfdab69a815",
+      "role": "user",
+      "text": "Reply with exactly: branched"
+    },
+    {
+      "uuid": "cf36f4f2-b7f5-4f70-b702-369a5bdba26e",
+      "role": "assistant"
+    },
+    {
+      "uuid": "8306a900-1a31-44e1-af03-310591e35142",
+      "role": "assistant"
+    }
+  ],
+  "source_rows_after": 42
+}

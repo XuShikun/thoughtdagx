@@ -1,0 +1,210 @@
+{
+  "spawn_to_result_ms": 2837,
+  "during_first_turn": {
+    "claude": [
+      {
+        "pid": 1620533,
+        "ppid": 1620505,
+        "rssKb": 212596,
+        "etime": "00:03",
+        "cmd": "/tmp/tdag-sdk-spike/node_modules/@anthropic-ai/claude-agent-sdk-linux-x64/claude --output-format stream-json --verbose --input-format stream"
+      }
+    ],
+    "others": [
+      {
+        "pid": 1620675,
+        "ppid": 1620505,
+        "rssKb": 3756,
+        "cmd": "ps -eo pid,ppid,rss,etime,args"
+      }
+    ],
+    "descendants": 2
+  },
+  "proc_present": true,
+  "after_close": {
+    "pid": 1620533,
+    "alive": false,
+    "processes": {
+      "claude": [],
+      "others": [
+        {
+          "pid": 1620717,
+          "ppid": 1620505,
+          "rssKb": 3688,
+          "cmd": "ps -eo pid,ppid,rss,etime,args"
+        }
+      ],
+      "descendants": 1
+    }
+  },
+  "before_abort": {
+    "claude": [
+      {
+        "pid": 1620718,
+        "ppid": 1620505,
+        "rssKb": 218056,
+        "etime": "00:02",
+        "cmd": "/tmp/tdag-sdk-spike/node_modules/@anthropic-ai/claude-agent-sdk-linux-x64/claude --output-format stream-json --verbose --input-format stream"
+      }
+    ],
+    "others": [
+      {
+        "pid": 1620843,
+        "ppid": 1620505,
+        "rssKb": 3800,
+        "cmd": "ps -eo pid,ppid,rss,etime,args"
+      }
+    ],
+    "descendants": 2
+  },
+  "abort": {
+    "at": 1563,
+    "settle": {
+      "state": "pending"
+    }
+  },
+  "after_abort": {
+    "consumerEnded": true,
+    "endError": "Error: Claude Code process aborted by user",
+    "pidAlive": false,
+    "processes": {
+      "claude": [],
+      "others": [
+        {
+          "pid": 1621508,
+          "ppid": 1620505,
+          "rssKb": 3800,
+          "cmd": "ps -eo pid,ppid,rss,etime,args"
+        }
+      ],
+      "descendants": 1
+    },
+    "messagesSeen": 26
+  },
+  "before_interrupt": {
+    "claude": [
+      {
+        "pid": 1621509,
+        "ppid": 1620505,
+        "rssKb": 214212,
+        "etime": "00:02",
+        "cmd": "/tmp/tdag-sdk-spike/node_modules/@anthropic-ai/claude-agent-sdk-linux-x64/claude --output-format stream-json --verbose --input-format stream"
+      }
+    ],
+    "others": [
+      {
+        "pid": 1621788,
+        "ppid": 1620505,
+        "rssKb": 3644,
+        "cmd": "ps -eo pid,ppid,rss,etime,args"
+      }
+    ],
+    "descendants": 2
+  },
+  "interrupt": {
+    "at": 1565,
+    "settle": {
+      "state": "resolved",
+      "result": {
+        "subtype": "error_during_execution",
+        "is_error": true,
+        "uuid": "083fe077-00b5-42e6-9deb-557951be9e58"
+      }
+    }
+  },
+  "after_interrupt": {
+    "consumerEnded": false,
+    "endError": null,
+    "processes": {
+      "claude": [
+        {
+          "pid": 1621509,
+          "ppid": 1620505,
+          "rssKb": 216536,
+          "etime": "00:03",
+          "cmd": "/tmp/tdag-sdk-spike/node_modules/@anthropic-ai/claude-agent-sdk-linux-x64/claude --output-format stream-json --verbose --input-format stream"
+        }
+      ],
+      "others": [
+        {
+          "pid": 1621983,
+          "ppid": 1620505,
+          "rssKb": 3744,
+          "cmd": "ps -eo pid,ppid,rss,etime,args"
+        }
+      ],
+      "descendants": 2
+    },
+    "messagesSeen": 6,
+    "tailTypes": [
+      "command_lifecycle",
+      "command_lifecycle",
+      "system:init",
+      "user",
+      "result:error_during_execution",
+      "command_lifecycle"
+    ]
+  },
+  "cancelled_transcript": {
+    "rows": 21,
+    "bad": 0,
+    "tail": [
+      {
+        "type": "attachment",
+        "uuid": "93426fe4-56cd-4d4c-8e18-71bf4529a6d1"
+      },
+      {
+        "type": "api-request-shape"
+      },
+      {
+        "type": "api-request-blob"
+      },
+      {
+        "type": "api-request-blob"
+      },
+      {
+        "type": "api-request"
+      },
+      {
+        "type": "last-prompt"
+      },
+      {
+        "type": "atis-latch"
+      },
+      {
+        "type": "cost-state"
+      }
+    ]
+  },
+  "interrupted_transcript": {
+    "rows": 23,
+    "bad": 0,
+    "tail": [
+      {
+        "type": "api-request-blob"
+      },
+      {
+        "type": "api-request-blob"
+      },
+      {
+        "type": "api-request"
+      },
+      {
+        "type": "last-prompt"
+      },
+      {
+        "type": "atis-latch"
+      },
+      {
+        "type": "user",
+        "uuid": "38dd71de-f0e8-4b97-aea6-729f9fc9a52f"
+      },
+      {
+        "type": "last-prompt"
+      },
+      {
+        "type": "cost-state"
+      }
+    ]
+  }
+}

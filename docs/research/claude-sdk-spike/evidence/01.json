@@ -1,0 +1,877 @@
+{
+  "turn1": {
+    "uuid_sent": "f53e8b61-7e1d-4aec-a862-1112b8681ff7",
+    "result_subtype": "success",
+    "is_error": false,
+    "user_message_uuid": "f53e8b61-7e1d-4aec-a862-1112b8681ff7",
+    "user_message_uuids": [
+      "f53e8b61-7e1d-4aec-a862-1112b8681ff7"
+    ],
+    "session_id": "bf999c95-492d-48c2-b73d-e53f9476cb98",
+    "duration_ms": 8797,
+    "a_txt": "v1",
+    "transcript": {
+      "path": "/tmp/tdag-sdk-spike/home/.claude/projects/-tmp-tdag-sdk-spike-work-s1/bf999c95-492d-48c2-b73d-e53f9476cb98.jsonl",
+      "exists": true,
+      "bytes": 136284,
+      "rows": 30,
+      "entries": [
+        {
+          "type": "queue-operation",
+          "sessionId": "bf999c95-492d-48c2-b73d-e53f9476cb98"
+        },
+        {
+          "type": "queue-operation",
+          "sessionId": "bf999c95-492d-48c2-b73d-e53f9476cb98"
+        },
+        {
+          "type": "user",
+          "uuid": "f53e8b61-7e1d-4aec-a862-1112b8681ff7",
+          "parentUuid": null,
+          "sessionId": "bf999c95-492d-48c2-b73d-e53f9476cb98",
+          "role": "user",
+          "blocks": [
+            "text"
+          ]
+        },
+        {
+          "type": "attachment",
+          "uuid": "695b7567-70b7-447f-9658-d7acc953b833",
+          "parentUuid": "f53e8b61-7e1d-4aec-a862-1112b8681ff7",
+          "sessionId": "bf999c95-492d-48c2-b73d-e53f9476cb98"
+        },
+        {
+          "type": "attachment",
+          "uuid": "a6d09f83-e115-4c52-8348-aab7b0b0c17e",
+          "parentUuid": "695b7567-70b7-447f-9658-d7acc953b833",
+          "sessionId": "bf999c95-492d-48c2-b73d-e53f9476cb98"
+        },
+        {
+          "type": "attachment",
+          "uuid": "d526bade-571b-47f1-bbf5-b963712ce0b5",
+          "parentUuid": "a6d09f83-e115-4c52-8348-aab7b0b0c17e",
+          "sessionId": "bf999c95-492d-48c2-b73d-e53f9476cb98"
+        },
+        {
+          "type": "attachment",
+          "uuid": "71b55099-823f-4f5e-944e-aa18a1ed7da3",
+          "parentUuid": "d526bade-571b-47f1-bbf5-b963712ce0b5",
+          "sessionId": "bf999c95-492d-48c2-b73d-e53f9476cb98"
+        },
+        {
+          "type": "attachment",
+          "uuid": "ab1fc74e-e219-4477-9970-2d06ac4189c5",
+          "parentUuid": "71b55099-823f-4f5e-944e-aa18a1ed7da3",
+          "sessionId": "bf999c95-492d-48c2-b73d-e53f9476cb98"
+        },
+        {
+          "type": "file-history-snapshot"
+        },
+        {
+          "type": "atis-latch",
+          "sessionId": "bf999c95-492d-48c2-b73d-e53f9476cb98"
+        },
+        {
+          "type": "attachment",
+          "uuid": "38094fff-0d78-4a89-9b9a-679f746a9ffe",
+          "parentUuid": "ab1fc74e-e219-4477-9970-2d06ac4189c5",
+          "sessionId": "bf999c95-492d-48c2-b73d-e53f9476cb98"
+        },
+        {
+          "type": "attachment",
+          "uuid": "8ac64d38-9388-458e-b760-2ac073310b27",
+          "parentUuid": "38094fff-0d78-4a89-9b9a-679f746a9ffe",
+          "sessionId": "bf999c95-492d-48c2-b73d-e53f9476cb98"
+        },
+        {
+          "type": "attachment",
+          "uuid": "9915fd34-b656-475d-94f1-13cdfe90afcb",
+          "parentUuid": "8ac64d38-9388-458e-b760-2ac073310b27",
+          "sessionId": "bf999c95-492d-48c2-b73d-e53f9476cb98"
+        },
+        {
+          "type": "attachment",
+          "uuid": "9d50408c-b0f1-47f9-baab-2de140dd88f1",
+          "parentUuid": "9915fd34-b656-475d-94f1-13cdfe90afcb",
+          "sessionId": "bf999c95-492d-48c2-b73d-e53f9476cb98"
+        },
+        {
+          "type": "api-request-shape",
+          "sessionId": "bf999c95-492d-48c2-b73d-e53f9476cb98"
+        },
+        {
+          "type": "api-request-blob",
+          "sessionId": "bf999c95-492d-48c2-b73d-e53f9476cb98",
+          "role": "user",
+          "blocks": [
+            "text",
+            "text"
+          ]
+        },
+        {
+          "type": "api-request-blob",
+          "sessionId": "bf999c95-492d-48c2-b73d-e53f9476cb98",
+          "role": "system",
+          "blocks": [
+            "text"
+          ]
+        },
+        {
+          "type": "api-request",
+          "sessionId": "bf999c95-492d-48c2-b73d-e53f9476cb98"
+        },
+        {
+          "type": "last-prompt",
+          "sessionId": "bf999c95-492d-48c2-b73d-e53f9476cb98"
+        },
+        {
+          "type": "atis-latch",
+          "sessionId": "bf999c95-492d-48c2-b73d-e53f9476cb98"
+        },
+        {
+          "type": "tools-used",
+          "sessionId": "bf999c95-492d-48c2-b73d-e53f9476cb98"
+        },
+        {
+          "type": "assistant",
+          "uuid": "98ff2a4f-9a5e-4088-952a-f0476b5c383b",
+          "parentUuid": "9d50408c-b0f1-47f9-baab-2de140dd88f1",
+          "sessionId": "bf999c95-492d-48c2-b73d-e53f9476cb98",
+          "role": "assistant",
+          "blocks": [
+            "thinking"
+          ]
+        },
+        {
+          "type": "assistant",
+          "uuid": "8d517438-3561-4600-b290-91a4d89fe078",
+          "parentUuid": "98ff2a4f-9a5e-4088-952a-f0476b5c383b",
+          "sessionId": "bf999c95-492d-48c2-b73d-e53f9476cb98",
+          "role": "assistant",
+          "blocks": [
+            "tool_use:Write"
+          ]
+        },
+        {
+          "type": "file-history-delta"
+        },
+        {
+          "type": "user",
+          "uuid": "4f8f2f68-93a1-48d2-bf0d-7dace5732f12",
+          "parentUuid": "8d517438-3561-4600-b290-91a4d89fe078",
+          "sessionId": "bf999c95-492d-48c2-b73d-e53f9476cb98",
+          "role": "user",
+          "blocks": [
+            "tool_result"
+          ]
+        },
+        {
+          "type": "attachment",
+          "uuid": "d6e0b09d-9222-4a5c-a037-639cdfa8993d",
+          "parentUuid": "4f8f2f68-93a1-48d2-bf0d-7dace5732f12",
+          "sessionId": "bf999c95-492d-48c2-b73d-e53f9476cb98"
+        },
+        {
+          "type": "last-prompt",
+          "sessionId": "bf999c95-492d-48c2-b73d-e53f9476cb98"
+        },
+        {
+          "type": "atis-latch",
+          "sessionId": "bf999c95-492d-48c2-b73d-e53f9476cb98"
+        },
+        {
+          "type": "api-request",
+          "sessionId": "bf999c95-492d-48c2-b73d-e53f9476cb98"
+        },
+        {
+          "type": "assistant",
+          "uuid": "650516b9-a91b-433f-b8e4-c17c51a1b729",
+          "parentUuid": "d6e0b09d-9222-4a5c-a037-639cdfa8993d",
+          "sessionId": "bf999c95-492d-48c2-b73d-e53f9476cb98",
+          "role": "assistant",
+          "blocks": [
+            "text"
+          ]
+        }
+      ]
+    },
+    "file_history": null
+  },
+  "turn2": {
+    "uuid_sent": "0bffc7ad-d90a-410d-bee0-6371d32d0fa3",
+    "result_subtype": "success",
+    "is_error": false,
+    "user_message_uuid": "0bffc7ad-d90a-410d-bee0-6371d32d0fa3",
+    "user_message_uuids": [
+      "0bffc7ad-d90a-410d-bee0-6371d32d0fa3"
+    ],
+    "a_txt": "v2",
+    "transcript_rows": 42,
+    "file_history": [
+      "5f041bb6c490a710@v2"
+    ]
+  },
+  "rewind_dry_to_turn1": {
+    "result": {
+      "canRewind": true,
+      "filesChanged": [
+        "/tmp/tdag-sdk-spike/work/s1/a.txt"
+      ],
+      "insertions": 0,
+      "deletions": 1
+    },
+    "a_txt_after_dry": "v2"
+  },
+  "rewind_real_to_turn1": {
+    "result": {
+      "canRewind": true,
+      "skippedLinks": 0
+    },
+    "a_txt_exists": false,
+    "a_txt": null,
+    "seed_txt": "seed\n",
+    "file_history": [
+      "5f041bb6c490a710@v2"
+    ]
+  },
+  "sessionB": {
+    "session_id": "ad10f523-cb15-4006-b09f-0eb1f9a8b323",
+    "turns": [
+      {
+        "uuid": "76d44e02-f4d9-4c69-b5b8-b7cd65fd04c6",
+        "result_uuid": "76d44e02-f4d9-4c69-b5b8-b7cd65fd04c6",
+        "text": "one"
+      },
+      {
+        "uuid": "e679f159-fb04-494b-9b5f-c4ad6f627c79",
+        "result_uuid": "e679f159-fb04-494b-9b5f-c4ad6f627c79",
+        "text": "two"
+      },
+      {
+        "uuid": "ed9075f1-1833-4a41-b661-526f98656789",
+        "result_uuid": "ed9075f1-1833-4a41-b661-526f98656789",
+        "text": "three"
+      }
+    ],
+    "transcript_uuids": [
+      {
+        "type": "queue-operation"
+      },
+      {
+        "type": "queue-operation"
+      },
+      {
+        "type": "user",
+        "uuid": "76d44e02-f4d9-4c69-b5b8-b7cd65fd04c6",
+        "parentUuid": null
+      },
+      {
+        "type": "attachment",
+        "uuid": "c9f01221-1095-4201-a993-62914d2cfc02",
+        "parentUuid": "76d44e02-f4d9-4c69-b5b8-b7cd65fd04c6"
+      },
+      {
+        "type": "attachment",
+        "uuid": "1e9b1add-785f-4599-a90b-61ebf6270afb",
+        "parentUuid": "c9f01221-1095-4201-a993-62914d2cfc02"
+      },
+      {
+        "type": "attachment",
+        "uuid": "795f5087-109e-4ea7-9717-3ecf36928e64",
+        "parentUuid": "1e9b1add-785f-4599-a90b-61ebf6270afb"
+      },
+      {
+        "type": "attachment",
+        "uuid": "a3f7e541-edca-48b3-9128-03e8d4f05f3f",
+        "parentUuid": "795f5087-109e-4ea7-9717-3ecf36928e64"
+      },
+      {
+        "type": "attachment",
+        "uuid": "8983386d-8d07-4bdf-8eff-f9a88c1ae8b7",
+        "parentUuid": "a3f7e541-edca-48b3-9128-03e8d4f05f3f"
+      },
+      {
+        "type": "file-history-snapshot"
+      },
+      {
+        "type": "atis-latch"
+      },
+      {
+        "type": "attachment",
+        "uuid": "860d283e-8ade-4f80-87a9-bd621502ef50",
+        "parentUuid": "8983386d-8d07-4bdf-8eff-f9a88c1ae8b7"
+      },
+      {
+        "type": "attachment",
+        "uuid": "d05f533e-61da-429e-af92-cb55a2cb7ca6",
+        "parentUuid": "860d283e-8ade-4f80-87a9-bd621502ef50"
+      },
+      {
+        "type": "attachment",
+        "uuid": "2d8403fd-38f5-4347-9866-a693416b7364",
+        "parentUuid": "d05f533e-61da-429e-af92-cb55a2cb7ca6"
+      },
+      {
+        "type": "attachment",
+        "uuid": "85c916f8-73b8-4106-853b-19ff021066c8",
+        "parentUuid": "2d8403fd-38f5-4347-9866-a693416b7364"
+      },
+      {
+        "type": "api-request-shape"
+      },
+      {
+        "type": "api-request-blob"
+      },
+      {
+        "type": "api-request-blob"
+      },
+      {
+        "type": "api-request"
+      },
+      {
+        "type": "last-prompt"
+      },
+      {
+        "type": "atis-latch"
+      },
+      {
+        "type": "ai-title"
+      },
+      {
+        "type": "assistant",
+        "uuid": "cceb0fa8-b892-4589-914c-413e98af6c4f",
+        "parentUuid": "85c916f8-73b8-4106-853b-19ff021066c8"
+      },
+      {
+        "type": "assistant",
+        "uuid": "9dd6e658-0465-47be-a1a2-72de4c4c8b8d",
+        "parentUuid": "cceb0fa8-b892-4589-914c-413e98af6c4f"
+      },
+      {
+        "type": "attachment",
+        "uuid": "665bba1b-2004-4092-8580-89fc4e19b330",
+        "parentUuid": "9dd6e658-0465-47be-a1a2-72de4c4c8b8d"
+      },
+      {
+        "type": "last-prompt"
+      },
+      {
+        "type": "ai-title"
+      },
+      {
+        "type": "atis-latch"
+      },
+      {
+        "type": "queue-operation"
+      },
+      {
+        "type": "queue-operation"
+      },
+      {
+        "type": "user",
+        "uuid": "e679f159-fb04-494b-9b5f-c4ad6f627c79",
+        "parentUuid": "665bba1b-2004-4092-8580-89fc4e19b330"
+      },
+      {
+        "type": "file-history-snapshot"
+      },
+      {
+        "type": "api-request"
+      },
+      {
+        "type": "assistant",
+        "uuid": "a172a695-5af1-4e92-8f08-33c8a29070bc",
+        "parentUuid": "e679f159-fb04-494b-9b5f-c4ad6f627c79"
+      },
+      {
+        "type": "queue-operation"
+      },
+      {
+        "type": "queue-operation"
+      },
+      {
+        "type": "user",
+        "uuid": "ed9075f1-1833-4a41-b661-526f98656789",
+        "parentUuid": "a172a695-5af1-4e92-8f08-33c8a29070bc"
+      },
+      {
+        "type": "file-history-snapshot"
+      },
+      {
+        "type": "api-request"
+      },
+      {
+        "type": "assistant",
+        "uuid": "782d9fcc-90e6-40c8-91fe-8a35588805f1",
+        "parentUuid": "ed9075f1-1833-4a41-b661-526f98656789"
+      },
+      {
+        "type": "assistant",
+        "uuid": "323ac5cb-d826-4bf0-bd3c-b827dda418c3",
+        "parentUuid": "782d9fcc-90e6-40c8-91fe-8a35588805f1"
+      }
+    ]
+  },
+  "forkSession_standalone": {
+    "source": "ad10f523-cb15-4006-b09f-0eb1f9a8b323",
+    "forked": {
+      "sessionId": "0a511cc0-ab6f-4ec1-b515-70723c981677"
+    },
+    "forked_transcript": {
+      "path": "/tmp/tdag-sdk-spike/home/.claude/projects/-tmp-tdag-sdk-spike-work-s2/0a511cc0-ab6f-4ec1-b515-70723c981677.jsonl",
+      "exists": true,
+      "bytes": 86016,
+      "rows": 16,
+      "entries": [
+        {
+          "type": "user",
+          "uuid": "90a41393-71a7-438a-95d5-bef0fed5fcd5",
+          "parentUuid": null,
+          "sessionId": "0a511cc0-ab6f-4ec1-b515-70723c981677",
+          "forkedFrom": {
+            "sessionId": "ad10f523-cb15-4006-b09f-0eb1f9a8b323",
+            "messageUuid": "76d44e02-f4d9-4c69-b5b8-b7cd65fd04c6"
+          },
+          "role": "user",
+          "blocks": [
+            "text"
+          ]
+        },
+        {
+          "type": "attachment",
+          "uuid": "b756e2d0-efc9-4134-82ca-ca4c65ab01e1",
+          "parentUuid": "90a41393-71a7-438a-95d5-bef0fed5fcd5",
+          "sessionId": "0a511cc0-ab6f-4ec1-b515-70723c981677",
+          "forkedFrom": {
+            "sessionId": "ad10f523-cb15-4006-b09f-0eb1f9a8b323",
+            "messageUuid": "c9f01221-1095-4201-a993-62914d2cfc02"
+          }
+        },
+        {
+          "type": "attachment",
+          "uuid": "bba25f70-e60c-44c5-bd28-350c8372de69",
+          "parentUuid": "b756e2d0-efc9-4134-82ca-ca4c65ab01e1",
+          "sessionId": "0a511cc0-ab6f-4ec1-b515-70723c981677",
+          "forkedFrom": {
+            "sessionId": "ad10f523-cb15-4006-b09f-0eb1f9a8b323",
+            "messageUuid": "1e9b1add-785f-4599-a90b-61ebf6270afb"
+          }
+        },
+        {
+          "type": "attachment",
+          "uuid": "e8e66d0b-e801-43a4-bc7a-a1d01efcbbcc",
+          "parentUuid": "bba25f70-e60c-44c5-bd28-350c8372de69",
+          "sessionId": "0a511cc0-ab6f-4ec1-b515-70723c981677",
+          "forkedFrom": {
+            "sessionId": "ad10f523-cb15-4006-b09f-0eb1f9a8b323",
+            "messageUuid": "795f5087-109e-4ea7-9717-3ecf36928e64"
+          }
+        },
+        {
+          "type": "attachment",
+          "uuid": "64847519-428b-4c14-a292-967426f5f519",
+          "parentUuid": "e8e66d0b-e801-43a4-bc7a-a1d01efcbbcc",
+          "sessionId": "0a511cc0-ab6f-4ec1-b515-70723c981677",
+          "forkedFrom": {
+            "sessionId": "ad10f523-cb15-4006-b09f-0eb1f9a8b323",
+            "messageUuid": "a3f7e541-edca-48b3-9128-03e8d4f05f3f"
+          }
+        },
+        {
+          "type": "attachment",
+          "uuid": "098096d1-8853-4925-8822-a546453fd46b",
+          "parentUuid": "64847519-428b-4c14-a292-967426f5f519",
+          "sessionId": "0a511cc0-ab6f-4ec1-b515-70723c981677",
+          "forkedFrom": {
+            "sessionId": "ad10f523-cb15-4006-b09f-0eb1f9a8b323",
+            "messageUuid": "8983386d-8d07-4bdf-8eff-f9a88c1ae8b7"
+          }
+        },
+        {
+          "type": "attachment",
+          "uuid": "698b33f1-8fca-4148-9510-f3fc60c7b9a5",
+          "parentUuid": "098096d1-8853-4925-8822-a546453fd46b",
+          "sessionId": "0a511cc0-ab6f-4ec1-b515-70723c981677",
+          "forkedFrom": {
+            "sessionId": "ad10f523-cb15-4006-b09f-0eb1f9a8b323",
+            "messageUuid": "860d283e-8ade-4f80-87a9-bd621502ef50"
+          }
+        },
+        {
+          "type": "attachment",
+          "uuid": "4521ab10-1794-4eb9-a3a9-8ff07b6961de",
+          "parentUuid": "698b33f1-8fca-4148-9510-f3fc60c7b9a5",
+          "sessionId": "0a511cc0-ab6f-4ec1-b515-70723c981677",
+          "forkedFrom": {
+            "sessionId": "ad10f523-cb15-4006-b09f-0eb1f9a8b323",
+            "messageUuid": "d05f533e-61da-429e-af92-cb55a2cb7ca6"
+          }
+        },
+        {
+          "type": "attachment",
+          "uuid": "d6956b68-f277-4508-8b97-1e8513ce9745",
+          "parentUuid": "4521ab10-1794-4eb9-a3a9-8ff07b6961de",
+          "sessionId": "0a511cc0-ab6f-4ec1-b515-70723c981677",
+          "forkedFrom": {
+            "sessionId": "ad10f523-cb15-4006-b09f-0eb1f9a8b323",
+            "messageUuid": "2d8403fd-38f5-4347-9866-a693416b7364"
+          }
+        },
+        {
+          "type": "attachment",
+          "uuid": "aaf31f6f-5bdb-4147-afd6-696ff5ca4c93",
+          "parentUuid": "d6956b68-f277-4508-8b97-1e8513ce9745",
+          "sessionId": "0a511cc0-ab6f-4ec1-b515-70723c981677",
+          "forkedFrom": {
+            "sessionId": "ad10f523-cb15-4006-b09f-0eb1f9a8b323",
+            "messageUuid": "85c916f8-73b8-4106-853b-19ff021066c8"
+          }
+        },
+        {
+          "type": "assistant",
+          "uuid": "00f3ccf8-ea64-414f-98fc-490a340d8e42",
+          "parentUuid": "aaf31f6f-5bdb-4147-afd6-696ff5ca4c93",
+          "sessionId": "0a511cc0-ab6f-4ec1-b515-70723c981677",
+          "forkedFrom": {
+            "sessionId": "ad10f523-cb15-4006-b09f-0eb1f9a8b323",
+            "messageUuid": "cceb0fa8-b892-4589-914c-413e98af6c4f"
+          },
+          "role": "assistant",
+          "blocks": [
+            "thinking"
+          ]
+        },
+        {
+          "type": "assistant",
+          "uuid": "acf1478d-2145-4960-b45b-87cd63768e6f",
+          "parentUuid": "00f3ccf8-ea64-414f-98fc-490a340d8e42",
+          "sessionId": "0a511cc0-ab6f-4ec1-b515-70723c981677",
+          "forkedFrom": {
+            "sessionId": "ad10f523-cb15-4006-b09f-0eb1f9a8b323",
+            "messageUuid": "9dd6e658-0465-47be-a1a2-72de4c4c8b8d"
+          },
+          "role": "assistant",
+          "blocks": [
+            "text"
+          ]
+        },
+        {
+          "type": "attachment",
+          "uuid": "0d8b8cdb-1451-4fba-810e-2bd246eba6ec",
+          "parentUuid": "acf1478d-2145-4960-b45b-87cd63768e6f",
+          "sessionId": "0a511cc0-ab6f-4ec1-b515-70723c981677",
+          "forkedFrom": {
+            "sessionId": "ad10f523-cb15-4006-b09f-0eb1f9a8b323",
+            "messageUuid": "665bba1b-2004-4092-8580-89fc4e19b330"
+          }
+        },
+        {
+          "type": "user",
+          "uuid": "42a715a6-2d0a-4df8-b5ff-43dad60faf47",
+          "parentUuid": "0d8b8cdb-1451-4fba-810e-2bd246eba6ec",
+          "sessionId": "0a511cc0-ab6f-4ec1-b515-70723c981677",
+          "forkedFrom": {
+            "sessionId": "ad10f523-cb15-4006-b09f-0eb1f9a8b323",
+            "messageUuid": "e679f159-fb04-494b-9b5f-c4ad6f627c79"
+          },
+          "role": "user",
+          "blocks": [
+            "text"
+          ]
+        },
+        {
+          "type": "atis-latch",
+          "sessionId": "0a511cc0-ab6f-4ec1-b515-70723c981677"
+        },
+        {
+          "type": "custom-title",
+          "uuid": "d74487a9-ef5f-4baa-8f74-67314b19d005",
+          "sessionId": "0a511cc0-ab6f-4ec1-b515-70723c981677"
+        }
+      ]
+    },
+    "forked_file_history": null,
+    "forked_messages": [
+      {
+        "uuid": "90a41393-71a7-438a-95d5-bef0fed5fcd5",
+        "role": "user",
+        "text": "Reply with exactly: one"
+      },
+      {
+        "uuid": "00f3ccf8-ea64-414f-98fc-490a340d8e42",
+        "role": "assistant"
+      },
+      {
+        "uuid": "acf1478d-2145-4960-b45b-87cd63768e6f",
+        "role": "assistant"
+      },
+      {
+        "uuid": "42a715a6-2d0a-4df8-b5ff-43dad60faf47",
+        "role": "user",
+        "text": "Reply with exactly: two"
+      }
+    ],
+    "source_file_history": null
+  },
+  "options_forkSession": {
+    "new_session_id": "ad10f523-cb15-4006-b09f-0eb1f9a8b323",
+    "original": "ad10f523-cb15-4006-b09f-0eb1f9a8b323",
+    "result": {
+      "subtype": "success",
+      "user_message_uuid": "bd1fcf1e-410f-4808-a3a6-9c5e77ba4cc4",
+      "text": "branched"
+    },
+    "new_transcript": {
+      "path": "/tmp/tdag-sdk-spike/home/.claude/projects/-tmp-tdag-sdk-spike-work-s2/ad10f523-cb15-4006-b09f-0eb1f9a8b323.jsonl",
+      "exists": true,
+      "bytes": 141544,
+      "rows": 42,
+      "entries": [
+        {
+          "type": "queue-operation",
+          "sessionId": "ad10f523-cb15-4006-b09f-0eb1f9a8b323"
+        },
+        {
+          "type": "queue-operation",
+          "sessionId": "ad10f523-cb15-4006-b09f-0eb1f9a8b323"
+        },
+        {
+          "type": "user",
+          "uuid": "76d44e02-f4d9-4c69-b5b8-b7cd65fd04c6",
+          "parentUuid": null,
+          "sessionId": "ad10f523-cb15-4006-b09f-0eb1f9a8b323",
+          "role": "user",
+          "blocks": [
+            "text"
+          ]
+        },
+        {
+          "type": "attachment",
+          "uuid": "c9f01221-1095-4201-a993-62914d2cfc02",
+          "parentUuid": "76d44e02-f4d9-4c69-b5b8-b7cd65fd04c6",
+          "sessionId": "ad10f523-cb15-4006-b09f-0eb1f9a8b323"
+        },
+        {
+          "type": "attachment",
+          "uuid": "1e9b1add-785f-4599-a90b-61ebf6270afb",
+          "parentUuid": "c9f01221-1095-4201-a993-62914d2cfc02",
+          "sessionId": "ad10f523-cb15-4006-b09f-0eb1f9a8b323"
+        },
+        {
+          "type": "attachment",
+          "uuid": "795f5087-109e-4ea7-9717-3ecf36928e64",
+          "parentUuid": "1e9b1add-785f-4599-a90b-61ebf6270afb",
+          "sessionId": "ad10f523-cb15-4006-b09f-0eb1f9a8b323"
+        },
+        {
+          "type": "attachment",
+          "uuid": "a3f7e541-edca-48b3-9128-03e8d4f05f3f",
+          "parentUuid": "795f5087-109e-4ea7-9717-3ecf36928e64",
+          "sessionId": "ad10f523-cb15-4006-b09f-0eb1f9a8b323"
+        },
+        {
+          "type": "attachment",
+          "uuid": "8983386d-8d07-4bdf-8eff-f9a88c1ae8b7",
+          "parentUuid": "a3f7e541-edca-48b3-9128-03e8d4f05f3f",
+          "sessionId": "ad10f523-cb15-4006-b09f-0eb1f9a8b323"
+        },
+        {
+          "type": "file-history-snapshot"
+        },
+        {
+          "type": "atis-latch",
+          "sessionId": "ad10f523-cb15-4006-b09f-0eb1f9a8b323"
+        },
+        {
+          "type": "attachment",
+          "uuid": "860d283e-8ade-4f80-87a9-bd621502ef50",
+          "parentUuid": "8983386d-8d07-4bdf-8eff-f9a88c1ae8b7",
+          "sessionId": "ad10f523-cb15-4006-b09f-0eb1f9a8b323"
+        },
+        {
+          "type": "attachment",
+          "uuid": "d05f533e-61da-429e-af92-cb55a2cb7ca6",
+          "parentUuid": "860d283e-8ade-4f80-87a9-bd621502ef50",
+          "sessionId": "ad10f523-cb15-4006-b09f-0eb1f9a8b323"
+        },
+        {
+          "type": "attachment",
+          "uuid": "2d8403fd-38f5-4347-9866-a693416b7364",
+          "parentUuid": "d05f533e-61da-429e-af92-cb55a2cb7ca6",
+          "sessionId": "ad10f523-cb15-4006-b09f-0eb1f9a8b323"
+        },
+        {
+          "type": "attachment",
+          "uuid": "85c916f8-73b8-4106-853b-19ff021066c8",
+          "parentUuid": "2d8403fd-38f5-4347-9866-a693416b7364",
+          "sessionId": "ad10f523-cb15-4006-b09f-0eb1f9a8b323"
+        },
+        {
+          "type": "api-request-shape",
+          "sessionId": "ad10f523-cb15-4006-b09f-0eb1f9a8b323"
+        },
+        {
+          "type": "api-request-blob",
+          "sessionId": "ad10f523-cb15-4006-b09f-0eb1f9a8b323",
+          "role": "user",
+          "blocks": [
+            "text",
+            "text"
+          ]
+        },
+        {
+          "type": "api-request-blob",
+          "sessionId": "ad10f523-cb15-4006-b09f-0eb1f9a8b323",
+          "role": "system",
+          "blocks": [
+            "text"
+          ]
+        },
+        {
+          "type": "api-request",
+          "sessionId": "ad10f523-cb15-4006-b09f-0eb1f9a8b323"
+        },
+        {
+          "type": "last-prompt",
+          "sessionId": "ad10f523-cb15-4006-b09f-0eb1f9a8b323"
+        },
+        {
+          "type": "atis-latch",
+          "sessionId": "ad10f523-cb15-4006-b09f-0eb1f9a8b323"
+        },
+        {
+          "type": "ai-title",
+          "sessionId": "ad10f523-cb15-4006-b09f-0eb1f9a8b323"
+        },
+        {
+          "type": "assistant",
+          "uuid": "cceb0fa8-b892-4589-914c-413e98af6c4f",
+          "parentUuid": "85c916f8-73b8-4106-853b-19ff021066c8",
+          "sessionId": "ad10f523-cb15-4006-b09f-0eb1f9a8b323",
+          "role": "assistant",
+          "blocks": [
+            "thinking"
+          ]
+        },
+        {
+          "type": "assistant",
+          "uuid": "9dd6e658-0465-47be-a1a2-72de4c4c8b8d",
+          "parentUuid": "cceb0fa8-b892-4589-914c-413e98af6c4f",
+          "sessionId": "ad10f523-cb15-4006-b09f-0eb1f9a8b323",
+          "role": "assistant",
+          "blocks": [
+            "text"
+          ]
+        },
+        {
+          "type": "attachment",
+          "uuid": "665bba1b-2004-4092-8580-89fc4e19b330",
+          "parentUuid": "9dd6e658-0465-47be-a1a2-72de4c4c8b8d",
+          "sessionId": "ad10f523-cb15-4006-b09f-0eb1f9a8b323"
+        },
+        {
+          "type": "last-prompt",
+          "sessionId": "ad10f523-cb15-4006-b09f-0eb1f9a8b323"
+        },
+        {
+          "type": "ai-title",
+          "sessionId": "ad10f523-cb15-4006-b09f-0eb1f9a8b323"
+        },
+        {
+          "type": "atis-latch",
+          "sessionId": "ad10f523-cb15-4006-b09f-0eb1f9a8b323"
+        },
+        {
+          "type": "queue-operation",
+          "sessionId": "ad10f523-cb15-4006-b09f-0eb1f9a8b323"
+        },
+        {
+          "type": "queue-operation",
+          "sessionId": "ad10f523-cb15-4006-b09f-0eb1f9a8b323"
+        },
+        {
+          "type": "user",
+          "uuid": "e679f159-fb04-494b-9b5f-c4ad6f627c79",
+          "parentUuid": "665bba1b-2004-4092-8580-89fc4e19b330",
+          "sessionId": "ad10f523-cb15-4006-b09f-0eb1f9a8b323",
+          "role": "user",
+          "blocks": [
+            "text"
+          ]
+        },
+        {
+          "type": "file-history-snapshot"
+        },
+        {
+          "type": "api-request",
+          "sessionId": "ad10f523-cb15-4006-b09f-0eb1f9a8b323"
+        },
+        {
+          "type": "assistant",
+          "uuid": "a172a695-5af1-4e92-8f08-33c8a29070bc",
+          "parentUuid": "e679f159-fb04-494b-9b5f-c4ad6f627c79",
+          "sessionId": "ad10f523-cb15-4006-b09f-0eb1f9a8b323",
+          "role": "assistant",
+          "blocks": [
+            "text"
+          ]
+        },
+        {
+          "type": "queue-operation",
+          "sessionId": "ad10f523-cb15-4006-b09f-0eb1f9a8b323"
+        },
+        {
+          "type": "queue-operation",
+          "sessionId": "ad10f523-cb15-4006-b09f-0eb1f9a8b323"
+        },
+        {
+          "type": "user",
+          "uuid": "ed9075f1-1833-4a41-b661-526f98656789",
+          "parentUuid": "a172a695-5af1-4e92-8f08-33c8a29070bc",
+          "sessionId": "ad10f523-cb15-4006-b09f-0eb1f9a8b323",
+          "role": "user",
+          "blocks": [
+            "text"
+          ]
+        },
+        {
+          "type": "file-history-snapshot"
+        },
+        {
+          "type": "api-request",
+          "sessionId": "ad10f523-cb15-4006-b09f-0eb1f9a8b323"
+        },
+        {
+          "type": "assistant",
+          "uuid": "782d9fcc-90e6-40c8-91fe-8a35588805f1",
+          "parentUuid": "ed9075f1-1833-4a41-b661-526f98656789",
+          "sessionId": "ad10f523-cb15-4006-b09f-0eb1f9a8b323",
+          "role": "assistant",
+          "blocks": [
+            "thinking"
+          ]
+        },
+        {
+          "type": "assistant",
+          "uuid": "323ac5cb-d826-4bf0-bd3c-b827dda418c3",
+          "parentUuid": "782d9fcc-90e6-40c8-91fe-8a35588805f1",
+          "sessionId": "ad10f523-cb15-4006-b09f-0eb1f9a8b323",
+          "role": "assistant",
+          "blocks": [
+            "text"
+          ]
+        },
+        {
+          "type": "last-prompt",
+          "sessionId": "ad10f523-cb15-4006-b09f-0eb1f9a8b323"
+        },
+        {
+          "type": "cost-state",
+          "sessionId": "ad10f523-cb15-4006-b09f-0eb1f9a8b323"
+        }
+      ]
+    },
+    "original_transcript_rows_before": 42,
+    "new_file_history": null
+  }
+}

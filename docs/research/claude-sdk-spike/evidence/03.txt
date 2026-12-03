@@ -1,0 +1,98 @@
+{
+  "base": {
+    "session_id": "230dbcc8-a659-42bf-aef5-a6e4e8ef92a1",
+    "rows": 27
+  },
+  "concurrent": {
+    "c1": "230dbcc8-a659-42bf-aef5-a6e4e8ef92a1",
+    "c2": "230dbcc8-a659-42bf-aef5-a6e4e8ef92a1",
+    "same": [
+      true,
+      true
+    ],
+    "r1": {
+      "ok": true,
+      "ms": 3250,
+      "subtype": "success",
+      "text": "alpha",
+      "uuid": "0057a54d-c023-4862-b66e-d96cbf50c59e"
+    },
+    "r2": {
+      "ok": true,
+      "ms": 2968,
+      "subtype": "success",
+      "text": "beta",
+      "uuid": "3acd0df7-1bf4-4ded-94e2-23090fcdb767"
+    },
+    "transcript_rows": 44,
+    "bad": 0,
+    "transcript_messages": [
+      {
+        "type": "user",
+        "uuid": "3efc2c4c-cfe5-41b3-a33f-4a9c1be81773",
+        "parentUuid": null,
+        "text": "Reply with exactly: base"
+      },
+      {
+        "type": "assistant",
+        "uuid": "50eef555-1733-47bd-a759-cfcc325e83f2",
+        "parentUuid": "ef22f07c-2f63-4aad-a85c-42ed74c6a096",
+        "text": "base"
+      },
+      {
+        "type": "user",
+        "uuid": "3acd0df7-1bf4-4ded-94e2-23090fcdb767",
+        "parentUuid": "781a1533-be4a-4c61-823e-e7f8fc296888",
+        "text": "Reply with exactly: beta"
+      },
+      {
+        "type": "user",
+        "uuid": "0057a54d-c023-4862-b66e-d96cbf50c59e",
+        "parentUuid": "781a1533-be4a-4c61-823e-e7f8fc296888",
+        "text": "Reply with exactly: alpha"
+      },
+      {
+        "type": "assistant",
+        "uuid": "628f7622-feba-4615-b4f3-145228d52c78",
+        "parentUuid": "3acd0df7-1bf4-4ded-94e2-23090fcdb767",
+        "text": "beta"
+      },
+      {
+        "type": "assistant",
+        "uuid": "452d503e-6442-434d-b1d8-e96db486cf1f",
+        "parentUuid": "0057a54d-c023-4862-b66e-d96cbf50c59e",
+        "text": "alpha"
+      }
+    ],
+    "getSessionMessages": [
+      {
+        "role": "user",
+        "uuid": "3efc2c4c-cfe5-41b3-a33f-4a9c1be81773",
+        "text": "Reply with exactly: base"
+      },
+      {
+        "role": "assistant",
+        "uuid": "50eef555-1733-47bd-a759-cfcc325e83f2"
+      },
+      {
+        "role": "user",
+        "uuid": "0057a54d-c023-4862-b66e-d96cbf50c59e",
+        "text": "Reply with exactly: alpha"
+      },
+      {
+        "role": "assistant",
+        "uuid": "452d503e-6442-434d-b1d8-e96db486cf1f"
+      }
+    ]
+  },
+  "shared_cwd": {
+    "session_id": "05d511bb-8530-4812-962a-e5184fb090d1",
+    "uuid": "eaf41699-2a57-49d5-9ecc-2185f127986c",
+    "file_before_rewind": "external-change\n",
+    "rewind_to_turn_start": {
+      "canRewind": true,
+      "skippedLinks": 0
+    },
+    "file_after": null
+  }
+}
