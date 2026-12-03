@@ -23,11 +23,11 @@
 | 回流 | 禁止“画布分支 → 同一 session”的回流连线；改为**子 agent 派发**。结果作为工具结果回到主会话，不画回流线。 |
 | 错误态 | 已完成轮次、已归档会话、语义环、冻结后编辑，各有明确提示。 |
 
-## 2. 其他 issue 已定的约束
+## 2. 其他 issue 的约束
 
-本 issue 不重新讨论这些决定，只消费它们：
+本 issue 不重新讨论这些决定，只消费它们；仍开放的 ticket（#14、#5、#10、#6、#9、#11、#13、#15）只提供已对齐的边界，细节仍归各自 ticket。
 
-| Issue | 已定决策 | 对 #4 的约束 |
+| Issue | 决策 / 待定边界 | 对 #4 的约束 |
 | --- | --- | --- |
 | [产品语义基线（Q1–Q13）](https://github.com/XuShikun/thoughtdagx/issues/2) | 一张画布 + session 一等分组；session 级 provider、创建时锁定；执行层换 Claude Agent SDK；双向导入；单会话旁路；对话分支与文件回退解耦；显式新建会话。 | 注入只发生在“画布 compiled-context 节点/材料”与“session 轮次”之间，不引入第二套执行模型。 |
 | [原型：会话在画布上的视觉模型（frame vs spine）](https://github.com/XuShikun/thoughtdagx/issues/3) | 选定 Frame 分区；一个 session 一个分区，分区内是原生轮次链；分支 = 新 session + 实线、无继承前缀；agent/普通节点仅样式区分；转换 session 级、原地、保留 frame 与轮次链。 | session 身份由 frame 承担；跨 frame 的边一律虚线；#3 明确把“注入边”留给 #4，本 issue 现在把它定为普通虚线。 |
