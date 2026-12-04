@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>原型 · 旁路对话：引用边 + 对话节点（A/B/C）</title>
+<link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <!-- PROTOTYPE, throwaway: docs/request/prototypes/bypass-chat/
+       Ticket #13. Three interaction models for a single-session bypass:
+         A — drag a dashed reference out of a turn (wire-first)
+         B — create a node, add references from its tray (node-first)
+         C — start a bypass thread from a turn (anchor-first)
+       The bottom bar is prototype chrome, not part of the design. -->
+
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark">TD</span>
+      <span>Agent 研究台</span>
+      <span class="topbar-sep">/</span>
+      <span class="topbar-muted">画布</span>
+    </div>
+    <div class="topbar-right">
+      <button class="ghost-btn" data-help>引用 ≠ 注入</button>
+      <button class="ghost-btn" id="resetBtn" title="恢复初始演示状态">↺ 重置演示</button>
+    </div>
+  </header>
+
+  <div class="shell">
+    <aside class="sidebar">
+      <div class="sidebar-head">
+        <span>会话</span>
+        <button class="icon-btn" title="筛选">⌕</button>
+      </div>
+      <div class="sidebar-hint">来自本地运行器的会话 · 画布中按需导入</div>
+      <div class="sidebar-list" id="sidebarList"></div>
+      <div class="sidebar-foot">
+        <span class="status-dot dot-idle"></span> 侧边栏会话由运行器持有
+      </div>
+    </aside>
+
+    <main class="stage" id="stage">
+      <div class="canvas-tools">
+        <span class="canvas-title" id="canvasTitle">会话与对话，同一张画布</span>
+        <span class="canvas-sub" id="canvasSub">工作层 · 虚线 = 跨上下文</span>
+        <div class="legend" id="legend"></div>
+      </div>
+      <div class="status-banner" id="statusBanner" hidden></div>
+      <div class="world-wrap" id="worldWrap">
+        <div class="world" id="world"><!-- rendered by app.js --></div>
+      </div>
+    </main>
+  </div>
+
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <defs>
+      <marker id="arrow-cont" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+        <path d="M0,0 L10,5 L0,10 z" fill="#6B5CE7"></path>
+      </marker>
+      <marker id="arrow-cross" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+        <path d="M0,0 L10,5 L0,10 z" fill="#968C77"></path>
+      </marker>
+    </defs>
+  </svg>
+
+  <div class="protobar" role="toolbar" aria-label="原型演示">
+    <span class="proto-tag">PROTOTYPE</span>
+    <button class="proto-arrow" data-variant-prev title="上一个形态（←）">‹</button>
+    <span class="proto-label" id="variantLabel">A · 拉线引用</span>
+    <button class="proto-arrow" data-variant-next title="下一个形态（→）">›</button>
+    <span class="proto-sep"></span>
+    <span class="proto-hint">演示状态</span>
+    <button class="proto-state" data-demo="initial">初始</button>
+    <button class="proto-state" data-demo="full">全文引用</button>
+    <button class="proto-state" data-demo="firstonly" id="firstOnlyBtn">仅首轮</button>
+    <button class="proto-state" data-demo="contrast">对照注入</button>
+  </div>
+
+  <div class="toast" id="toast" hidden></div>
+
+  <script src="app.js"></script>
+</body>
+</html>
