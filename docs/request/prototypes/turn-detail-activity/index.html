@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>原型 · 会话轮次详情与工具活动视图</title>
+<link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <!-- PROTOTYPE, throwaway: docs/request/prototypes/turn-detail-activity/
+       Ticket #11. Three structurally different information hierarchies for the
+       session-turn detail panel. Prototype chrome (variant arrows, scenario
+       chips) is not part of the design. No host calls; all data is local. -->
+
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark">TD</span>
+      <span>Agent 研究台</span>
+      <span class="topbar-sep">/</span>
+      <span class="topbar-muted">画布</span>
+    </div>
+    <div class="topbar-right">
+      <button class="ghost-btn" data-action="reset" title="恢复初始演示状态">↺ 重置演示</button>
+      <span class="zoom-group" role="group" aria-label="语义缩放">
+        <button class="zoom-btn is-on" data-zoom="work" data-action="set-zoom">工作层</button>
+        <button class="zoom-btn" data-zoom="map" data-action="set-zoom">地图层</button>
+      </span>
+    </div>
+  </header>
+
+  <div class="shell">
+    <aside class="sidebar">
+      <div class="sidebar-head">
+        <span>会话</span>
+        <button class="icon-btn" title="筛选">⌕</button>
+      </div>
+      <div class="sidebar-hint">侧边栏会话由运行器持有 · 导入后成为画布分区</div>
+      <div class="sidebar-list" id="sidebarList"></div>
+      <div class="sidebar-foot">
+        <span class="status-dot dot-idle"></span> Claude Agent SDK · 本期唯一 provider
+      </div>
+    </aside>
+
+    <main class="stage" id="stage">
+      <div class="canvas-tools">
+        <span class="canvas-title">会话与对话，同一张画布</span>
+        <span class="canvas-sub" id="canvasSub">工作层 · 点击轮次查看详情</span>
+        <div class="legend" id="legend">
+          <span class="legend-item"><span class="lg-line"></span>续接 / 分支</span>
+          <span class="legend-item"><span class="lg-line dashed"></span>跨上下文引用</span>
+          <span class="legend-item"><span class="lg-rail"></span>agent 轮次</span>
+        </div>
+      </div>
+
+      <div class="attention" id="attentionBar" hidden></div>
+
+      <div class="world-wrap" id="worldWrap">
+        <div class="world" id="world"></div>
+      </div>
+
+      <aside class="detail-panel" id="detailPanel" hidden></aside>
+      <div class="summary-pop" id="summaryPop" hidden></div>
+    </main>
+  </div>
+
+  <!-- Prototype chrome: variant switcher (bottom centre, per prototype skill) -->
+  <div class="proto-variant" role="toolbar" aria-label="原型变体">
+    <button class="proto-arrow" data-action="prev-variant" aria-label="上一个变体">‹</button>
+    <span class="proto-variant-label" id="variantLabel">A · 时间线</span>
+    <button class="proto-arrow" data-action="next-variant" aria-label="下一个变体">›</button>
+  </div>
+
+  <!-- Prototype chrome: scenario switcher (bottom left) -->
+  <div class="proto-scenario" role="toolbar" aria-label="原型演示场景">
+    <span class="proto-tag">PROTOTYPE</span>
+    <span class="proto-label">场景</span>
+    <div class="proto-states" id="scenarioButtons"></div>
+  </div>
+
+  <div class="modal-backdrop" id="modal" hidden>
+    <div class="modal" id="modalBody" role="dialog" aria-modal="true"></div>
+  </div>
+
+  <div class="toast" id="toast" hidden></div>
+
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <defs>
+      <marker id="arrow-cont" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+        <path d="M0,0 L10,5 L0,10 z" fill="#6B5CE7"></path>
+      </marker>
+      <marker id="arrow-cross" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+        <path d="M0,0 L10,5 L0,10 z" fill="#968C77"></path>
+      </marker>
+    </defs>
+  </svg>
+
+  <script src="data.js"></script>
+  <script src="sessions.js"></script>
+  <script src="ui-panel.js"></script>
+  <script src="ui-shell.js"></script>
+  <script src="events.js"></script>
+</body>
+</html>
