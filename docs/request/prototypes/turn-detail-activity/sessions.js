@@ -50,7 +50,7 @@ function buildData(scenario) {
 
   const s2 = {
     id: 's2', title: '排查 test/export 失败', cwd: '~/work/export-kit', origin: 'imported',
-    status: primary.locked ? 'locked' : (primary.status === 'running' || primary.status === 'waiting' ? 'running' : (primary.status === 'error' ? 'error' : 'done')),
+    status: primary.locked ? 'locked' : (primary.status === 'waiting' ? 'waiting' : (primary.status === 'running' ? 'running' : (primary.status === 'error' ? 'error' : 'done'))),
     cost: '$0.14', left: 362, top: 16, width: 348,
     turns: [
       makeTurn({

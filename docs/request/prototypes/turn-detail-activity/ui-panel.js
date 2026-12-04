@@ -30,8 +30,8 @@ function panelHeader(turn) {
 
 function panelActions(turn) {
   if (turn.locked) {
-    return '<button class="act is-primary" data-action="recheck-lock">重新检查并接管</button>'
-      + '<button class="act" data-action="open-session">↗ 在会话中打开</button>';
+    return '<button class="act" data-action="open-session">↗ 在会话中打开</button>'
+      + '<button class="act" data-action="copy-turn">⧉ 复制</button>';
   }
   let out = '';
   if (turn.status === 'running' || turn.status === 'waiting') {
@@ -45,11 +45,10 @@ function panelActions(turn) {
 
 function panelNote(turn) {
   if (turn.locked) {
-    return '<div class="panel-note is-lock"><span class="lock-glyph">🔒</span><span><b>只读快照。</b>源会话仍被其他 writer 占用 / 无法确认空闲，已锁定于 12:20。外部 CLI 可能同时写入；解锁是显式动作。'
-      + '<button data-action="recheck-lock">重新检查</button></span></div>';
+    return '<div class="panel-note is-lock"><span class="lock-glyph">🔒</span><span><b>只读快照。</b>源会话仍被其他 writer 占用 / 无法确认空闲，已锁定于 12:20。外部 CLI 可能同时写入；解锁是会话级动作，在会话视图里显式处理。</span></div>';
   }
   if (pendingApproval(turn)) {
-    return '<div class="panel-note is-warn"><span class="lock-glyph">⚠</span><span><b>本轮已暂停，等待审批。</b>审批结果会写入轮次记录（approval-resolved），不是画布本地状态。</span></div>';
+    return '<div class="panel-note is-warn"><span class="lock-glyph">⚠</span><span><b>本轮已暂停，等待审批。</b>审批只在会话视图的 composer 中处理；这里只显示轮次记录，不提供第二个回答入口。</span></div>';
   }
   return '<div class="panel-note"><span class="lock-glyph">◇</span><span><b>只读投影。</b>已发送轮次不可原地编辑；编辑问题 = 重做（fork + 文件回退）。分支不改变文件。</span></div>';
 }
@@ -156,21 +155,18 @@ function approvalCard(a) {
       + '<div class="approval-top">⚠ 等待审批<span class="spacer"></span><span class="chip is-mono">' + esc(a.tool) + '</span></div>'
       + '<div class="approval-args">' + esc(a.args) + '</div>'
       + '<div class="approval-reason">' + esc(a.reason) + '</div>'
-      + '<div class="approval-btns">'
-      + '<button class="btn is-primary" data-action="approve" data-approval="' + a.id + '" data-outcome="allowed-once">允许一次</button>'
-      + '<button class="btn" data-action="approve" data-approval="' + a.id + '" data-outcome="allowed-session">本会话允许</button>'
-      + '<button class="btn is-danger" data-action="approve" data-approval="' + a.id + '" data-outcome="rejected">拒绝</button>'
-      + '</div></div>';
+      + '<div class="approval-reason">画布不回答审批；在会话视图的 composer 中处理。</div>'
+      + '<div class="approval-btns"><button class="btn" data-action="open-session">在会话中处理</button></div></div>';
   }
   const rejected = a.outcome === 'rejected';
   return '<div class="approval"><div class="approval-top">' + (rejected ? '✕ 已拒绝' : '✓ 已允许')
     + '<span class="chip is-mono">' + esc(a.tool) + ' ' + esc(a.target) + '</span>'
     + '<span class="spacer"></span><span class="faint" style="font-weight:400">' + esc(a.decidedAt || '') + '</span></div>'
-    + '<div class="approval-reason">' + esc(outcomeLabel(a.outcome)) + (rejected ? ' · 本轮不会写入该文件' : '') + '</div></div>';
+    + '<div class="approval-reason">' + esc(outcomeLabel(a.outcome)) + (rejected ? ' · 本轮不会写入该文件' : ' · 审批结果已写入轮次记录') + '</div></div>';
 }
 
 function outcomeLabel(o) {
-  return { 'allowed-once': '允许一次', 'allowed-session': '本会话允许', rejected: '拒绝' }[o] || o;
+  return { 'allowed-once': '已允许一次', 'allowed-session': '已始终允许', rejected: '已拒绝' }[o] || o;
 }
 
 function fileRows(files) {

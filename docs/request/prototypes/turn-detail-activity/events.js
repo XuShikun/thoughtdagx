@@ -56,7 +56,7 @@ function selectNode(id) {
 
 function syncSessionStatus(session) {
   const turns = session.turns.filter((t) => !t.isPending);
-  if (turns.some((t) => t.status === 'waiting')) session.status = 'running';
+  if (turns.some((t) => t.status === 'waiting')) session.status = 'waiting';
   else if (turns.some((t) => t.status === 'running')) session.status = 'running';
   else if (turns.some((t) => t.status === 'error' || t.status === 'stopped')) session.status = 'error';
   else session.status = 'done';
@@ -281,6 +281,7 @@ function resetAll() {
   state.selected = 's2-3';
   state.panelOpen = true;
   state.jump = null;
+  state.sessionView = null;
   data = buildData('complete');
   persist();
   render();
@@ -303,24 +304,11 @@ function openSession(sessionId) {
   const id = sessionId || (cur ? cur.session.id : null);
   if (!id) return;
   state.jump = id;
+  state.sessionView = id;
   persist();
   render();
-  const row = document.querySelector('.side-row.is-jump');
-  if (row) row.scrollIntoView({ block: 'nearest' });
   const hit = data.sessions.find((s) => s.id === id);
-  toast('已在侧栏定位：' + (hit ? hit.title : id) + '（原型模拟）');
-}
-
-function locateApproval(nodeId) {
-  state.selected = nodeId;
-  state.zoom = 'work';
-  state.panelOpen = true;
-  state.filmIndex = null;
-  persist();
-  render();
-  const node = document.querySelector('.node[data-node="' + nodeId + '"]');
-  if (node) node.scrollIntoView({ block: 'nearest' });
-  toast('已定位到等待审批的轮次', 'warn');
+  toast('已打开会话视图：' + (hit ? hit.title : id) + '（原型模拟）');
 }
 
 function runAction(action, el) {
@@ -331,6 +319,8 @@ function runAction(action, el) {
       render();
       break;
     case 'open-detail':
+      if (el.dataset.node) state.selected = el.dataset.node;
+      state.sessionView = null;
       state.panelOpen = true;
       state.zoom = 'work';
       persist();
@@ -339,8 +329,10 @@ function runAction(action, el) {
     case 'open-session':
       openSession(el.dataset.session);
       break;
-    case 'locate-approval':
-      locateApproval(el.dataset.node);
+    case 'close-session':
+      state.sessionView = null;
+      persist();
+      render();
       break;
     case 'open-menu':
       turnMenu();
@@ -478,7 +470,16 @@ document.addEventListener('change', (e) => {
 });
 
 document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape') { closeModal(); return; }
+  if (e.key === 'Escape') {
+    if (byId('#modal').hidden && state.sessionView) {
+      state.sessionView = null;
+      persist();
+      render();
+      return;
+    }
+    closeModal();
+    return;
+  }
   const t = e.target;
   if (t && typeof t.matches === 'function' && t.matches('input, textarea, select')) return;
   if (e.key === 'ArrowLeft') { cycleVariant(-1); }

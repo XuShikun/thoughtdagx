@@ -75,6 +75,7 @@ const state = {
   follow: true,
   toolFilter: 'all',
   jump: null,
+  sessionView: params.get('session') || null,
 };
 
 function persist() {
@@ -84,6 +85,7 @@ function persist() {
   if (state.zoom === 'map') p.set('zoom', 'map');
   if (state.selected !== 's2-3') p.set('node', state.selected);
   if (!state.panelOpen) p.set('panel', '0');
+  if (state.sessionView) p.set('session', state.sessionView);
   const qs = p.toString();
   history.replaceState(null, '', qs ? '?' + qs : location.pathname);
 }

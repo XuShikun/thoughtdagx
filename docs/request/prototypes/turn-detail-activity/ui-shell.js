@@ -25,7 +25,7 @@ function renderSidebar() {
       + '<span>' + turns + ' 轮</span>'
       + '<span>' + esc(s.cost) + '</span>'
       + (s.origin === 'imported' ? '<span class="side-tag">导入</span>' : '')
-      + (p ? '<span class="side-tag is-warn">审批</span>' : '')
+      + (p ? '<span class="side-tag is-warn">待审批</span>' : '')
       + '</div>'
       + '</div>';
   }).join('');
@@ -136,7 +136,7 @@ function renderAttention() {
   bar.innerHTML = '<span class="att-dot"></span>'
     + '<b>' + pending.length + ' 个审批等待处理</b>'
     + '<span>' + esc(p.session.title) + ' · 第 ' + p.turn.index + ' 轮 · ' + esc(p.approval.tool) + ' ' + esc(p.approval.target) + '</span>'
-    + '<button class="btn" data-action="locate-approval" data-node="' + p.turn.id + '">定位到轮次</button>';
+    + '<button class="btn" data-action="open-session" data-session="' + p.session.id + '">去会话处理</button>';
 }
 
 function renderChrome() {
@@ -175,7 +175,7 @@ function renderSummary() {
     + (files ? '<span class="chip">' + files + ' files</span>' : '')
     + '<span class="chip is-mono">' + fmtTok(u.input + u.output) + ' tok</span>'
     + '<span class="chip is-mono">' + fmtCost(u.cost) + '</span></div>'
-    + (pending ? '<div class="sp-attention">⚠ 1 个审批等待处理<span class="spacer"></span><button class="mini-btn" data-action="locate-approval" data-node="' + turn.id + '">去处理</button></div>' : '')
+    + (pending ? '<div class="sp-attention">⚠ 1 个审批等待处理<span class="spacer"></span><button class="mini-btn" data-action="open-session" data-session="' + session.id + '">去会话处理</button></div>' : '')
     + '<div class="sp-actions"><button class="btn is-primary" data-action="open-detail">打开详情</button>'
     + '<button class="btn" data-action="open-session" data-session="' + session.id + '">在会话中打开</button></div>';
   pop.hidden = false;
@@ -196,9 +196,84 @@ function renderSummary() {
   pop.style.top = top + 'px';
 }
 
-function updateTitle() {
-  const n = allPending().length;
-  document.title = (n ? '(' + n + ') 审批等待 · ' : '') + '原型 · 会话轮次详情与工具活动视图';
+function sessionViewData() {
+  return state.sessionView ? data.sessions.find((s) => s.id === state.sessionView) || null : null;
+}
+
+function sessionStatusLabel(session) {
+  if (session.status === 'locked') return { label: '只读快照', cls: 'is-lock' };
+  if (session.status === 'waiting') return { label: '等待审批', cls: 'is-wait' };
+  if (session.status === 'running') return { label: '运行中', cls: 'is-agent' };
+  if (session.status === 'error') return { label: '失败', cls: 'is-wait' };
+  return { label: '已完成', cls: '' };
+}
+
+function sessionTurnHtml(turn) {
+  const tools = toolsOf(turn);
+  const waiting = turn.status === 'waiting';
+  const answer = turn.a || (turn.status === 'running' ? '正在生成回答…' : waiting ? '等待审批后继续。' : '');
+  return '<article class="sv-turn' + (turn.locked ? ' is-locked' : '') + '">'
+    + '<div class="sv-row"><div class="sv-role">你</div><div class="sv-bubble is-user">' + md(turn.q) + '</div></div>'
+    + (tools.length
+      ? '<div class="sv-process"><span class="sv-process-caret">▸</span>工作过程 · ' + tools.length + ' 个工具 · ' + fmtMs(turn.usage.durationMs) + '</div>'
+      : '')
+    + (answer
+      ? '<div class="sv-row"><div class="sv-role">Claude</div><div class="sv-bubble is-answer">' + md(answer) + '</div></div>'
+      : '')
+    + '<div class="sv-tail"><span>' + fmtTok(turn.usage.input + turn.usage.output) + ' tok</span>'
+    + (turn.endedAt ? '<span>' + esc(turn.endedAt) + '</span>' : '')
+    + (turn.locked ? '<span class="sv-lock-tag">只读快照</span>' : '')
+    + '<span class="spacer"></span>'
+    + '<button class="sv-link" data-action="open-detail" data-node="' + turn.id + '">在画布打开</button></div>'
+    + '</article>';
+}
+
+function sessionApprovalCard(hit) {
+  const a = hit.approval;
+  return '<div class="sv-approval" data-approval-anchor>'
+    + '<div class="sv-approval-strip"><span class="status-dot dot-wait"></span>等待审批</div>'
+    + '<div class="sv-approval-body">'
+    + '<div class="sv-approval-title">工具 ' + esc(a.tool) + ' 请求越权执行</div>'
+    + '<div class="sv-approval-desc">' + esc(a.reason) + '</div>'
+    + '<pre class="sv-approval-cmd">' + esc(a.args) + '</pre>'
+    + '</div>'
+    + '<div class="sv-approval-actions">'
+    + '<button class="btn" data-action="approve" data-approval="' + a.id + '" data-outcome="rejected">拒绝</button>'
+    + '<button class="btn" data-action="approve" data-approval="' + a.id + '" data-outcome="allowed-once">允许一次</button>'
+    + '<button class="btn is-primary" data-action="approve" data-approval="' + a.id + '" data-outcome="allowed-session">始终允许</button>'
+    + '</div></div>';
+}
+
+function sessionComposer() {
+  return '<div class="sv-composer-box"><div class="sv-composer-input">继续这个会话…</div>'
+    + '<button class="btn is-primary" disabled>发送</button></div>';
+}
+
+function renderSessionView() {
+  const view = byId('#sessionView');
+  const session = sessionViewData();
+  if (!session) {
+    view.hidden = true;
+    view.innerHTML = '';
+    return;
+  }
+  view.hidden = false;
+  const status = sessionStatusLabel(session);
+  const pending = allPending().find((x) => x.session.id === session.id);
+  const turns = session.turns.filter((t) => !t.isPending);
+  const locked = session.status === 'locked' || turns.some((t) => t.locked);
+  view.innerHTML = '<div class="sv-head">'
+    + '<button class="sv-back" data-action="close-session">← 画布</button>'
+    + '<div class="sv-title"><b>' + esc(session.title) + '</b>'
+    + '<span>' + esc(session.cwd) + ' · ' + turns.length + ' 轮</span></div>'
+    + '<span class="sv-status ' + status.cls + '">' + status.label + '</span>'
+    + '</div>'
+    + (locked ? '<div class="sv-lock-banner"><b>只读快照。</b>源会话仍被其他 writer 占用 / 无法确认空闲。'
+      + '接管是会话级动作：重新检查 writer 后再解锁。<button class="btn" data-action="recheck-lock">重新检查并接管</button></div>' : '')
+    + '<div class="sv-scroll" id="svScroll">' + turns.map(sessionTurnHtml).join('') + '</div>'
+    + '<div class="sv-composer">' + (pending ? sessionApprovalCard(pending) : sessionComposer()) + '</div>';
+  const scroll = byId('#svScroll');
+  if (scroll) scroll.scrollTop = scroll.scrollHeight;
 }
 
 function render() {
@@ -207,8 +282,8 @@ function render() {
   renderAttention();
   renderPanel();
   renderSummary();
+  renderSessionView();
   renderChrome();
-  updateTitle();
   drawEdges();
   if (state.variant === 'C') requestAnimationFrame(scrollFilmIntoView);
 }
