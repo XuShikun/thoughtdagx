@@ -111,7 +111,7 @@ URL 参数可复现某个画面：`?variant=B&state=approval&zoom=map&node=s2-3&
 ## 原型提出的候选答案（需要你确认，不是已定决策）
 
 1. **详情面板是只读投影。** 已发送轮次不可原地编辑；问题旁的“编辑”打开的是“重做”说明（fork + `previewRewind`），不是就地编辑框。分支是另一个入口，不改变文件。
-   > 关联 ticket #17 的 research 补充：standalone fork 的 child 不继承 file-history，只有 child-native 轮次能 rewind；因此“重做”入口需要按轮次记录 checkpoint owner，继承前缀轮次只保留“分支”。本原型没有区分这一点（fixture 都在同一会话内），UI 层需要在轮次菜单里按 owner 禁用重做。
+   > 关联 ticket #17 的 research 补充：checkpoint 属于创建它的 session；standalone fork 的 child 不继承 file-history，所以在 child 内对继承前缀轮次 rewind 会 `anchor-missing`。重做必须路由回 checkpoint owner（#9 的 recipe 本就在源 session 上 `applyRewind`）；只有 UI 在 child 内展示继承轮次时，才需要降级为仅分支。本原型 fixture 都在同一会话内，未模拟 owner 路由。
 2. **审批在时间线里是一个事件，在审阅视图里是一张卡。** 两者都带工具、参数、原因、允许一次/本会话允许/拒绝；解决后保留 outcome 与时间。
 3. **plan mode 的 plan 单独成块**，与审批相邻，不塞进工具输出。
 4. **长输出三段式**：默认折叠 + 有高度上限；展开后行内搜索并显示命中行数；复制整段输出。
