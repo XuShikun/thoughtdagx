@@ -68,6 +68,58 @@ _Avoid_: re-import (when it means sync)
 The provider session's leaf has moved past the anchor the imported DSH session last wrote, because another writer appended turns.
 _Avoid_: conflict (a lease conflict is a different thing)
 
+**Branch**:
+A new session forked at a turn that is kept; the source session is unchanged and the working tree is not restored.
+_Avoid_: fork (the provider primitive), split
+
+**Redo**:
+The action that forks before a turn, discards that turn and later turns in the new session, and restores the files touched by that turn to their state before its user message.
+_Avoid_: retry, regenerate (those keep the turn), rewind (file-only)
+
+**File rewind**:
+Restoring only the files touched by a turn's main-conversation Write/Edit to their state before its user message; it does not change the conversation.
+_Avoid_: rollback (implies the conversation too), undo
+
+**File-state stale**:
+A turn or session whose conversation remains but whose file changes have been undone by a later redo or file rewind.
+_Avoid_: dirty, out of sync
+
+**Branch cut**:
+The turn boundary where a fork is taken: a branch keeps turn N and cuts after it; a redo cuts before turn N.
+_Avoid_: checkpoint, cursor
+
 **Provider session**:
 The provider's own session identity (for Claude, its session uuid); never the canvas identity.
 _Avoid_: agent session
+
+**Session frame**:
+The canvas region that groups one session's turn nodes; its bounds are derived from its members, not stored as free geometry.
+_Avoid_: session group, container
+
+**Unbind**:
+Removing a session's frame, all its turn nodes and incident edges from a canvas; the session survives in the host registry.
+_Avoid_: delete session, detach (a converted session is detached from a runtime, not unbound)
+
+**Canvas document**:
+The per-canvas persisted record of frames, nodes, edges, layout, pending turns and canvas-owned state; it holds no session turn content.
+_Avoid_: canvas (a canvas is the document plus its runtime projection), project
+
+**Session registry**:
+The host-side authoritative record of sessions, imports, lineage, home canvas, lock/divergence, provider anchors, and branch/rewind/subagent facts.
+_Avoid_: link ledger (that is the provider-anchor half), database
+
+**Projection**:
+A session's turns as rendered from DSH snapshots and events rather than stored copies.
+_Avoid_: mirror, snapshot
+
+**Orphaned session**:
+A session registry record whose DSH session no longer exists; kept for lineage and re-import until explicitly forgotten.
+_Avoid_: deleted session
+
+**Injection**:
+The one-time transfer of a canvas node's context into a session turn; it is a canvas-owned relation, not session history.
+_Avoid_: mirror, sync
+
+**Frozen source**:
+A node whose content has been sent in an injection; it stays read-only globally until explicitly unfrozen.
+_Avoid_: locked (a locked session is a lease state), archived
