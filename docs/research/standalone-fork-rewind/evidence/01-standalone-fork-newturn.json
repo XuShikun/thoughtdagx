@@ -1,0 +1,309 @@
+{
+  "facts": {
+    "source": {
+      "sessionId": "eb814cf4-6d06-4d16-a3b9-bec215026b5d",
+      "w1": "80a41d73-50b6-4d78-8510-f500a8c17c55",
+      "w2": "aa6085fe-f3c9-48e6-945e-f40a5ed29d9e",
+      "f_content": "two",
+      "file_history": [
+        {
+          "name": "9e9aee22fc574756@v2",
+          "size": 3,
+          "mtime": 1796375067100.9277
+        }
+      ],
+      "transcript": {
+        "path": "/tmp/tdag-fork-rewind/home/.claude/projects/-tmp-tdag-fork-rewind-work-s1/eb814cf4-6d06-4d16-a3b9-bec215026b5d.jsonl",
+        "exists": true,
+        "bytes": 144867,
+        "rowCount": 41,
+        "userRows": [
+          {
+            "uuid": "80a41d73-50b6-4d78-8510-f500a8c17c55",
+            "parentUuid": null,
+            "forkedFrom": null
+          },
+          {
+            "uuid": "3d2656af-4623-493c-b870-379f87b849d2",
+            "parentUuid": "311a1749-32ec-42be-be1e-28d13782e846",
+            "forkedFrom": null
+          },
+          {
+            "uuid": "aa6085fe-f3c9-48e6-945e-f40a5ed29d9e",
+            "parentUuid": "cea768f5-3c51-4d77-9ba5-243db47735df",
+            "forkedFrom": null
+          },
+          {
+            "uuid": "b8e72cf1-853a-4023-aff2-09aa023df934",
+            "parentUuid": "b2cb699a-bc26-4f92-8c5e-8160aaa03db5",
+            "forkedFrom": null
+          }
+        ],
+        "checkpointRows": [
+          {
+            "type": "file-history-snapshot",
+            "messageId": "80a41d73-50b6-4d78-8510-f500a8c17c55",
+            "snapshot": [
+              "messageId",
+              "trackedFileBackups",
+              "timestamp"
+            ]
+          },
+          {
+            "type": "file-history-delta",
+            "messageId": "311a1749-32ec-42be-be1e-28d13782e846"
+          },
+          {
+            "type": "file-history-snapshot",
+            "messageId": "aa6085fe-f3c9-48e6-945e-f40a5ed29d9e",
+            "snapshot": [
+              "messageId",
+              "trackedFileBackups",
+              "timestamp"
+            ]
+          }
+        ]
+      }
+    },
+    "fork": {
+      "sourceId": "eb814cf4-6d06-4d16-a3b9-bec215026b5d",
+      "childId": "efe2a4d5-fb17-49ed-9b0d-8cb458ca0cd1",
+      "child_file_history": null,
+      "child_transcript": {
+        "path": "/tmp/tdag-fork-rewind/home/.claude/projects/-tmp-tdag-fork-rewind-work-s1/efe2a4d5-fb17-49ed-9b0d-8cb458ca0cd1.jsonl",
+        "exists": true,
+        "bytes": 93414,
+        "rowCount": 22,
+        "userRows": [
+          {
+            "uuid": "8c05be42-ce71-4997-979d-2385aa3118ac",
+            "parentUuid": null,
+            "forkedFrom": {
+              "sessionId": "eb814cf4-6d06-4d16-a3b9-bec215026b5d",
+              "messageUuid": "80a41d73-50b6-4d78-8510-f500a8c17c55"
+            }
+          },
+          {
+            "uuid": "c335f3d6-eb15-4b0e-b52b-ec53a6134b96",
+            "parentUuid": "f46a01f8-338e-42d2-b7a6-d44355d64761",
+            "forkedFrom": {
+              "sessionId": "eb814cf4-6d06-4d16-a3b9-bec215026b5d",
+              "messageUuid": "3d2656af-4623-493c-b870-379f87b849d2"
+            }
+          },
+          {
+            "uuid": "e9265262-0bfd-4d71-a663-f4e12bdbf882",
+            "parentUuid": "420f32a8-e142-418c-b32d-792c99b1810a",
+            "forkedFrom": {
+              "sessionId": "eb814cf4-6d06-4d16-a3b9-bec215026b5d",
+              "messageUuid": "aa6085fe-f3c9-48e6-945e-f40a5ed29d9e"
+            }
+          },
+          {
+            "uuid": "c4a6a646-3415-40c2-92d4-6e659d12fba3",
+            "parentUuid": "a84496f3-efb9-49c3-8c42-919f9c81f6da",
+            "forkedFrom": {
+              "sessionId": "eb814cf4-6d06-4d16-a3b9-bec215026b5d",
+              "messageUuid": "b8e72cf1-853a-4023-aff2-09aa023df934"
+            }
+          }
+        ],
+        "checkpointRows": []
+      },
+      "child_user_uuids": [
+        {
+          "uuid": "8c05be42-ce71-4997-979d-2385aa3118ac",
+          "snippet": "{\"role\":\"user\",\"content\":\"Use the Write tool to create f.txt whose content is ex"
+        },
+        {
+          "uuid": "c335f3d6-eb15-4b0e-b52b-ec53a6134b96",
+          "snippet": "{\"role\":\"user\",\"content\":[{\"tool_use_id\":\"call_00_5a7f7ac0smz53jqvv23pjrdv\",\"typ"
+        },
+        {
+          "uuid": "e9265262-0bfd-4d71-a663-f4e12bdbf882",
+          "snippet": "{\"role\":\"user\",\"content\":\"Use the Edit tool to replace one with two in f.txt.\\nD"
+        },
+        {
+          "uuid": "c4a6a646-3415-40c2-92d4-6e659d12fba3",
+          "snippet": "{\"role\":\"user\",\"content\":[{\"tool_use_id\":\"call_f9ee11f913614cf19a471c33\",\"type\":"
+        }
+      ],
+      "remappedW1": "8c05be42-ce71-4997-979d-2385aa3118ac",
+      "getSessionMessages_count": 9
+    },
+    "child_new_turn": {
+      "requestedUuid": "894f4dee-cd7b-4677-a0b5-a3fc3a7dbf5d",
+      "result_subtype": "success",
+      "is_error": false,
+      "user_message_uuid": "894f4dee-cd7b-4677-a0b5-a3fc3a7dbf5d",
+      "session_id": "efe2a4d5-fb17-49ed-9b0d-8cb458ca0cd1",
+      "f_content": "three",
+      "child_file_history_after_turn": [
+        {
+          "name": "9e9aee22fc574756@v1",
+          "size": 3,
+          "mtime": 1796375076890.5664
+        }
+      ],
+      "child_transcript_after_turn": {
+        "path": "/tmp/tdag-fork-rewind/home/.claude/projects/-tmp-tdag-fork-rewind-work-s1/efe2a4d5-fb17-49ed-9b0d-8cb458ca0cd1.jsonl",
+        "exists": true,
+        "bytes": 150548,
+        "rowCount": 43,
+        "userRows": [
+          {
+            "uuid": "8c05be42-ce71-4997-979d-2385aa3118ac",
+            "parentUuid": null,
+            "forkedFrom": {
+              "sessionId": "eb814cf4-6d06-4d16-a3b9-bec215026b5d",
+              "messageUuid": "80a41d73-50b6-4d78-8510-f500a8c17c55"
+            }
+          },
+          {
+            "uuid": "c335f3d6-eb15-4b0e-b52b-ec53a6134b96",
+            "parentUuid": "f46a01f8-338e-42d2-b7a6-d44355d64761",
+            "forkedFrom": {
+              "sessionId": "eb814cf4-6d06-4d16-a3b9-bec215026b5d",
+              "messageUuid": "3d2656af-4623-493c-b870-379f87b849d2"
+            }
+          },
+          {
+            "uuid": "e9265262-0bfd-4d71-a663-f4e12bdbf882",
+            "parentUuid": "420f32a8-e142-418c-b32d-792c99b1810a",
+            "forkedFrom": {
+              "sessionId": "eb814cf4-6d06-4d16-a3b9-bec215026b5d",
+              "messageUuid": "aa6085fe-f3c9-48e6-945e-f40a5ed29d9e"
+            }
+          },
+          {
+            "uuid": "c4a6a646-3415-40c2-92d4-6e659d12fba3",
+            "parentUuid": "a84496f3-efb9-49c3-8c42-919f9c81f6da",
+            "forkedFrom": {
+              "sessionId": "eb814cf4-6d06-4d16-a3b9-bec215026b5d",
+              "messageUuid": "b8e72cf1-853a-4023-aff2-09aa023df934"
+            }
+          },
+          {
+            "uuid": "894f4dee-cd7b-4677-a0b5-a3fc3a7dbf5d",
+            "parentUuid": "ecd33a5d-6b29-434d-88d2-fa2b277ada7c",
+            "forkedFrom": null
+          },
+          {
+            "uuid": "cb1367e1-b047-4441-86f8-701ff7c09551",
+            "parentUuid": "d0fe33af-1aa1-4577-a6ce-2e23ab6f879a",
+            "forkedFrom": null
+          }
+        ],
+        "checkpointRows": [
+          {
+            "type": "file-history-snapshot",
+            "messageId": "894f4dee-cd7b-4677-a0b5-a3fc3a7dbf5d",
+            "snapshot": [
+              "messageId",
+              "trackedFileBackups",
+              "timestamp"
+            ]
+          },
+          {
+            "type": "file-history-delta",
+            "messageId": "d0fe33af-1aa1-4577-a6ce-2e23ab6f879a"
+          }
+        ]
+      }
+    },
+    "rewind_dry_run": {
+      "inherited_original_uuid": {
+        "canRewind": false,
+        "error": "No file checkpoint found for this message."
+      },
+      "inherited_remapped_uuid": {
+        "canRewind": false,
+        "error": "No file checkpoint found for this message."
+      },
+      "new_turn_uuid": {
+        "canRewind": true,
+        "filesChanged": [
+          "/tmp/tdag-fork-rewind/work/s1/f.txt"
+        ],
+        "insertions": 1,
+        "deletions": 1
+      },
+      "f_content_before_real": "three"
+    },
+    "rewind_real_new_turn": {
+      "result": {
+        "canRewind": true,
+        "skippedLinks": 0
+      },
+      "f_content_after_real": "two",
+      "child_file_history_after_rewind": [
+        {
+          "name": "9e9aee22fc574756@v1",
+          "size": 3,
+          "mtime": 1796375076890.5664
+        }
+      ]
+    },
+    "child_second_rewind": {
+      "requestedUuid": "4c3d2783-f221-4974-965a-417025236211",
+      "result_subtype": "success",
+      "f_content_after_turn5": "four",
+      "dry_w5": {
+        "canRewind": true,
+        "filesChanged": [
+          "/tmp/tdag-fork-rewind/work/s1/f.txt"
+        ],
+        "insertions": 1,
+        "deletions": 1
+      },
+      "real_w5": {
+        "canRewind": true,
+        "skippedLinks": 0
+      },
+      "f_content_after_second_rewind": "two",
+      "child_file_history_final": [
+        {
+          "name": "9e9aee22fc574756@v1",
+          "size": 3,
+          "mtime": 1796375076890.5664
+        }
+      ]
+    },
+    "child_without_checkpointing": {
+      "result_subtype": "success",
+      "dry_w6": {
+        "canRewind": false,
+        "error": "File rewinding is not enabled."
+      }
+    }
+  },
+  "messages": {
+    "child_tail": [
+      {
+        "type": "assistant",
+        "uuid": "288c0985-9b97-418b-a6ac-d191670158e6"
+      },
+      {
+        "type": "assistant",
+        "uuid": "59cb473c-01f4-473e-b6f5-1e8c479a7615"
+      },
+      {
+        "type": "user",
+        "uuid": "879778ef-01b2-4d56-a418-5a6d7bb06121"
+      },
+      {
+        "type": "assistant",
+        "uuid": "a250a38b-5e2a-4c26-b7fd-7ac7c6ff3bc6"
+      },
+      {
+        "type": "result",
+        "subtype": "success",
+        "uuid": "e3e9ed86-2096-4d1b-ba1c-401602669162"
+      },
+      {
+        "type": "command_lifecycle",
+        "uuid": "278c8554-9f9d-46a3-aa22-5c1ce8437ad8"
+      }
+    ]
+  }
+}
