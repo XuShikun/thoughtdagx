@@ -53,12 +53,14 @@ ticket #11 已无待决策项，以下为终版口径；B/C 只保留为原型�
 
 ### 实现指针
 
-- 多轮活动行（展开/折叠、状态点、detail）：`../3rdparty/relay-dsh-plugin-claude/src/client/ClaudeActivityView.tsx`、`ClaudeActivityView.module.css`。
-- DSH 原生轮次过程（折叠 header、运行中 detail、工具分类）：`../deepseek-harness/packages/client/ui-chat/src/client/chat/ChatGroupSeat.tsx`、`TurnProcessNodeView.tsx`、`../deepseek-harness/packages/client/ui-chat/src/client/conversation-nodes/process-activity.ts`。
-- 审批卡与 composer takeover：`../deepseek-harness/packages/client/ui-approval/src/client/ApprovalCard.tsx`、`ApprovalPanel.tsx`、`index.ts`；`../deepseek-harness/packages/client/ui-chat/src/client/chat/ChatView.tsx` 里“审批和提问接管 composer，不再画 inline flow card”的注释是边界依据。
-- 侧栏 pending 状态：`../deepseek-harness/packages/client/ui-workspace/src/client/rows/Rows.tsx` 的 `sessionStatuses()`（pending 优先、warning 点），文案在 `ui-workspace/src/client/locales.ts`。
-- 每轮用量：`../deepseek-harness/packages/client/ui-chat/src/client/chat/TurnUsagePanel.tsx`、`StatsPills.tsx`。
-- 跳回会话视图：`../deepseek-harness/packages/client/ui-workspace/src/client/navigation.ts` 的 `openSession(target)`；不要自绘第二套 session view。
+以下路径相对工作区根（仓库的上一级 `dsh/`）：
+
+- 多轮活动行（展开/折叠、状态点、detail）：`3rdparty/relay-dsh-plugin-claude/src/client/ClaudeActivityView.tsx`、`ClaudeActivityView.module.css`。
+- DSH 原生轮次过程（折叠 header、运行中 detail、工具分类）：`deepseek-harness/packages/client/ui-chat/src/client/chat/ChatGroupSeat.tsx`、`TurnProcessNodeView.tsx`、`deepseek-harness/packages/client/ui-chat/src/client/conversation-nodes/process-activity.ts`。
+- 审批卡与 composer takeover：`deepseek-harness/packages/client/ui-approval/src/client/ApprovalCard.tsx`、`ApprovalPanel.tsx`、`index.ts`；`deepseek-harness/packages/client/ui-chat/src/client/chat/ChatView.tsx` 里“审批和提问接管 composer，不再画 inline flow card”的注释是边界依据。
+- 侧栏 pending 状态：`deepseek-harness/packages/client/ui-workspace/src/client/rows/Rows.tsx` 的 `sessionStatuses()`（pending 优先、warning 点），文案在 `ui-workspace/src/client/locales.ts`。
+- 每轮用量：`deepseek-harness/packages/client/ui-chat/src/client/chat/TurnUsagePanel.tsx`、`StatsPills.tsx`。
+- 跳回会话视图：`deepseek-harness/packages/client/ui-workspace/src/client/navigation.ts` 的 `openSession(target)`；不要自绘第二套 session view。
 
 ## 三种信息层级
 
