@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>原型 · 新建会话与 provider 选择</title>
+<link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <!-- PROTOTYPE, throwaway: docs/request/prototypes/new-session-provider/
+       问题：显式「新建会话」的入口、形态与状态。
+       A 画布工具栏 + 对话框；B 画布内联草稿分区；C 跳 DSH 原生新会话页。
+       侧边栏原生「新会话」不自动上画布；手动导入。 -->
+
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark">TD</span>
+      <span>Agent 研究台</span>
+      <span class="topbar-sep">/</span>
+      <span class="topbar-muted">画布</span>
+    </div>
+    <div class="topbar-right" id="topbarRight"></div>
+  </header>
+
+  <div class="shell">
+    <aside class="sidebar" id="sidebar"><!-- rendered by app.js --></aside>
+    <main class="stage" id="stage"><!-- rendered by app.js --></main>
+  </div>
+
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <defs>
+      <marker id="arrow-cont" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+        <path d="M0,0 L10,5 L0,10 z" fill="#6B5CE7"></path>
+      </marker>
+      <marker id="arrow-fork" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+        <path d="M0,0 L10,5 L0,10 z" fill="#6B5CE7"></path>
+      </marker>
+    </defs>
+  </svg>
+
+  <div class="toast" id="toast" hidden></div>
+
+  <!-- Floating variant switcher: prototype chrome, not part of the design. -->
+  <div class="protobar" role="toolbar" aria-label="原型变体切换">
+    <button id="prevVariant" class="proto-arrow" aria-label="上一个变体">←</button>
+    <div class="proto-label">
+      <span id="variantKey">A</span>
+      <span class="proto-name" id="variantName">工具栏 + 对话框</span>
+    </div>
+    <button id="nextVariant" class="proto-arrow" aria-label="下一个变体">→</button>
+    <span class="proto-divider"></span>
+    <button class="proto-scene" data-scene="reset">重置</button>
+    <button class="proto-scene" data-scene="create">创建面</button>
+    <button class="proto-scene" data-scene="locked">首轮后</button>
+    <button class="proto-scene" data-scene="fork">从轮次分支</button>
+    <button class="proto-scene" data-scene="invalid">无效目录</button>
+    <button class="proto-scene" data-scene="failure">创建失败</button>
+    <button class="proto-scene" data-scene="dup">同名</button>
+    <span class="proto-tag">PROTOTYPE</span>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
