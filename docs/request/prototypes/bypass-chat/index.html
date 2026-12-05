@@ -3,16 +3,16 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>原型 · 旁路对话：引用边 + 对话节点（A/B/C）</title>
+<title>原型 · 旁路对话：拉线引用（单轮 / 全文）</title>
 <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
   <!-- PROTOTYPE, throwaway: docs/request/prototypes/bypass-chat/
-       Ticket #13. Three interaction models for a single-session bypass:
-         A — drag a dashed reference out of a turn (wire-first)
-         B — create a node, add references from its tray (node-first)
-         C — start a bypass thread from a turn (anchor-first)
-       The bottom bar is prototype chrome, not part of the design. -->
+       Ticket #13. Chosen model: drag a reference out of a turn.
+         plain drag = full reference (dotted, whole ancestor chain Q/A)
+         Alt + drag = single-turn reference (dashed, source Q/A + trail)
+       Depth is chosen at creation; there is no depth toggle. The bottom bar
+       is prototype chrome, not part of the design. -->
 
   <header class="topbar">
     <div class="brand">
@@ -22,7 +22,7 @@
       <span class="topbar-muted">画布</span>
     </div>
     <div class="topbar-right">
-      <button class="ghost-btn" data-help>引用 ≠ 注入</button>
+      <button class="ghost-btn" data-help>线型 = 深度</button>
       <button class="ghost-btn" id="resetBtn" title="恢复初始演示状态">↺ 重置演示</button>
     </div>
   </header>
@@ -43,7 +43,7 @@
     <main class="stage" id="stage">
       <div class="canvas-tools">
         <span class="canvas-title" id="canvasTitle">会话与对话，同一张画布</span>
-        <span class="canvas-sub" id="canvasSub">工作层 · 虚线 = 跨上下文</span>
+        <span class="canvas-sub" id="canvasSub">工作层 · 虚线 = 单轮 · 点线 = 全文</span>
         <div class="legend" id="legend"></div>
       </div>
       <div class="status-banner" id="statusBanner" hidden></div>
@@ -66,14 +66,14 @@
 
   <div class="protobar" role="toolbar" aria-label="原型演示">
     <span class="proto-tag">PROTOTYPE</span>
-    <button class="proto-arrow" data-variant-prev title="上一个形态（←）">‹</button>
-    <span class="proto-label" id="variantLabel">A · 拉线引用</span>
-    <button class="proto-arrow" data-variant-next title="下一个形态（→）">›</button>
+    <span class="proto-label" id="variantLabel">A · 拉线引用（定稿）</span>
+    <span class="proto-sep"></span>
+    <span class="proto-hint">普通拖 = 全文（点线） · Alt 拖 = 单轮（虚线）</span>
     <span class="proto-sep"></span>
     <span class="proto-hint">演示状态</span>
     <button class="proto-state" data-demo="initial">初始</button>
-    <button class="proto-state" data-demo="full">全文引用</button>
-    <button class="proto-state" data-demo="firstonly" id="firstOnlyBtn">仅首轮</button>
+    <button class="proto-state" data-demo="full">全文</button>
+    <button class="proto-state" data-demo="summary">单轮</button>
     <button class="proto-state" data-demo="contrast">对照注入</button>
   </div>
 

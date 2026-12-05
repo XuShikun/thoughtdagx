@@ -134,6 +134,7 @@ button { font-family: inherit; }
 .legend-item { display: flex; align-items: center; gap: 5px; white-space: nowrap; }
 .lg-line { width: 20px; height: 0; border-top: 2px solid var(--accent); }
 .lg-line.dashed { border-top-style: dashed; border-top-color: var(--gray); }
+.lg-line.dotted { border-top-style: dotted; border-top-width: 3px; border-top-color: var(--gray); }
 .lg-dot { width: 7px; height: 7px; border-radius: 50%; background: #c9bfa8; }
 
 .status-banner {
@@ -187,8 +188,10 @@ button { font-family: inherit; }
   transition: stroke-width .12s ease;
 }
 .edge-cont, .edge-branch { stroke: var(--accent); stroke-width: 2.4; }
-.edge-ref, .edge-inj { stroke: var(--gray); stroke-width: 2; stroke-dasharray: 7 5; }
-.edge-ref.is-full { stroke-dasharray: 2 4; }
+/* dashed = single-turn reference (source Q/A + question trail) */
+.edge-ref { stroke: var(--gray); stroke-width: 2; stroke-dasharray: 7 5; }
+/* dotted = full reference (whole ancestor chain) or injection */
+.edge-ref.is-full, .edge-inj { stroke: var(--gray); stroke-width: 3; stroke-dasharray: 1 5; }
 .edge-inj.is-frozen { stroke: #b8ae99; opacity: .65; }
 .edge-path:hover { stroke-width: 3.2; }
 .edge-path.is-selected { stroke-width: 3.6; }
