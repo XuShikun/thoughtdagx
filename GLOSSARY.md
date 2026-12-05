@@ -12,6 +12,10 @@ _Avoid_: conversation (for agent sessions), thread
 One user message and its assistant response inside a session; the canvas node.
 _Avoid_: message, round, exchange
 
+**Turn payload**:
+The single user message sent for one turn: the cross-boundary staged context plus the question. It never repeats the target session's own history.
+_Avoid_: prompt, context dump
+
 **Session provider**:
 The canvas-facing contract that creates, reads, forks, and drives sessions; the host implements it over DSH.
 _Avoid_: adapter, runtime
@@ -35,6 +39,10 @@ _Avoid_: checkpoint, cursor
 **Pending turn**:
 A turn whose question and staged context exist on the canvas but have not been sent to the session.
 _Avoid_: draft, composer state
+
+**Staged context**:
+The cross-boundary materials and references assembled for a pending turn before send.
+_Avoid_: injected history, context snapshot
 
 **Converted session**:
 A session turned into canvas-native compiled context; it keeps its frame and turn chain but no longer follows a runtime.
@@ -123,3 +131,11 @@ _Avoid_: mirror, sync
 **Frozen source**:
 A node whose content has been sent in an injection; it stays read-only globally until explicitly unfrozen.
 _Avoid_: locked (a locked session is a lease state), archived
+
+**Full reference**:
+A cross-mechanism reference that carries the source turn's whole ancestor chain Q/A; dotted, and fixed by the creation gesture.
+_Avoid_: deep reference, full edge
+
+**Single-turn reference**:
+A cross-mechanism reference that carries the source turn's Q/A plus the upstream question trail; dashed.
+_Avoid_: quote reference, shallow reference

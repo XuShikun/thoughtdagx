@@ -9,6 +9,7 @@ Cross-boundary edges carry context by stroke: solid means the same managed conte
 - The existing "full" UI path is retired: `setEdgeStructural` and the depth chip no longer turn a reference solid, and `setCrossLinkDepth` is not a depth control (it is unused and may be removed). Solid conversion remains only for edges that genuinely become same-context structure.
 - An edge points at a session turn; the node it lands on carries the session/frame identity. Multi-session references stay out of scope; if a session itself later becomes a reference source, a `sourceKind` field is added then, not now.
 - Cross-boundary ancestry comes from the DSH session turn sequence, because the session store is the source of truth and the canvas is a projection (ADR 0005). It must not be derived from canvas `walkUpAncestors`; the payload format and derivation are settled in the injection-payload ticket.
+- Full/dotted exists only across a mechanism boundary: a session turn into a canvas node, or a canvas node/material into a pending turn. Within one session or one canvas mainline, solid already carries the context; a full reference there would duplicate it. Single-turn dashed references remain available within a canvas. (Amended by ADR 0007.)
 - This amends the earlier edge-grammar decision that references and injection share one ordinary dashed stroke with no third stroke.
 
 **Considered and rejected**
