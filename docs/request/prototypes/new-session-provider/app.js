@@ -399,15 +399,11 @@
     const f = frameById(frameId);
     if (!f || f.locked) return;
     state.frames = state.frames.filter(x => x.id !== frameId);
-    const s = sessionFor(frameId);
-    if (s) {
-      s.onCanvas = false;
-      s.title = '新会话（空白）';
-      s.meta = '未放置 · 可再次导入';
-      s.blank = true;
-    }
+    // Decided in review: cancelling a blank canvas-created session before its
+    // first turn deletes the session too — no unplaced orphan in the sidebar.
+    state.sessions = state.sessions.filter(s => s.id !== frameId);
     if (state.draft === frameId) state.draft = null;
-    showToast('分区已移除', '空白会话保留在侧栏，未放置；需要时再从「更多」导入。');
+    showToast('空分区已取消', '空白会话一并删除；它还没有轮次，不会在侧栏留下未放置项。');
     render();
   }
 
