@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>DSH sidebar-row drag → same-origin iframe probe</title>
+  <style>
+    body { margin: 0; font: 14px system-ui, sans-serif; display: flex; height: 100vh; }
+    #row {
+      width: 260px; padding: 12px; margin: 24px; height: 32px; box-sizing: border-box;
+      border: 1px solid #ccc; border-radius: 6px; background: #f6f6f6; cursor: grab;
+    }
+    #canvas { flex: 1; border: 0; border-left: 1px solid #ddd; }
+    #overlay {
+      position: fixed; display: none; z-index: 10; background: rgba(90, 120, 255, .15);
+      outline: 2px dashed #5a78ff; align-items: center; justify-content: center; font-weight: 600;
+    }
+    #overlay.on { display: flex; }
+  </style>
+</head>
+<body>
+  <!-- Mirrors ui-workspace's SessionNodeItem: the whole row is draggable,
+       sets application/x-dsh-session to the session id, effectAllowed copy,
+       and no text/plain when the row is not reorderable. -->
+  <div id="row" draggable="true" role="treeitem" tabindex="0">Session row (drag me)</div>
+  <iframe id="canvas" src="frame.html" title="canvas"></iframe>
+  <div id="overlay">drop here</div>
+
+  <script>
+    const overlay = document.getElementById('overlay')
+    const canvas = document.getElementById('canvas')
+    const log = (entry) => { (window.__probeLog ??= []).push(entry) }
+
+    document.getElementById('row').addEventListener('dragstart', (event) => {
+      event.dataTransfer.effectAllowed = 'copy' // ui-workspace non-reorderable row
+      event.dataTransfer.setData('application/x-dsh-session', 'session-abc')
+      log({ phase: 'dragstart', types: [...event.dataTransfer.types] })
+      // Fallback design under test: a top-document layer above the iframe,
+      // sized to the iframe's viewport rectangle, accepts the drop in the
+      // parent document and forwards the id to the canvas by postMessage.
+      if (!window.__enableOverlayFallback) return
+      const rect = canvas.getBoundingClientRect()
+      overlay.style.left = rect.left + 'px'
+      overlay.style.top = rect.top + 'px'
+      overlay.style.width = rect.width + 'px'
+      overlay.style.height = rect.height + 'px'
+      overlay.classList.add('on')
+    })
+    document.addEventListener('dragend', () => { overlay.classList.remove('on') })
+
+    overlay.addEventListener('dragover', (event) => {
+      event.preventDefault()
+      event.dataTransfer.dropEffect = 'copy'
+    })
+    overlay.addEventListener('drop', (event) => {
+      event.preventDefault()
+      overlay.classList.remove('on')
+      const id = event.dataTransfer.getData('application/x-dsh-session')
+      log({ phase: 'overlay-drop', id, types: [...event.dataTransfer.types] })
+      window.__overlayDrop = { id }
+      canvas.contentWindow.postMessage({ source: 'probe', type: 'forwarded-drop', id }, location.origin)
+    })
+
+    window.addEventListener('message', (event) => {
+      if (event.data?.source !== 'probe') return
+      log({ phase: 'message', data: event.data })
+      window.__probeResult = event.data
+    })
+  </script>
+</body>
+</html>

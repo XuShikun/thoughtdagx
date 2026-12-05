@@ -1,0 +1,5 @@
+date: 2026-12-05T08:15:32+08:00
+chrome: Google Chrome 138.0.7204.157 
+node: v26.13.1
+playwright: 1.61.1
+platform: linux x86_64

@@ -1,0 +1,70 @@
+{
+  "nativeCrossFrame": "{\"source\":\"probe\",\"type\":\"native-drop\",\"id\":\"session-abc\",\"error\":null,\"types\":[\"application/x-dsh-session\"],\"sawDragOverTypes\":[\"application/x-dsh-session\"]}",
+  "nativeCrossFrameParent": {
+    "source": "probe",
+    "type": "native-drop",
+    "id": "session-abc",
+    "error": null,
+    "types": [
+      "application/x-dsh-session"
+    ],
+    "sawDragOverTypes": [
+      "application/x-dsh-session"
+    ]
+  },
+  "nativeLog": [
+    {
+      "phase": "dragstart",
+      "types": [
+        "application/x-dsh-session"
+      ]
+    },
+    {
+      "phase": "message",
+      "data": {
+        "source": "probe",
+        "type": "native-drop",
+        "id": "session-abc",
+        "error": null,
+        "types": [
+          "application/x-dsh-session"
+        ],
+        "sawDragOverTypes": [
+          "application/x-dsh-session"
+        ]
+      }
+    }
+  ],
+  "overlayFallbackParent": {
+    "id": "session-abc"
+  },
+  "overlayFallbackMessage": {
+    "source": "probe",
+    "type": "forwarded-drop-received",
+    "id": "session-abc"
+  },
+  "overlayLog": [
+    {
+      "phase": "dragstart",
+      "types": [
+        "application/x-dsh-session"
+      ]
+    },
+    {
+      "phase": "overlay-drop",
+      "id": "session-abc",
+      "types": [
+        "application/x-dsh-session"
+      ]
+    },
+    {
+      "phase": "message",
+      "data": {
+        "source": "probe",
+        "type": "forwarded-drop-received",
+        "id": "session-abc"
+      }
+    }
+  ],
+  "forwardedInFrame": "{\"source\":\"probe\",\"type\":\"forwarded-drop-received\",\"id\":\"session-abc\"}"
+}

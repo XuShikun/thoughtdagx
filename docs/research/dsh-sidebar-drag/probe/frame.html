@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>canvas iframe</title>
+  <style>
+    html, body { margin: 0; height: 100%; }
+    #drop {
+      height: 100%; display: flex; align-items: center; justify-content: center;
+      font: 14px system-ui, sans-serif; background: #fbfbfd;
+    }
+    #drop.over { background: #eef2ff; }
+  </style>
+</head>
+<body>
+  <div id="drop">canvas drop target</div>
+  <script>
+    const drop = document.getElementById('drop')
+    let sawDragOverTypes = null
+    for (const type of ['dragenter', 'dragover']) {
+      drop.addEventListener(type, (event) => {
+        event.preventDefault()
+        event.dataTransfer.dropEffect = 'copy'
+        if (sawDragOverTypes === null) sawDragOverTypes = [...event.dataTransfer.types]
+        drop.classList.add('over')
+      })
+    }
+    drop.addEventListener('dragleave', () => drop.classList.remove('over'))
+    drop.addEventListener('drop', (event) => {
+      event.preventDefault()
+      drop.classList.remove('over')
+      let id = null
+      let error = null
+      try { id = event.dataTransfer.getData('application/x-dsh-session') } catch (caught) { error = String(caught) }
+      const result = { source: 'probe', type: 'native-drop', id, error, types: [...event.dataTransfer.types], sawDragOverTypes }
+      window.parent.postMessage(result, location.origin)
+      document.body.dataset.dropResult = JSON.stringify(result)
+    })
+    // The fallback path: parent-document drop zone forwards the id.
+    window.addEventListener('message', (event) => {
+      if (event.data?.source !== 'probe' || event.data.type !== 'forwarded-drop') return
+      const result = { source: 'probe', type: 'forwarded-drop-received', id: event.data.id }
+      document.body.dataset.forwarded = JSON.stringify(result)
+      window.parent.postMessage(result, location.origin)
+    })
+  </script>
+</body>
+</html>
