@@ -16,6 +16,18 @@ _Avoid_: message, round, exchange
 The single user message sent for one turn: the cross-boundary staged context plus the question. It never repeats the target session's own history.
 _Avoid_: prompt, context dump
 
+**Turn usage**:
+The provider-reported token accounting for one completed turn; the canvas displays only reported buckets and never estimates them.
+_Avoid_: cost, metrics
+
+**Context footprint**:
+The prompt size of the latest completed turn, summed from its reported input and cache buckets; it is not a share of the context window.
+_Avoid_: context window usage, context percentage
+
+**Compaction boundary**:
+A point where the provider rebuilt the session context, so earlier turns are no longer sent verbatim; it is an event, not a turn.
+_Avoid_: compacted turn, summary turn
+
 **Session provider**:
 The canvas-facing contract that creates, reads, forks, and drives sessions; the host implements it over DSH.
 _Avoid_: adapter, runtime
