@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>原型 · 子 agent 派发：画布状态与 dispatch turn</title>
+<link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <!-- PROTOTYPE, throwaway: docs/request/prototypes/subagent-dispatch/
+       Ticket #22, child of the Wayfinder map. It makes the native-subagent
+       decision of #16 / ADR 0008 visible: a dispatch turn starts a canvas
+       subagent, the branch payload never enters the session history, and the
+       result comes back as the same turn's native tool_result. The result is
+       shown inside the dispatch turn's Agent card; there is no separate result
+       child and no return rail. State switchers are prototype chrome, not
+       design. -->
+
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark">TD</span>
+      <span>Agent 研究台</span>
+      <span class="topbar-sep">/</span>
+      <span class="topbar-muted">画布</span>
+    </div>
+    <div class="topbar-right">
+      <button class="ghost-btn" id="resetBtn" title="恢复初始演示状态">↺ 重置演示</button>
+      <span class="chip">原型 · 票 #22</span>
+    </div>
+  </header>
+
+  <div class="shell">
+    <aside class="sidebar">
+      <div class="sidebar-head">
+        <span>会话</span>
+        <button class="icon-btn" title="筛选">⌕</button>
+      </div>
+      <div class="sidebar-hint">运行器持有会话；画布按需导入</div>
+      <div class="sidebar-list" id="sidebarList"></div>
+      <div class="sidebar-foot">
+        <span class="status-dot dot-idle"></span> 单写者：会话视图是唯一写入口
+      </div>
+    </aside>
+
+    <main class="stage" id="stage">
+      <div class="canvas-tools">
+        <span class="canvas-title">一次派发，同时属于两个上下文</span>
+        <span class="canvas-sub" id="canvasSub">派发轮在会话里；结果就是该轮的 tool_result</span>
+        <div class="legend" id="legend"></div>
+      </div>
+      <div class="status-banner" id="statusBanner" hidden></div>
+      <div class="world-wrap" id="worldWrap">
+        <div class="world" id="world"><!-- rendered by app.js --></div>
+      </div>
+    </main>
+  </div>
+
+  <!-- SVG defs for context edges only; there is no return rail. -->
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <defs>
+      <marker id="arrow-cont" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+        <path d="M0,0 L10,5 L0,10 z" fill="#6B5CE7"></path>
+      </marker>
+      <marker id="arrow-cross" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+        <path d="M0,0 L10,5 L0,10 z" fill="#968C77"></path>
+      </marker>
+      <marker id="arrow-frozen" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+        <path d="M0,0 L10,5 L0,10 z" fill="#7A5AF8"></path>
+      </marker>
+    </defs>
+  </svg>
+
+  <!-- Prototype chrome: state switcher, not part of the design. -->
+  <div class="protobar" role="toolbar" aria-label="原型演示状态">
+    <span class="proto-tag">PROTOTYPE</span>
+    <span class="proto-label">演示状态</span>
+    <span class="proto-states" id="protoStates"></span>
+  </div>
+
+  <div class="toast" id="toast" hidden></div>
+
+  <script src="app.js"></script>
+</body>
+</html>
