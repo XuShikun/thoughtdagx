@@ -73,7 +73,7 @@ An imported session whose source may still have another writer, or whose idlenes
 _Avoid_: observed session, mirror
 
 **Unlock**:
-The explicit re-check that turns a locked import into an owned session once the source is idle and has not diverged.
+The explicit re-check that turns a locked import into an owned session once the source is idle and has not diverged. When idleness cannot be proven, a force-unlock after an explicit warning records a `user-override` lock fact instead.
 _Avoid_: adopt
 
 **Home canvas**:
