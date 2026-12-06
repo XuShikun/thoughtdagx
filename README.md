@@ -34,7 +34,7 @@ Branch a side question, connect the paths you need, and choose what the model se
 | Desktop app (macOS, Windows, Linux) | `brew install --cask thoughtdag`, or [download](https://chenxiachan.github.io/thoughtdag/#download) |
 | A plugin inside DeepSeek Harness | `dsh plugin --profile web add dsh-thoughtdag` · [plugin guide](https://chenxiachan.github.io/thoughtdag/docs/guides/deepseek-harness) |
 | CLI and read-only MCP for your agent | `npx thoughtdag why src/lib/api.ts` · [CLI guide](cli/README.md) |
-| From source | `npm install`, then `npm run server` and `npm run dev` · [setup](docs/setup.md) |
+| From source | `npm install`, then `npm run dev:vite-server` for the proxy and Vite together (or `npm run server` and `npm run dev` in two terminals) · [setup](docs/setup.md) |
 
 The [browser demo](https://app.thoughtdag.workers.dev) opens an example canvas without an API key. Local sessions and recall need the desktop app or a local run.
 
@@ -85,6 +85,7 @@ Canvases, documents and the history index stay on your machine. Remote model cal
 <a href="https://github.com/realysy" title="@realysy"><img src="https://github.com/realysy.png?size=80" width="40" height="40" alt="@realysy" /></a>
 <a href="https://github.com/lumiai101" title="@lumiai101"><img src="https://github.com/lumiai101.png?size=80" width="40" height="40" alt="@lumiai101" /></a>
 <a href="https://github.com/Zhang-Ranxu" title="@Zhang-Ranxu"><img src="https://github.com/Zhang-Ranxu.png?size=80" width="40" height="40" alt="@Zhang-Ranxu" /></a>
+<a href="https://github.com/ymt200120" title="@ymt200120"><img src="https://github.com/ymt200120.png?size=80" width="40" height="40" alt="@ymt200120" /></a>
 
 Contributions are welcome. Start with [CONTRIBUTING.md](./CONTRIBUTING.md).
 

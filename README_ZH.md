@@ -34,7 +34,7 @@
 | 桌面版（macOS、Windows、Linux） | `brew install --cask thoughtdag`，或[下载安装包](https://chenxiachan.github.io/thoughtdag/zh.html#download) |
 | DeepSeek Harness 插件 | `dsh plugin --profile web add dsh-thoughtdag` · [插件说明](https://chenxiachan.github.io/thoughtdag/docs/zh/guides/deepseek-harness) |
 | 给 Agent 用的 CLI 与只读 MCP | `npx thoughtdag why src/lib/api.ts` · [CLI 说明](cli/README.md) |
-| 从源码运行 | `npm install`，再运行 `npm run server` 和 `npm run dev` · [配置说明](docs/setup_ZH.md) |
+| 从源码运行 | `npm install`，再运行 `npm run dev:vite-server` 同时启动代理和 Vite（也可以在两个终端分别运行 `npm run server` 与 `npm run dev`）· [配置说明](docs/setup_ZH.md) |
 
 [在线体验](https://app.thoughtdag.workers.dev)可以打开示例画布，不需要 API key。本机会话和回忆功能需要桌面版或本地运行。
 
@@ -85,6 +85,7 @@ ThoughtDAG 沿着节点的入边找到相关的上游内容，排好顺序，组
 <a href="https://github.com/realysy" title="@realysy"><img src="https://github.com/realysy.png?size=80" width="40" height="40" alt="@realysy" /></a>
 <a href="https://github.com/lumiai101" title="@lumiai101"><img src="https://github.com/lumiai101.png?size=80" width="40" height="40" alt="@lumiai101" /></a>
 <a href="https://github.com/Zhang-Ranxu" title="@Zhang-Ranxu"><img src="https://github.com/Zhang-Ranxu.png?size=80" width="40" height="40" alt="@Zhang-Ranxu" /></a>
+<a href="https://github.com/ymt200120" title="@ymt200120"><img src="https://github.com/ymt200120.png?size=80" width="40" height="40" alt="@ymt200120" /></a>
 
 欢迎参与贡献，从 [CONTRIBUTING_ZH.md](./CONTRIBUTING_ZH.md) 开始。
 

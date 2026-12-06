@@ -4,6 +4,7 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
+    "dev:vite-server": "node scripts/dev-vite-server.mjs",
     "dev": "vite",
     "server": "node server.mjs",
     "build": "tsc -b && vite build",
@@ -28,7 +29,9 @@
     "test:zstd-head": "node scripts/test-zstd-head.mjs",
     "test:subagents": "node scripts/test-subagents.mjs",
     "test:turn-context": "node scripts/test-turn-context.mjs",
+    "test:thinking": "node scripts/test-thinking.mjs",
     "test:harness-workspace": "node scripts/test-harness-workspace.mjs",
+    "test:agent-launch": "node --test scripts/test-agent-launch.mjs",
     "test:claude-fork": "node scripts/test-claude-fork.mjs",
     "desktop:why": "esbuild cli/src/lib.ts --bundle --platform=node --format=esm --target=node20 --define:import.meta.env={} --outfile=desktop/why.mjs --log-level=warning"
   },

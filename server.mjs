@@ -83,11 +83,11 @@ if (ZHIPU_KEY) {
   // requests), an always-thinking model whose reasoning streams through
   // the existing thinking channel.
   modelRegistry['glm-5.3-flash'] = {
-    name: 'GLM-5.3 Flash · free', provider: 'Zhipu', vision: true,
+    name: 'GLM-5.3 Flash · free', provider: 'Zhipu', vision: true, transport: 'compat', optionsKey: 'zhipu',
     model: () => zhipuCompat('glm-5.3-flash'),
   };
   modelRegistry['glm-4v-flash'] = {
-    name: 'GLM-4V Flash · free vision', provider: 'Zhipu', vision: true, model: () => zhipuCompat('glm-4v-flash'),
+    name: 'GLM-4V Flash · free vision', provider: 'Zhipu', vision: true, transport: 'compat', optionsKey: 'zhipu', model: () => zhipuCompat('glm-4v-flash'),
   };
 }
 
@@ -97,28 +97,28 @@ if (QWEN_KEY) {
     baseURL: 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1',
   });
   modelRegistry['qwen-plus'] = {
-    name: 'Qwen Plus', provider: 'Qwen', vision: false, visionFallback: 'qwen-vl-plus', model: () => qwen('qwen-plus'),
+    name: 'Qwen Plus', provider: 'Qwen', vision: false, visionFallback: 'qwen-vl-plus', transport: 'compat', optionsKey: 'dashscope', model: () => qwen('qwen-plus'),
   };
   modelRegistry['qwen-vl-plus'] = {
-    name: 'Qwen VL Plus', provider: 'Qwen', vision: true, model: () => qwen('qwen-vl-plus'),
+    name: 'Qwen VL Plus', provider: 'Qwen', vision: true, transport: 'compat', optionsKey: 'dashscope', model: () => qwen('qwen-vl-plus'),
   };
 }
 
 if (process.env.OPENAI_API_KEY) {
   const openai = createOpenAI({ apiKey: process.env.OPENAI_API_KEY });
-  register(envModels('OPENAI', ['gpt-5.1', 'gpt-5-mini']), 'OpenAI', (id) => openai(id));
+  register(envModels('OPENAI', ['gpt-5.1', 'gpt-5-mini']), 'OpenAI', (id) => openai(id), { transport: 'openai', optionsKey: 'openai' });
 }
 
 if (process.env.ANTHROPIC_API_KEY) {
   const anthropic = createAnthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
-  register(envModels('ANTHROPIC', ['claude-sonnet-5', 'claude-haiku-4-5']), 'Anthropic', (id) => anthropic(id));
+  register(envModels('ANTHROPIC', ['claude-sonnet-5', 'claude-haiku-4-5']), 'Anthropic', (id) => anthropic(id), { transport: 'anthropic', optionsKey: 'anthropic' });
 }
 
 if (process.env.GOOGLE_API_KEY || process.env.GOOGLE_GENERATIVE_AI_API_KEY) {
   const google = createGoogleGenerativeAI({
     apiKey: process.env.GOOGLE_API_KEY || process.env.GOOGLE_GENERATIVE_AI_API_KEY,
   });
-  register(envModels('GOOGLE', ['gemini-2.5-pro', 'gemini-2.5-flash']), 'Google', (id) => google(id));
+  register(envModels('GOOGLE', ['gemini-2.5-pro', 'gemini-2.5-flash']), 'Google', (id) => google(id), { transport: 'google', optionsKey: 'google' });
 }
 
 if (process.env.DEEPSEEK_API_KEY) {
@@ -127,7 +127,7 @@ if (process.env.DEEPSEEK_API_KEY) {
   // ids; deepseek-v4-flash in turn on 2026-09-10, served since by
   // deepseek-flash (V4.1 Flash). That model reads images, but this provider
   // library drops image parts, so images reroute to a vision model here.
-  register(envModels('DEEPSEEK', ['deepseek-flash', 'deepseek-v4-pro']), 'DeepSeek', (id) => deepseek(id), { vision: false });
+  register(envModels('DEEPSEEK', ['deepseek-flash', 'deepseek-v4-pro']), 'DeepSeek', (id) => deepseek(id), { vision: false, transport: 'deepseek', optionsKey: 'deepseek' });
 }
 
 if (process.env.MOONSHOT_API_KEY) {
@@ -137,7 +137,7 @@ if (process.env.MOONSHOT_API_KEY) {
     name: 'moonshot', apiKey: process.env.MOONSHOT_API_KEY,
     baseURL: process.env.MOONSHOT_BASE_URL || 'https://api.moonshot.cn/v1',
   });
-  register(envModels('MOONSHOT', ['kimi-k2-turbo-preview', 'kimi-latest']), 'Kimi', (id) => moonshot(id), { vision: false });
+  register(envModels('MOONSHOT', ['kimi-k2-turbo-preview', 'kimi-latest']), 'Kimi', (id) => moonshot(id), { vision: false, transport: 'compat', optionsKey: 'moonshot' });
 }
 
 // Vision capability per slug from OpenRouter's public model list — the
@@ -167,6 +167,9 @@ if (process.env.OPENROUTER_API_KEY) {
   // reason ignore the flag (it's a gateway-level parameter, normalized away)
   register(envModels('OPENROUTER', ['openrouter/auto']), 'OpenRouter', (id) => openrouter(id), {
     vision: false,
+    transport: 'compat',
+    optionsKey: 'openrouter',
+    openrouter: true,
     providerOptions: { openrouter: { reasoning: { enabled: true } } },
   });
   void applyOpenRouterVision();
@@ -178,7 +181,7 @@ if (process.env.OLLAMA_MODELS) {
     name: 'ollama', apiKey: 'ollama',
     baseURL: (process.env.OLLAMA_BASE_URL || 'http://localhost:11434') + '/v1',
   });
-  register(envModels('OLLAMA', []), 'Ollama', (id) => ollama(id), { vision: false });
+  register(envModels('OLLAMA', []), 'Ollama', (id) => ollama(id), { vision: false, transport: 'compat', optionsKey: 'ollama' });
 }
 
 if (Object.keys(modelRegistry).length === 0) {
@@ -220,6 +223,79 @@ function resolveModel(modelId, hasImages, reqProviders) {
     if (found) return { entry: found[1], id: found[0], reroutedFrom: pickedId };
   }
   return { entry, id: pickedId };
+}
+
+// The body is the person's own JSON, so it is filtered before it becomes
+// provider options: prototype keys are dropped at any depth, and the keys
+// that define the call itself (model / messages / stream …) never come from
+// here. A body beyond the client's size limit is ignored whole.
+const THINKING_RESERVED = new Set(['model', 'messages', 'stream', 'tools', 'tool_choice', 'input', 'prompt', 'images']);
+const THINKING_DANGEROUS = new Set(['__proto__', 'constructor', 'prototype']);
+function thinkingBody(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  if (JSON.stringify(raw).length > 8192) return {};
+  const walk = (v, depth) => {
+    if (depth > 8 || v === null || typeof v !== 'object') return v;
+    if (Array.isArray(v)) return v.map((x) => walk(x, depth + 1));
+    const out = {};
+    for (const [k, x] of Object.entries(v)) {
+      if (THINKING_DANGEROUS.has(k)) continue;
+      out[k] = walk(x, depth + 1);
+    }
+    return out;
+  };
+  const out = walk(raw, 0);
+  for (const k of THINKING_RESERVED) delete out[k];
+  return out;
+}
+
+// ── Thinking mode ────────────────────────────────────────────────
+// The client resolved the ask's thinking choice against this model's declared
+// capabilities and sends the body fields to add: whatever JSON the person
+// wrote for that model, {level} already filled in. Returns what a streamText
+// call spreads in: the provider options, and on a native Gemini lane the
+// SDK's own `reasoning` option.
+const OPENROUTER_EFFORTS = new Set(['minimal', 'low', 'medium', 'high', 'xhigh']);
+// OpenRouter reads thinking from `reasoning` alone, whatever the model behind
+// it, so the choice is translated by its mode (mirror of src/lib/thinking.ts).
+function openRouterReasoning(thinking, body) {
+  if (body.reasoning && typeof body.reasoning === 'object' && !Array.isArray(body.reasoning)) return { reasoning: body.reasoning };
+  if (thinking.mode === 'off') return { reasoning: { effort: 'none' } };
+  const level = thinking.level === 'max' ? 'xhigh' : thinking.level;
+  return { reasoning: OPENROUTER_EFFORTS.has(level) ? { effort: level } : { enabled: true } };
+}
+function thinkingCall(entry, thinking) {
+  const plain = { providerOptions: entry.providerOptions };
+  if (!thinking || !entry.optionsKey || !thinking.body) return plain;
+  const body = thinkingBody(thinking.body);
+  if (Object.keys(body).length === 0) return plain;
+  const key = entry.optionsKey;
+  const add = (patch) => ({ providerOptions: { ...entry.providerOptions, [key]: { ...(entry.providerOptions?.[key] ?? {}), ...patch } } });
+  if (entry.openrouter) return add(openRouterReasoning(thinking, body));
+  const effort = typeof body.reasoning_effort === 'string' ? body.reasoning_effort : undefined;
+  switch (entry.transport) {
+    case 'anthropic': return plain; // budget semantics, not levels
+    case 'openai': return effort ? add({ reasoningEffort: effort }) : plain;
+    case 'deepseek': {
+      const patch = {};
+      if ('thinking' in body) patch.thinking = body.thinking;
+      if (effort) patch.reasoningEffort = effort;
+      return Object.keys(patch).length > 0 ? add(patch) : plain;
+    }
+    case 'google':
+      // a declared thinkingConfig goes as written; the effort spelling goes
+      // to the SDK, which makes it a budget on 2.5 and a level on 3
+      if ('thinkingConfig' in body) return add({ thinkingConfig: body.thinkingConfig });
+      return effort ? { ...plain, reasoning: effort } : plain;
+    default: {
+      // A compatible endpoint gets the body as written, except the effort:
+      // the SDK writes reasoning_effort itself, from reasoningEffort, after
+      // spreading these options, so the snake_case key would be overwritten
+      // with nothing.
+      const { reasoning_effort: _effort, ...rest } = body;
+      return add(effort ? { ...rest, reasoningEffort: effort } : rest);
+    }
+  }
 }
 
 // Convert our wire format ({role, content}[] + images[]) to AI SDK inputs.
@@ -814,6 +890,7 @@ function modelsPayload() {
     name: m.name,
     provider: m.provider,
     vision: m.vision,
+    ...(m.transport ? { transport: m.transport } : {}),
   }));
   return {
     models,
@@ -894,13 +971,12 @@ function providerEntries(providers) {
     const baseURL = String(p.baseURL ?? '').replace(/\/$/, '');
     if (!baseURL) continue;
     const name = String(p.name || 'Custom').slice(0, 40);
-    const make = createOpenAICompatible({
-      name: name.toLowerCase().replace(/[^a-z0-9]+/g, '-'),
-      apiKey: p.apiKey || 'none',
-      baseURL,
-    });
+    const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+    const make = createOpenAICompatible({ name: slug, apiKey: p.apiKey || 'none', baseURL });
+    // the SDK reads provider options under the provider's own name, so an
+    // OpenRouter gateway named anything else still gets its reasoning stream
     const extra = isOpenRouter(baseURL)
-      ? { providerOptions: { openrouter: { reasoning: { enabled: true } } } }
+      ? { providerOptions: { [slug]: { reasoning: { enabled: true } } } }
       : {};
     const models = (Array.isArray(p.models) ? p.models : [])
       .map((m) => (typeof m === 'string' ? { id: m } : m))
@@ -914,6 +990,11 @@ function providerEntries(providers) {
         // undefined = nobody knows — send optimistically and let the
         // client's lazy capability learning record the verdict
         vision: m.vision ?? (openRouterCaps?.has(m.id) ? openRouterCaps.get(m.id).includes('image') : undefined),
+        // every browser-configured endpoint speaks the OpenAI-compatible
+        // protocol; the slug is also the providerOptions key the SDK reads
+        transport: 'compat',
+        optionsKey: slug,
+        openrouter: isOpenRouter(baseURL),
         model: () => make(m.id), ...extra,
         ...(isOpenRouter(baseURL) ? { online: () => make(`${m.id}:online`) } : {}),
       };
@@ -941,7 +1022,7 @@ async function modelsPayloadFor(providers) {
   const base = modelsPayload();
   const extra = Object.entries(overlay)
     .filter(([id]) => !modelRegistry[id]) // .env wins on collision
-    .map(([id, m]) => ({ id, name: m.name, provider: m.provider, vision: m.vision }));
+    .map(([id, m]) => ({ id, name: m.name, provider: m.provider, vision: m.vision, ...(m.transport ? { transport: m.transport } : {}) }));
   const models = [...base.models, ...extra];
   return {
     ...base,
@@ -1050,10 +1131,15 @@ app.post('/api/claude', async (req, res) => {
 // SSE streaming endpoint. The model decides on its own which tools to use
 // and when; `webSearch: false` / `scholarSearch: false` hide tool groups.
 app.post('/api/stream', async (req, res) => {
-  const { messages, model: modelId, images, webSearch, scholarSearch, mcpTools, searchEngine, providers, anysearchKey } = req.body;
+  const { messages, model: modelId, images, webSearch, scholarSearch, mcpTools, searchEngine, providers, anysearchKey, thinking } = req.body;
   const resolved = resolveModel(modelId || DEFAULT_MODEL, images && images.length > 0, providers);
   if (!resolved) { res.status(503).json({ error: 'No model configured. Add an API key first.' }); return; }
   const { entry, id: actualModelId, reroutedFrom } = resolved;
+  // the ask's thinking choice, translated once for this model's transport.
+  // A vision stand-in answers differently from the model that was asked, so
+  // its provider options stay untouched (the dialect belongs to the asked
+  // model, not to whoever reads the images).
+  const think = reroutedFrom ? { providerOptions: entry.providerOptions } : thinkingCall(entry, thinking);
 
   res.writeHead(200, {
     'Content-Type': 'text/event-stream',
@@ -1117,7 +1203,7 @@ app.post('/api/stream', async (req, res) => {
       model: gatewayOnline ? entry.online() : entry.model(),
       system: prompt.system,
       messages: prompt.messages,
-      providerOptions: entry.providerOptions,
+      ...think,
       tools,
       experimental_transform: smoothStream({ chunking: /[\u3040-\u30ff\u4e00-\u9fff]|\S+\s+/ }),
       stopWhen: stepCountIs(5),
@@ -1195,7 +1281,7 @@ app.post('/api/stream', async (req, res) => {
     if (gatewayOnline && emittedChars === 0) {
       const retry = streamText({
         model: entry.model(), system: prompt.system, messages: prompt.messages,
-        providerOptions: entry.providerOptions,
+        ...think,
       });
       for await (const part of retry.fullStream) {
         if (part.type === 'text-delta') { emittedChars += part.text.length; res.write(`data: ${JSON.stringify({ text: part.text })}\n\n`); }
@@ -1227,7 +1313,7 @@ app.post('/api/stream', async (req, res) => {
               'Analyze rather than list; cite sources inline as [n] using the numbers above; if the results are not relevant, say so and answer from your own knowledge.',
           },
         ],
-        providerOptions: entry.providerOptions,
+        ...think,
       });
       for await (const part of synth.fullStream) {
         if (part.type === 'text-delta') res.write(`data: ${JSON.stringify({ text: part.text })}\n\n`);
@@ -1266,7 +1352,7 @@ app.post('/api/stream', async (req, res) => {
             model: original.entry.model(),
             system: plainPrompt.system,
             messages: plainPrompt.messages,
-            providerOptions: original.entry.providerOptions,
+            ...thinkingCall(original.entry, thinking),
           });
           for await (const part of rescue.fullStream) {
             if (part.type === 'text-delta') res.write(`data: ${JSON.stringify({ text: part.text })}\n\n`);
