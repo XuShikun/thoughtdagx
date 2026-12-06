@@ -124,6 +124,26 @@ _Avoid_: mirror, snapshot
 A session registry record whose DSH session no longer exists; kept for lineage and re-import until explicitly forgotten.
 _Avoid_: deleted session
 
+**Subagent run**:
+One execution of a canvas branch by a subagent under a session; it produces a result and a host-side record, and is not a session turn.
+_Avoid_: fork run, child session
+
+**Dispatch turn**:
+The session turn in which the session's model starts a subagent run; it references the source branch but does not carry the branch's payload.
+_Avoid_: spawn turn, dispatch message
+
+**Canvas subagent**:
+The role a session uses to run a branch on its behalf; it starts without the session's message history and loads the branch's compiled payload itself.
+_Avoid_: worker, agent definition
+
+**Result child**:
+The canvas node that shows a subagent run's result; it belongs to the source branch, not to the session's turn chain.
+_Avoid_: return turn, result turn
+
+**Return rail**:
+The visual link from a dispatch turn to its result child; it carries no context and is not an edge.
+_Avoid_: return edge, feedback edge
+
 **Injection**:
 The one-time transfer of a canvas node's context into a session turn; it is a canvas-owned relation, not session history.
 _Avoid_: mirror, sync
