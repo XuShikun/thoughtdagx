@@ -8,6 +8,10 @@ Vocabulary for the unified canvas: DSH agent sessions and canvas-native conversa
 A DSH session — the unit of agent context; the canvas groups its turns in one frame.
 _Avoid_: conversation (for agent sessions), thread
 
+**Blank session**:
+A DSH session with no started turn; the canvas shows it as an empty frame and may reconfigure it until its first turn starts.
+_Avoid_: draft session, empty session
+
 **Turn**:
 One user message and its assistant response inside a session; the canvas node.
 _Avoid_: message, round, exchange
@@ -115,6 +119,10 @@ _Avoid_: agent session
 **Session frame**:
 The canvas region that groups one session's turn nodes; its bounds are derived from its members, not stored as free geometry.
 _Avoid_: session group, container
+
+**Empty frame**:
+A session frame whose session is still blank; it holds the pending first turn.
+_Avoid_: draft frame, placeholder session
 
 **Unbind**:
 Removing a session's frame, all its turn nodes and incident edges from a canvas; the session survives in the host registry.
