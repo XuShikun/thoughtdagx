@@ -39,7 +39,8 @@
     "test:canvas-bridge": "node scripts/test-canvas-bridge.mjs",
     "test:canvas-projection": "node scripts/test-canvas-projection.mjs",
     "test:canvas-projection-host": "node scripts/test-canvas-projection-host.mjs",
-    "test:canvas-contract": "node scripts/test-canvas-session-client.mjs && node scripts/test-canvas-projection.mjs && node scripts/test-canvas-bridge.mjs && node scripts/test-canvas-projection-host.mjs",
+    "test:source-liveness": "node scripts/test-source-liveness.mjs",
+    "test:canvas-contract": "node scripts/test-canvas-session-client.mjs && node scripts/test-canvas-projection.mjs && node scripts/test-canvas-bridge.mjs && node scripts/test-canvas-projection-host.mjs && node scripts/test-source-liveness.mjs",
     "dsh:smoke": "node dsh/scripts/smoke.mjs"
   },
   "dependencies": {

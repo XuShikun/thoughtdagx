@@ -83,6 +83,10 @@ export function createCanvasBridge({
   drivers = null,
   registry = createMemoryRegistry(),
   listWorkspaces = null,
+  // The shared writer detector (#27). Import (#40), divergence (#42) and the
+  // redo/repair preflight (#37/#38) call the same instance; the bridge itself
+  // never probes on its own.
+  liveness = null,
 } = {}) {
   const driverMap = drivers ?? {}
   const sessionProviders = new Map()
@@ -430,7 +434,7 @@ export function createCanvasBridge({
     })()
   }
 
-  return { handleHttp, invoke }
+  return { handleHttp, invoke, liveness }
 }
 
 function toNumber(value, fallback) {

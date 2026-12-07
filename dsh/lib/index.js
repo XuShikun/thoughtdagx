@@ -81,6 +81,7 @@ import { createDshBlankHost } from './unified/dsh-blank-host.js'
 import { createDshProjectionHost } from './unified/dsh-projection-host.js'
 import { createProjectionDriver } from './unified/projection-driver.js'
 import { createStorageRegistry } from './unified/session-registry.js'
+import { createSourceLiveness } from './unified/source-liveness.js'
 
 export const inject = ['webServer', 'sessions', 'sessionController', 'agents', 'llm', 'attachments', 'web', 'tools', 'commands', 'systemPrompt', 'approval', 'storageDomain']
 
@@ -1432,9 +1433,19 @@ export async function apply(ctx, config) {
   const drivers = config?.sessionDrivers ?? {
     claude: { ...claudeProjection, ...claudeBlankDriver },
   }
+  // The shared writer detector (#27): import, divergence and the redo/repair
+  // preflight all call this one instance. It reads the provider CLI's live
+  // session registry only when a caller asks; there is no polling. The host
+  // ledger supplies the own-runtime binding when the runtime manager lands.
+  const liveness = config?.sourceLiveness ?? createSourceLiveness({
+    ownPid: process.pid,
+    isOwnRuntime: config?.isOwnRuntime,
+    logger: ctx.logger,
+  })
   const canvasBridge = createCanvasBridge({
     drivers,
     registry,
+    liveness,
     listWorkspaces: () => {
       if (typeof workspaceRegistry?.list !== 'function') return []
       return workspaceRegistry.list().map((workspace) => ({
