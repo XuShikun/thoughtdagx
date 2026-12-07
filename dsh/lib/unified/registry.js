@@ -1,12 +1,13 @@
-// The canvas registry seam for the #25 bridge.
+// The in-memory canvas registry seam for the #25 bridge.
 //
 // The authoritative registry (versions, lock/divergence, anchors, lineage)
-// arrives in #26 over ctx.storageDomain. Until then the host half needs only
-// the home-canvas facts the navigation actions read and the brand-new session
-// records create/fork/import leave behind, so this is deliberately small and
-// in-memory. It is injected, so S2 can supply its own fake.
+// lives in session-registry.js over ctx.storageDomain (#26); this small
+// in-memory implementation is the injected fallback for hosts that supply
+// their own (and for the S2 fakes). It carries only the facts the navigation
+// actions read and the brand-new session records create/fork/import leave
+// behind.
 
-import { SessionError } from './contract.js'
+import { SessionError, sessionState } from './contract.js'
 
 export function createMemoryRegistry(seed = {}) {
   const records = new Map()
@@ -17,6 +18,10 @@ export function createMemoryRegistry(seed = {}) {
   return {
     get(sessionId) {
       return records.get(sessionId) ?? null
+    },
+
+    stateOf(sessionId) {
+      return sessionState(records.get(sessionId) ?? null)
     },
 
     put(sessionId, patch) {

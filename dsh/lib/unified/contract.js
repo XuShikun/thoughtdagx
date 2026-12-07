@@ -79,10 +79,39 @@ export const ERROR_CODES = Object.freeze([
   'internal',
 ])
 
+/**
+ * A set-aside registry refuses writes until the canvas is re-imported. The
+ * canvas degrades read-only; nothing is overwritten (ADR 0005).
+ */
+export function registrySetAside() {
+  return new SessionError('invalid-state', 'the session registry is set aside; re-import is required', {
+    reason: 'unregistered',
+  })
+}
+
+/**
+ * The frame/session display state derived from a registry record. It is the
+ * host-side reading of the state vocabulary in ADR 0005; `null` means no
+ * record, and a set-aside registry reports `unregistered` above this. A homed
+ * orphan reports `tombstone` (its frame), while the record keeps the separate
+ * `orphaned` fact for `get`.
+ */
+export function sessionState(record) {
+  if (!record) return null
+  if (record.tombstone) return 'tombstone'
+  if (record.orphaned) return 'orphaned'
+  if (record.divergence) return 'divergence'
+  if (record.lease === 'observed') return record.lockReason ? 'locked' : 'observed'
+  return 'owned'
+}
+
 /** Reasons carried in `SessionError.detail.reason` under `invalid-state`. */
 export const INVALID_STATE_REASONS = Object.freeze([
   'session-started',
   'not-canvas-created',
+  // The registry is set aside (corrupt, foreign or future version); writes are
+  // refused until the canvas is re-imported (ADR 0005, #26).
+  'unregistered',
 ])
 
 const ERROR_SET = new Set(ERROR_CODES)

@@ -75,9 +75,9 @@ import os from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { zstdDecompressSync } from 'node:zlib'
 import { createCanvasBridge } from './unified/bridge.js'
-import { createMemoryRegistry } from './unified/registry.js'
+import { createStorageRegistry } from './unified/session-registry.js'
 
-export const inject = ['webServer', 'sessions', 'sessionController', 'agents', 'llm', 'attachments', 'web', 'tools', 'commands', 'systemPrompt', 'approval']
+export const inject = ['webServer', 'sessions', 'sessionController', 'agents', 'llm', 'attachments', 'web', 'tools', 'commands', 'systemPrompt', 'approval', 'storageDomain']
 
 const __dirname = fileURLToPath(new URL('.', import.meta.url))
 const require = createRequire(import.meta.url)
@@ -1377,12 +1377,21 @@ export async function apply(ctx, config) {
     : '/thoughtdag'
   const trustedHosts = new Set(['localhost', '127.0.0.1', ...[...(config?.trustedHosts ?? [])].map(h => String(h).trim().toLowerCase()).filter(Boolean)])
 
-  // The unified canvas's bridge (#25). The driver(s) and registry are
-  // injected: production wires the DSH/Claude halves as they land, while S2
-  // mounts the same route with fakes. Absent hooks answer `unsupported`.
+  // The unified canvas's bridge (#25). Drivers are injected: production wires
+  // the DSH/Claude halves as they land, while S2 mounts the same route with
+  // fakes. Absent hooks answer `unsupported`. The registry is authoritative
+  // over ctx.storageDomain (#26); a failed open degrades to `unregistered`
+  // instead of overwriting the medium.
+  const registry = config?.canvasRegistry ?? await createStorageRegistry({
+    storageDomain: ctx.storageDomain,
+    logger: ctx.logger,
+  })
+  if (config?.canvasRegistry == null) {
+    ctx.effect(() => () => registry.close())
+  }
   const canvasBridge = createCanvasBridge({
     drivers: config?.sessionDrivers ?? null,
-    registry: config?.canvasRegistry ?? createMemoryRegistry(),
+    registry,
   })
 
   // The host page is rendered by the harness; the browser half runs later and

@@ -14,6 +14,7 @@ import {
   ACTION_CAPABILITY,
   SessionError,
   asSessionError,
+  registrySetAside,
   statusForError,
   unsupported,
 } from './contract.js'
@@ -61,6 +62,21 @@ const ROUTES = Object.freeze([
 
 const DEFAULT_TRUSTED_HOSTS = new Set(['localhost', '127.0.0.1'])
 
+// With the registry set aside the canvas is read-only: these actions may still
+// answer, everything else is refused before it can reach a driver or overwrite
+// the corrupt medium (ADR 0005).
+const READ_ONLY_ACTIONS = new Set([
+  'read',
+  'events',
+  'subscribe',
+  'discoverSources',
+  'scanExternalSessions',
+  'openSession',
+  'openHomeCanvas',
+  'focusFrame',
+  'listModels',
+])
+
 export function createCanvasBridge({
   drivers = null,
   registry = createMemoryRegistry(),
@@ -103,9 +119,24 @@ export function createCanvasBridge({
     return input.sessionId
   }
 
-  function remember(sessionId, provider, homeCanvasId = null) {
+  /** The host facts a create/import result already carries; import progress
+   *  beyond these belongs to the import actions, not to `remember`. */
+  function sessionFacts(result) {
+    const facts = {}
+    if (typeof result?.generation === 'number') facts.generation = result.generation
+    if (typeof result?.providerSessionId === 'string') facts.providerSessionId = result.providerSessionId
+    return facts
+  }
+
+  async function remember(sessionId, provider, homeCanvasId = null, facts = {}) {
     if (provider) sessionProviders.set(sessionId, provider)
-    if (typeof registry?.put === 'function') registry.put(sessionId, { provider: provider ?? null, homeCanvasId })
+    if (typeof registry?.put === 'function') {
+      await registry.put(sessionId, { provider: provider ?? null, ...facts })
+    }
+    // Initial placement is conditional: never overwrite another canvas's home.
+    if (homeCanvasId && typeof registry?.setHomeCanvas === 'function') {
+      await registry.setHomeCanvas(sessionId, homeCanvasId)
+    }
   }
 
   const handlers = {
@@ -115,7 +146,7 @@ export function createCanvasBridge({
       }
       const driver = driverFor(null, input)
       const created = await callDriver('create', driver, 'create', input)
-      remember(created.sessionId, input.provider, input.canvasId ?? null)
+      await remember(created.sessionId, input.provider, input.canvasId ?? null, sessionFacts(created))
       return created
     },
 
@@ -154,7 +185,7 @@ export function createCanvasBridge({
       const driver = driverFor(sessionId, input)
       const child = await callDriver('fork', driver, 'fork', sessionId, input.cut)
       const provider = sessionProviders.get(sessionId) ?? input.provider ?? null
-      remember(child.sessionId, provider, null)
+      await remember(child.sessionId, provider, null)
       return child
     },
 
@@ -186,7 +217,7 @@ export function createCanvasBridge({
     async importSession(input) {
       const driver = driverFor(null, input)
       const created = await callDriver('importSession', driver, 'importSession', input)
-      remember(created.sessionId, input.provider ?? null, input.canvasId ?? null)
+      await remember(created.sessionId, input.provider ?? null, input.canvasId ?? null, sessionFacts(created))
       return created
     },
 
@@ -219,17 +250,29 @@ export function createCanvasBridge({
       const sessionId = requireSessionId(input)
       const record = registry?.get?.(sessionId)
       if (record) {
-        return { sessionId, provider: record.provider ?? null, homeCanvasId: record.homeCanvasId ?? null }
+        return {
+          sessionId,
+          provider: record.provider ?? null,
+          homeCanvasId: record.homeCanvasId ?? null,
+          state: registry?.stateOf?.(sessionId) ?? null,
+        }
       }
-      const snapshot = await callDriver('read', driverFor(sessionId, input), 'read', sessionId)
-      return { sessionId, provider: snapshot?.provider ?? null, homeCanvasId: null }
+      // No record is not a provider fact: whether the registry is set aside or
+      // simply has no record, the session is unregistered and needs an import.
+      // Never fall back to the driver and present a snapshot as a canvas fact.
+      return { sessionId, provider: null, homeCanvasId: null, state: 'unregistered' }
     },
 
     async openHomeCanvas(input) {
       const sessionId = requireSessionId(input)
       const record = registry?.get?.(sessionId)
-      if (!record) throw new SessionError('not-found', `no such session: ${sessionId}`, { sessionId })
-      return { sessionId, canvasId: record.homeCanvasId ?? null }
+      if (!record) {
+        if (registry?.stateOf?.(sessionId) === 'unregistered') {
+          return { sessionId, canvasId: null, state: 'unregistered' }
+        }
+        throw new SessionError('not-found', `no such session: ${sessionId}`, { sessionId })
+      }
+      return { sessionId, canvasId: record.homeCanvasId ?? null, state: registry?.stateOf?.(sessionId) ?? null }
     },
 
     async migrateHome(input) {
@@ -238,14 +281,17 @@ export function createCanvasBridge({
         throw new SessionError('bad-request', 'migrateHome needs a canvasId')
       }
       if (typeof registry?.moveHomeCanvas !== 'function') throw unsupported('migrateHome')
-      const { previous } = registry.moveHomeCanvas(sessionId, input.canvasId)
+      const { previous } = await registry.moveHomeCanvas(sessionId, input.canvasId)
       return { sessionId, canvasId: input.canvasId, previous }
     },
 
     async focusFrame(input) {
       const sessionId = requireSessionId(input)
       const record = registry?.get?.(sessionId)
-      if (!record) throw new SessionError('not-found', `no such session: ${sessionId}`, { sessionId })
+      // A set-aside registry cannot prove absence; navigation still answers.
+      if (!record && registry?.status !== 'unregistered') {
+        throw new SessionError('not-found', `no such session: ${sessionId}`, { sessionId })
+      }
       return {
         sessionId,
         frameId: typeof input.frameId === 'string' && input.frameId !== '' ? input.frameId : sessionId,
@@ -274,6 +320,9 @@ export function createCanvasBridge({
   async function invoke(action, input) {
     const handler = handlers[action]
     if (typeof handler !== 'function') throw unsupported(action)
+    if (registry?.status === 'unregistered' && !READ_ONLY_ACTIONS.has(action)) {
+      throw registrySetAside()
+    }
     return handler(input)
   }
 

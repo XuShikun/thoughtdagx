@@ -108,6 +108,9 @@ export type SessionErrorCode = (typeof ERROR_CODES)[number];
 export const INVALID_STATE_REASONS = [
   'session-started',
   'not-canvas-created',
+  // The registry is set aside (corrupt, foreign or future version); writes are
+  // refused until the canvas is re-imported (ADR 0005, #26).
+  'unregistered',
 ] as const;
 
 export type InvalidStateReason = (typeof INVALID_STATE_REASONS)[number];
