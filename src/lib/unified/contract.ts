@@ -276,6 +276,13 @@ export interface BlankReconfigureInput {
   title?: string;
 }
 
+export interface BlankReconfigureResult {
+  sessionId: string;
+  /** Non-fatal problem on an otherwise successful action (for example, the
+   *  old blank could not be archived after a cwd replacement). */
+  warning?: string;
+}
+
 export interface SubagentDispatchInput {
   /** The canvas branch the subagent runs against. */
   sourceBranchNodeId: string;
@@ -307,7 +314,7 @@ export interface SessionProvider {
   /** Static per provider; a session may narrow it in its snapshot. */
   capabilities(sessionId?: string): SessionCapabilities;
 
-  create(input: NewSessionInput): Promise<{ sessionId: string }>;
+  create(input: NewSessionInput): Promise<{ sessionId: string; warning?: string }>;
   read(sessionId: string): Promise<SessionSnapshot>;
   events(sessionId: string, since?: number): AsyncIterable<ClientEvent>;
   send(sessionId: string, input: TurnInput): Promise<{ turnId: string }>;
@@ -315,7 +322,7 @@ export interface SessionProvider {
   fork(sessionId: string, cut: TurnCut): Promise<{ sessionId: string }>;
   previewRewind(sessionId: string, turnId: string): Promise<RewindPreview>;
   applyRewind(sessionId: string, turnId: string): Promise<RewindResult>;
-  reconfigureBlankSession(sessionId: string, input: BlankReconfigureInput): Promise<{ sessionId: string }>;
+  reconfigureBlankSession(sessionId: string, input: BlankReconfigureInput): Promise<BlankReconfigureResult>;
   discardBlankSession(sessionId: string): Promise<void>;
   dispatchSubagent(sessionId: string, input: SubagentDispatchInput): Promise<{ runId: string }>;
   importSession(input: ImportSessionInput): Promise<{ sessionId: string; generation: number }>;

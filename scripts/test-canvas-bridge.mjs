@@ -31,6 +31,12 @@ const { createStorageRegistry, SESSIONS_DOMAIN, TURNS_DOMAIN } =
   await import(pathToFileURL(join(ROOT, 'dsh', 'lib', 'unified', 'session-registry.js')).href);
 const { createCanvasBridge } =
   await import(pathToFileURL(join(ROOT, 'dsh', 'lib', 'unified', 'bridge.js')).href);
+const { createBlankSessionDriver } =
+  await import(pathToFileURL(join(ROOT, 'dsh', 'lib', 'unified', 'blank-session.js')).href);
+const { createDshBlankHost } =
+  await import(pathToFileURL(join(ROOT, 'dsh', 'lib', 'unified', 'dsh-blank-host.js')).href);
+const { createMemoryRegistry } =
+  await import(pathToFileURL(join(ROOT, 'dsh', 'lib', 'unified', 'registry.js')).href);
 
 /** A stand-in Cordis context: the host half only registers a route here. */
 function standInHost() {
@@ -623,6 +629,340 @@ try {
   await orphanRegistry.close();
 } finally {
   await sessionRegistry.close();
+}
+
+// ── S2: the blank-session driver (#28) ──
+//
+// The dialog's confirm creates a real DSH blank; provider changes reuse that
+// same session id; a cwd change mints a replacement blank and archives the
+// old one; cancel archives. The host adapter is a fake here, so these tests
+// observe the contract the DSH wiring must satisfy: blank determination at
+// the turn boundary, same-id re-select, returned-id verification, conflict
+// reporting without half-products (including a replacement that cannot copy
+// its configuration), origin-before-blankness refusal on discard, and
+// idempotent archival.
+
+/** A stand-in for the DSH host half of the blank driver. It models the
+ *  workspace lookup, the create/reuse switch, and archive/unarchive. */
+function fakeBlankHost({ workspaces = { '/work': 'ws-work', '/other': 'ws-other' } } = {}) {
+  const sessions = new Map();
+  const archived = new Set();
+  const calls = { create: [], rename: [], model: [], permission: [], archive: [] };
+  let next = 0;
+  const cwdOf = (request) => request.cwd ?? Object.entries(workspaces).find(([, id]) => id === request.workspaceId)?.[0] ?? null;
+  const host = {
+    calls,
+    sessions,
+    archived,
+    failArchive: null,
+    failRename: null,
+    onCreate: null,
+    async resolveWorkspace(cwd) {
+      const workspaceId = workspaces[cwd];
+      return workspaceId ? { workspaceId, cwd } : null;
+    },
+    async createSession(request) {
+      calls.create.push({ ...request });
+      if (host.onCreate) {
+        const override = await host.onCreate(request);
+        if (override) return override;
+      }
+      if (request.sessionId) {
+        if (archived.has(request.sessionId)) {
+          const error = new Error('session/conflict');
+          error.code = 'session/conflict';
+          throw error;
+        }
+        if (!sessions.has(request.sessionId)) throw new Error(`no such session: ${request.sessionId}`);
+        return { sessionId: request.sessionId };
+      }
+      const id = `session-${++next}`;
+      sessions.set(id, {
+        sessionId: id,
+        blank: true,
+        cwd: cwdOf(request),
+        title: null,
+        provider: request.agentPreset ?? 'claude',
+        model: null,
+        permissionMode: null,
+        workspaceId: request.workspaceId ?? null,
+      });
+      return { sessionId: id };
+    },
+    async sessionFacts(sessionId) {
+      return sessions.get(sessionId) ?? null;
+    },
+    async renameSession(sessionId, title) {
+      calls.rename.push([sessionId, title]);
+      if (host.failRename) throw host.failRename;
+      const session = sessions.get(sessionId);
+      if (session) session.title = title;
+    },
+    async setModel(sessionId, model) {
+      calls.model.push([sessionId, model]);
+      const session = sessions.get(sessionId);
+      if (session) session.model = model;
+    },
+    async setPermissionMode(sessionId, mode) {
+      calls.permission.push([sessionId, mode]);
+      const session = sessions.get(sessionId);
+      if (session) session.permissionMode = mode;
+    },
+    async archiveSession(sessionId) {
+      calls.archive.push(sessionId);
+      if (host.failArchive) throw host.failArchive;
+      archived.add(sessionId);
+    },
+    async unarchiveSession(sessionId) {
+      archived.delete(sessionId);
+    },
+    seed(sessionId, patch = {}) {
+      sessions.set(sessionId, {
+        sessionId,
+        blank: true,
+        cwd: '/work',
+        title: null,
+        provider: 'claude',
+        model: null,
+        permissionMode: null,
+        workspaceId: 'ws-work',
+        ...patch,
+      });
+      return sessions.get(sessionId);
+    },
+  };
+  return host;
+}
+
+async function rejectsWith(promise, predicate) {
+  try {
+    await promise;
+    return null;
+  } catch (error) {
+    return predicate(error) ? error : { unexpected: error };
+  }
+}
+
+console.log('\nThe blank-session driver: confirm creates, provider re-selects in place');
+{
+  const host = fakeBlankHost();
+  const driver = createBlankSessionDriver({ host });
+  const created = await driver.create({ provider: 'claude', cwd: '/work', title: 'Plan', model: 'p/m', permissionMode: 'allow' });
+  const request = host.calls.create[0];
+  ok('create resolves the registered workspace by cwd and passes no bare cwd', created.sessionId === 'session-1' && request.workspaceId === 'ws-work' && request.cwd === undefined && request.sessionId === undefined, JSON.stringify({ created, request }));
+  ok('create runs the session under the chosen provider preset', request.agentPreset === 'claude', JSON.stringify(request));
+  ok('create applies the dialog title', host.calls.rename[0]?.[0] === 'session-1' && host.calls.rename[0]?.[1] === 'Plan', JSON.stringify(host.calls.rename));
+  ok('create applies the initial model and permission', host.calls.model[0]?.[0] === 'session-1' && host.calls.model[0]?.[1] === 'p/m' && host.calls.permission[0]?.[1] === 'allow', JSON.stringify({ model: host.calls.model, permission: host.calls.permission }));
+
+  const before = host.calls.create.length;
+  const unregistered = await rejectsWith(
+    driver.create({ provider: 'claude', cwd: '/not-registered' }),
+    (error) => error.code === 'workspace-unregistered' && error.detail?.cwd === '/not-registered',
+  );
+  ok('create refuses a cwd that is not a registered workspace', unregistered !== null && host.calls.create.length === before, String(unregistered));
+
+  host.seed('session-blank', { provider: 'claude' });
+  const reused = await driver.reconfigureBlankSession('session-blank', { provider: 'other' });
+  const reuseRequest = host.calls.create.at(-1);
+  ok('a provider change reuses the same DSH session id', reused.sessionId === 'session-blank', JSON.stringify(reused));
+  ok('the re-select names the existing blank and the new preset', reuseRequest.sessionId === 'session-blank' && reuseRequest.agentPreset === 'other' && reuseRequest.workspaceId === 'ws-work', JSON.stringify(reuseRequest));
+
+  host.seed('session-started', { blank: false });
+  const createCalls = host.calls.create.length;
+  const started = await rejectsWith(
+    driver.reconfigureBlankSession('session-started', { provider: 'other' }),
+    (error) => error.code === 'invalid-state' && error.detail?.reason === 'session-started',
+  );
+  ok('a started session is refused before the host is asked', started !== null && host.calls.create.length === createCalls, String(started));
+
+  ok('reconfigure on a missing session reports not-found', (await rejectsWith(driver.reconfigureBlankSession('never-seen', {}), (error) => error.code === 'not-found')) !== null);
+}
+
+console.log('\nThe blank-session driver: a silently minted session is archived, never adopted');
+{
+  const host = fakeBlankHost();
+  const driver = createBlankSessionDriver({ host });
+  host.seed('session-blank', { provider: 'claude' });
+  host.onCreate = async () => ({ sessionId: 'session-minted' });
+  const mismatch = await rejectsWith(
+    driver.reconfigureBlankSession('session-blank', { provider: 'other' }),
+    (error) => error.code === 'invalid-state' && error.detail?.returnedSessionId === 'session-minted',
+  );
+  ok('a returned id that differs from the requested blank is an error', mismatch !== null, String(mismatch));
+  ok('the minted session is archived', host.calls.archive.includes('session-minted'), JSON.stringify(host.calls.archive));
+  ok('the requested blank is not archived', !host.calls.archive.includes('session-blank'), JSON.stringify(host.calls.archive));
+}
+
+console.log('\nThe blank-session driver: cwd replacement has no half-products');
+{
+  const host = fakeBlankHost();
+  const driver = createBlankSessionDriver({ host });
+  host.seed('session-old', { cwd: '/work', title: 'Plan', provider: 'claude', model: 'p/m', permissionMode: 'allow', workspaceId: 'ws-work' });
+  const replaced = await driver.reconfigureBlankSession('session-old', { cwd: '/other' });
+  const request = host.calls.create.at(-1);
+  ok('a cwd change mints a replacement blank in the new workspace', replaced.sessionId !== 'session-old' && request.workspaceId === 'ws-other' && request.sessionId === undefined, JSON.stringify({ replaced, request }));
+  ok('the replacement keeps the provider, title, model and permission', request.agentPreset === 'claude' && host.calls.rename.at(-1)?.[0] === replaced.sessionId && host.calls.rename.at(-1)?.[1] === 'Plan' && host.calls.model.at(-1)?.[1] === 'p/m' && host.calls.permission.at(-1)?.[1] === 'allow', JSON.stringify({ request, rename: host.calls.rename, model: host.calls.model, permission: host.calls.permission }));
+  ok('the old blank is archived and its facts are untouched', host.calls.archive.includes('session-old') && host.sessions.get('session-old')?.title === 'Plan' && host.sessions.get('session-old')?.cwd === '/work', JSON.stringify({ archive: host.calls.archive, old: host.sessions.get('session-old') }));
+
+  const host2 = fakeBlankHost();
+  const driver2 = createBlankSessionDriver({ host: host2 });
+  host2.seed('session-conflict', { cwd: '/work', title: 'Keep', provider: 'claude' });
+  host2.onCreate = async () => {
+    const error = new Error('session/conflict');
+    error.code = 'session/conflict';
+    throw error;
+  };
+  const conflict = await rejectsWith(
+    driver2.reconfigureBlankSession('session-conflict', { cwd: '/other' }),
+    (error) => error.code === 'invalid-state' && error.detail?.dshCode === 'session/conflict',
+  );
+  ok('session/conflict is a diagnosable invalid-state, not a half-product', conflict !== null, String(conflict));
+  ok('a failed replacement archives nothing and keeps the original frame facts', !host2.calls.archive.includes('session-conflict') && host2.calls.rename.length === 0 && host2.sessions.get('session-conflict')?.title === 'Keep', JSON.stringify({ archive: host2.calls.archive, rename: host2.calls.rename }));
+
+  const host3 = fakeBlankHost();
+  const driver3 = createBlankSessionDriver({ host: host3 });
+  host3.seed('session-busy', { cwd: '/work' });
+  host3.failArchive = new Error('workspace/session-active');
+  const warned = await driver3.reconfigureBlankSession('session-busy', { cwd: '/other' });
+  ok('a failed archive keeps the replacement and reports a warning', warned.sessionId !== 'session-busy' && typeof warned.warning === 'string' && /archive/i.test(warned.warning), JSON.stringify(warned));
+
+  const host4 = fakeBlankHost();
+  const driver4 = createBlankSessionDriver({ host: host4 });
+  host4.seed('session-rename-fails', { cwd: '/work', title: 'Keep', provider: 'claude' });
+  host4.failRename = new Error('session/conflict');
+  const partial = await rejectsWith(
+    driver4.reconfigureBlankSession('session-rename-fails', { cwd: '/other' }),
+    (error) => error.code === 'internal' && typeof error.detail?.replacementSessionId === 'string',
+  );
+  ok('a replacement that cannot copy the title is not adopted', partial?.detail?.replacementSessionId !== undefined && !host4.calls.archive.includes('session-rename-fails') && host4.calls.archive.includes(partial.detail.replacementSessionId), JSON.stringify({ partial, archive: host4.calls.archive }));
+}
+
+console.log('\nThe blank-session driver: cancel archives; unarchive restores reuse');
+{
+  const host = fakeBlankHost();
+  const driver = createBlankSessionDriver({ host, isCanvasCreated: (sessionId) => host.sessions.get(sessionId)?.canvasCreated !== false });
+  host.seed('session-cancel', { canvasCreated: true });
+  await driver.discardBlankSession('session-cancel');
+  ok('discard archives the blank', host.archived.has('session-cancel'), JSON.stringify(host.calls.archive));
+  let repeated = null;
+  try { await driver.discardBlankSession('session-cancel'); } catch (error) { repeated = error; }
+  ok('discard is idempotent while archived', repeated === null && host.calls.archive.filter((id) => id === 'session-cancel').length === 2, JSON.stringify(host.calls.archive));
+  const whileArchived = await rejectsWith(
+    driver.reconfigureBlankSession('session-cancel', { provider: 'other' }),
+    (error) => error.code === 'invalid-state' && error.detail?.dshCode === 'session/conflict',
+  );
+  ok('an archived blank is not reusable until unarchived', whileArchived !== null, String(whileArchived));
+  await host.unarchiveSession('session-cancel');
+  const afterUnarchive = await driver.reconfigureBlankSession('session-cancel', { provider: 'other' });
+  ok('unarchive restores same-id reuse', afterUnarchive.sessionId === 'session-cancel', JSON.stringify(afterUnarchive));
+
+  host.seed('session-imported', { canvasCreated: false });
+  const imported = await rejectsWith(
+    driver.discardBlankSession('session-imported'),
+    (error) => error.code === 'invalid-state' && error.detail?.reason === 'not-canvas-created',
+  );
+  ok('a blank the canvas did not create is refused', imported !== null && !host.calls.archive.includes('session-imported'), String(imported));
+
+  host.seed('session-started-discard', { blank: false, canvasCreated: true });
+  const started = await rejectsWith(
+    driver.discardBlankSession('session-started-discard'),
+    (error) => error.code === 'invalid-state' && error.detail?.reason === 'session-started',
+  );
+  ok('a started session is refused and its frame retained', started !== null && !host.calls.archive.includes('session-started-discard'), String(started));
+
+  host.seed('session-imported-started', { blank: false, canvasCreated: false });
+  const importedStarted = await rejectsWith(
+    driver.discardBlankSession('session-imported-started'),
+    (error) => error.code === 'invalid-state' && error.detail?.reason === 'not-canvas-created',
+  );
+  ok('an imported session answers not-canvas-created even after it starts', importedStarted !== null && !host.calls.archive.includes('session-imported-started'), String(importedStarted));
+
+  const defaulted = createBlankSessionDriver({ host });
+  host.seed('session-default-origin', { canvasCreated: true });
+  const refusedByDefault = await rejectsWith(
+    defaulted.discardBlankSession('session-default-origin'),
+    (error) => error.code === 'invalid-state' && error.detail?.reason === 'not-canvas-created',
+  );
+  ok('without an origin hook, discard refuses rather than archives', refusedByDefault !== null && !host.calls.archive.includes('session-default-origin'), String(refusedByDefault));
+}
+
+console.log('\nThe bridge marks canvas-created sessions and rebinds the frame on cwd replacement');
+{
+  const host = fakeBlankHost();
+  const registry = createMemoryRegistry();
+  const driver = createBlankSessionDriver({ host, isCanvasCreated: (sessionId) => registry.get(sessionId)?.canvasCreated === true });
+  const bridge = createCanvasBridge({ drivers: { claude: driver }, registry });
+  const created = await bridge.invoke('create', { provider: 'claude', cwd: '/work', canvasId: 'canvas-a' });
+  const record = registry.get(created.sessionId);
+  ok('create records the canvas origin and its home canvas', record?.canvasCreated === true && record?.homeCanvasId === 'canvas-a', JSON.stringify(record));
+  const replaced = await bridge.invoke('reconfigureBlankSession', { sessionId: created.sessionId, cwd: '/other' });
+  const oldRecord = registry.get(created.sessionId);
+  const newRecord = registry.get(replaced.sessionId);
+  ok('a cwd replacement moves the frame to the replacement', replaced.sessionId !== created.sessionId && oldRecord?.homeCanvasId === null && newRecord?.homeCanvasId === 'canvas-a', JSON.stringify({ oldRecord, newRecord }));
+  ok('the replacement is marked canvas-created too', newRecord?.canvasCreated === true && newRecord?.provider === 'claude', JSON.stringify(newRecord));
+
+  const created2 = await bridge.invoke('create', { provider: 'claude', cwd: '/work', canvasId: 'canvas-b' });
+  await bridge.invoke('reconfigureBlankSession', { sessionId: created2.sessionId, provider: 'other' });
+  ok('a same-id provider change updates the registry provider', registry.get(created2.sessionId)?.provider === 'other' && registry.get(created2.sessionId)?.canvasCreated === true, JSON.stringify(registry.get(created2.sessionId)));
+
+  await bridge.invoke('discardBlankSession', { sessionId: created2.sessionId });
+  ok('discard archives without forgetting the record', host.archived.has(created2.sessionId) && registry.get(created2.sessionId) !== null, JSON.stringify(registry.get(created2.sessionId)));
+}
+
+console.log('\nThe DSH blank host reads blankness, facts and the workspace from the harness');
+{
+  const { realpath: fsRealpath } = await import('node:fs/promises');
+  const workspacePath = await fsRealpath(ROOT);
+  const calls = { create: [], rename: [], model: [], permission: [], archive: [] };
+  const session = { header: { meta: { cwd: workspacePath } }, displayTitle: null };
+  const agent = { session, model: { current: () => ({ provider: 'p', model: 'm' }) } };
+  let permissionPreset = 'danger-full-access';
+  const services = {
+    workspaceRegistry: {
+      list: () => [{ id: 'ws-root', path: workspacePath }],
+      archiveSession: async (sessionId) => { calls.archive.push(sessionId); },
+    },
+    sessionTitle: { get: () => ({ title: 'Host title' }) },
+    agentPresets: { presetForSession: () => 'claude' },
+    permissionPresets: {
+      current: () => permissionPreset,
+      set: (_session, preset) => { permissionPreset = preset; calls.permission.push(preset); },
+    },
+  };
+  const ctx = {
+    get: (name) => services[name],
+    agents: { get: () => agent, turnBoundaryOf: () => ({ openTurnStartSeq: null, lastTurn: 0 }) },
+    sessionController: {
+      create: async (request) => { calls.create.push(request); return { sessionId: 'session-host' }; },
+      rename: async (request) => { calls.rename.push(request); },
+      selectModel: async (request) => { calls.model.push(request); },
+      resolveAgent: async () => ({ agent }),
+    },
+    approval: { setPolicy: noop },
+  };
+  const host = createDshBlankHost({ ctx });
+  const workspace = await host.resolveWorkspace(workspacePath);
+  ok('the host resolves a registered workspace through realpath', workspace?.workspaceId === 'ws-root', JSON.stringify(workspace));
+  const facts = await host.sessionFacts('session-live');
+  ok('a session with no started turn is blank', facts?.blank === true, JSON.stringify(facts));
+  ok('facts carry the session title, preset, model and permission', facts?.title === 'Host title' && facts?.provider === 'claude' && facts?.model === 'p/m' && facts?.permissionMode === 'allow' && facts?.workspaceId === 'ws-root', JSON.stringify(facts));
+  await host.createSession({ workspaceId: 'ws-root', sessionId: 'session-live', agentPreset: 'claude' });
+  ok('create passes workspaceId, the reused session and the preset', calls.create[0]?.workspaceId === 'ws-root' && calls.create[0]?.sessionId === 'session-live' && calls.create[0]?.agentPreset === 'claude' && calls.create[0]?.cwd === undefined, JSON.stringify(calls.create[0]));
+  await host.renameSession('session-live', 'New title');
+  ok('rename goes through sessionController.rename', calls.rename[0]?.sessionId === 'session-live' && calls.rename[0]?.title === 'New title', JSON.stringify(calls.rename[0]));
+  await host.setModel('session-live', 'p/m');
+  ok('setModel splits the provider route', calls.model[0]?.provider === 'p' && calls.model[0]?.model === 'm', JSON.stringify(calls.model[0]));
+  permissionPreset = 'auto';
+  await host.setPermissionMode('session-live', 'allow');
+  await host.setPermissionMode('session-live', 'auto');
+  await host.setPermissionMode('session-live', 'ask');
+  ok('setPermissionMode maps allow/auto to harness presets and leaves ask alone', calls.permission.join(',') === 'danger-full-access,auto', JSON.stringify(calls.permission));
+  services.agentPresets.presetForSession = () => null;
+  session.header.agentPreset = 'stale';
+  const noPreset = await host.sessionFacts('session-live');
+  ok('a missing preset projection is null, never the creation-time header', noPreset?.provider === null, JSON.stringify(noPreset));
+  await host.archiveSession('session-live');
+  ok('archive goes through the workspace registry', calls.archive[0] === 'session-live', JSON.stringify(calls.archive));
 }
 
 console.log('\nThe plugin mounts the registry over ctx.storageDomain');

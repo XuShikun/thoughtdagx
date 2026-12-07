@@ -150,7 +150,7 @@ export const ACTION_CAPABILITY = Object.freeze({
  * @typedef {object} SessionDriver
  * @property {string} provider
  * @property {(sessionId?: string) => object} capabilities
- * @property {(input: object) => Promise<{ sessionId: string }>} create
+ * @property {(input: object) => Promise<{ sessionId: string, warning?: string }>} create
  * @property {(sessionId: string) => Promise<object>} read
  * @property {(sessionId: string, since?: number) => AsyncIterable<object>} events
  * @property {(sessionId: string, input: object) => Promise<{ turnId: string }>} send
@@ -158,7 +158,7 @@ export const ACTION_CAPABILITY = Object.freeze({
  * @property {(sessionId: string, cut: object) => Promise<{ sessionId: string }>} fork
  * @property {(sessionId: string, turnId: string) => Promise<object>} previewRewind
  * @property {(sessionId: string, turnId: string) => Promise<object>} applyRewind
- * @property {(sessionId: string, input: object) => Promise<{ sessionId: string }>} reconfigureBlankSession
+ * @property {(sessionId: string, input: object) => Promise<{ sessionId: string, warning?: string }>} reconfigureBlankSession
  * @property {(sessionId: string) => Promise<void>} discardBlankSession
  * @property {(sessionId: string, input: object) => Promise<{ runId: string }>} dispatchSubagent
  * @property {(input: object) => Promise<{ sessionId: string, generation: number }>} importSession
@@ -186,6 +186,12 @@ export class SessionError extends Error {
 
 export function isSessionError(error) {
   return error instanceof SessionError
+}
+
+/** The human-readable half of anything thrown; the code arrives separately
+ *  through `asSessionError`. */
+export function messageOf(error) {
+  return error instanceof Error ? error.message : String(error)
 }
 
 export function unsupported(action, message = `unsupported action: ${action}`) {

@@ -146,7 +146,12 @@ export function createCanvasBridge({
       }
       const driver = driverFor(null, input)
       const created = await callDriver('create', driver, 'create', input)
-      await remember(created.sessionId, input.provider, input.canvasId ?? null, sessionFacts(created))
+      // A session minted by the canvas is the only kind the blank actions may
+      // discard; imported/observed sessions never carry this fact (#28).
+      await remember(created.sessionId, input.provider, input.canvasId ?? null, {
+        ...sessionFacts(created),
+        canvasCreated: true,
+      })
       return created
     },
 
@@ -201,7 +206,24 @@ export function createCanvasBridge({
 
     async reconfigureBlankSession(input) {
       const sessionId = requireSessionId(input)
-      return callDriver('reconfigureBlankSession', driverFor(sessionId, input), 'reconfigureBlankSession', sessionId, input)
+      const result = await callDriver('reconfigureBlankSession', driverFor(sessionId, input), 'reconfigureBlankSession', sessionId, input)
+      const record = registry?.get?.(sessionId)
+      const provider = typeof input.provider === 'string' ? input.provider : record?.provider ?? null
+      if (result?.sessionId && result.sessionId !== sessionId) {
+        // A cwd change mints a replacement blank. The frame (and the home
+        // canvas) moves to it; the old blank stays registered for history
+        // but no longer owns a frame. Only after the replacement answered,
+        // so a conflict leaves the original ownership untouched.
+        const homeCanvasId = record?.homeCanvasId ?? null
+        await remember(result.sessionId, provider, homeCanvasId, { canvasCreated: true })
+        if (homeCanvasId && typeof registry?.moveHomeCanvas === 'function') {
+          await registry.moveHomeCanvas(sessionId, null)
+        }
+      } else if (typeof input.provider === 'string') {
+        // Same session id: the preset changed in place.
+        await remember(sessionId, input.provider)
+      }
+      return result
     },
 
     async discardBlankSession(input) {

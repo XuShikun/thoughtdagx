@@ -26,7 +26,7 @@
 // records; it never rewrites an existing domain in place.
 
 import { z } from 'zod'
-import { SessionError, createSessionQueue, registrySetAside, sessionState } from './contract.js'
+import { SessionError, createSessionQueue, messageOf, registrySetAside, sessionState } from './contract.js'
 
 /** Domain name for authoritative session metadata. Breaking schema changes
  *  declare a NEW name and copy records; they never rewrite this one in place. */
@@ -106,6 +106,9 @@ export const sessionRecord = z.object({
   sessionId: z.string(),
   provider: nullableString,
   providerSessionId: nullableString,
+  /** Minted by the canvas's new-session dialog. Only these may be discarded
+   *  while blank; imports/observed sessions answer `not-canvas-created`. */
+  canvasCreated: z.boolean().default(false),
   importSource: importSource.nullable().default(null),
   generation: z.number().int().nonnegative().default(0),
   importState: z.enum(['reserved', 'created', 'attached', 'ready']).nullable().default(null),
@@ -400,7 +403,3 @@ export async function createStorageRegistry({ storageDomain, logger = console } 
 }
 
 const noop = () => {}
-
-function messageOf(error) {
-  return error instanceof Error ? error.message : String(error)
-}

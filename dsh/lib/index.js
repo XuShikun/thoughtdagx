@@ -75,6 +75,9 @@ import os from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { zstdDecompressSync } from 'node:zlib'
 import { createCanvasBridge } from './unified/bridge.js'
+import { createSessionQueue } from './unified/contract.js'
+import { createBlankSessionDriver } from './unified/blank-session.js'
+import { createDshBlankHost } from './unified/dsh-blank-host.js'
 import { createStorageRegistry } from './unified/session-registry.js'
 
 export const inject = ['webServer', 'sessions', 'sessionController', 'agents', 'llm', 'attachments', 'web', 'tools', 'commands', 'systemPrompt', 'approval', 'storageDomain']
@@ -1389,10 +1392,23 @@ export async function apply(ctx, config) {
   if (config?.canvasRegistry == null) {
     ctx.effect(() => () => registry.close())
   }
-  const canvasBridge = createCanvasBridge({
-    drivers: config?.sessionDrivers ?? null,
-    registry,
-  })
+  // The production Claude driver owns the blank-session actions (#28): the
+  // dialog's confirm creates the DSH session, provider re-select reuses it,
+  // cwd replacement mints and archives, cancel archives. Tests and hosts that
+  // supply their own drivers (`sessionDrivers`) replace this map entirely.
+  // One queue per session for the Claude driver. The send half (#30) must use
+  // this same queue so a reconfigure and a first send cannot interleave
+  // (ADR 0010); it is created here, at the wiring point both halves share.
+  const claudeQueue = createSessionQueue()
+  const drivers = config?.sessionDrivers ?? {
+    claude: createBlankSessionDriver({
+      host: createDshBlankHost({ ctx, logger: ctx.logger, workspaceRegistry: () => workspaceRegistry }),
+      provider: 'claude',
+      serialize: claudeQueue,
+      isCanvasCreated: (sessionId) => registry?.get?.(sessionId)?.canvasCreated === true,
+    }),
+  }
+  const canvasBridge = createCanvasBridge({ drivers, registry })
 
   // The host page is rendered by the harness; the browser half runs later and
   // needs the ONE runtime fact the build cannot know: where this profile

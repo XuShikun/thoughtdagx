@@ -9,6 +9,7 @@
 import { SessionError, unsupported } from './contract';
 import type {
   BlankReconfigureInput,
+  BlankReconfigureResult,
   Capability,
   ClientEvent,
   ImportSessionInput,
@@ -29,7 +30,7 @@ export interface CanvasSessionClient {
   readonly provider: string;
   capabilities(sessionId?: string): SessionCapabilities;
 
-  create(input: NewSessionInput): Promise<{ sessionId: string }>;
+  create(input: NewSessionInput): Promise<{ sessionId: string; warning?: string }>;
   read(sessionId: string): Promise<SessionSnapshot>;
   events(sessionId: string, since?: number): AsyncIterable<ClientEvent>;
   send(sessionId: string, input: TurnInput): Promise<{ turnId: string }>;
@@ -37,7 +38,7 @@ export interface CanvasSessionClient {
   fork(sessionId: string, cut: TurnCut): Promise<{ sessionId: string }>;
   previewRewind(sessionId: string, turnId: string): Promise<RewindPreview>;
   applyRewind(sessionId: string, turnId: string): Promise<RewindResult>;
-  reconfigureBlankSession(sessionId: string, input: BlankReconfigureInput): Promise<{ sessionId: string }>;
+  reconfigureBlankSession(sessionId: string, input: BlankReconfigureInput): Promise<BlankReconfigureResult>;
   discardBlankSession(sessionId: string): Promise<void>;
   dispatchSubagent(sessionId: string, input: SubagentDispatchInput): Promise<{ runId: string }>;
   importSession(input: ImportSessionInput): Promise<{ sessionId: string; generation: number }>;
