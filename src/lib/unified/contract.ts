@@ -1,0 +1,337 @@
+// The single contract between the canvas and its host (ADR 0002).
+//
+// The canvas depends on an injected `SessionProvider`; a host implements a
+// `SessionDriver` per provider. Provider-native ids, anchors and process
+// lifetimes never cross this boundary: everything is keyed by DSH `sessionId`
+// and host-derived `turnId`. Client events are the ceiling of the vocabulary;
+// provider-specific payloads travel in `raw` until the vocabulary is versioned.
+//
+// This module is client-side on purpose. It has no import from `dsh/` — the
+// host half lives behind the bridge the host injects.
+
+export type Lease = 'owned' | 'observed';
+export type Link = 'linked' | 'unlinked';
+
+/** Declared optional surfaces. A missing/false capability means the action is
+ *  reported as `unsupported`, not silently emulated. */
+export const CAPABILITIES = [
+  'rewindFiles',
+  'forkAnchors',
+  'nativeSubagent',
+  'blankReconfigure',
+  'blankDiscard',
+  'modelSwitch',
+  'permissionSwitch',
+  'leaseAdopt',
+  'externalSessionDiscovery',
+] as const;
+
+export type Capability = (typeof CAPABILITIES)[number];
+export type SessionCapabilities = Partial<Record<Capability, boolean>>;
+
+/** The client-facing SessionProvider surface (ADR 0002, #5). */
+export const SESSION_ACTIONS = [
+  'create',
+  'read',
+  'events',
+  'send',
+  'cancelTurn',
+  'fork',
+  'previewRewind',
+  'applyRewind',
+  'reconfigureBlankSession',
+  'discardBlankSession',
+  'dispatchSubagent',
+  'importSession',
+  'releaseRuntime',
+  'setModel',
+  'setPermissionMode',
+  'acquireLease',
+  'discoverSources',
+] as const;
+
+export type SessionAction = (typeof SESSION_ACTIONS)[number];
+
+/** Everything the host bridge exposes. It is the provider surface plus the
+ *  canvas/import/workspace actions the host owns. */
+export const BRIDGE_ACTIONS = [
+  ...SESSION_ACTIONS,
+  'subscribe',
+  'scanExternalSessions',
+  'importGeneration',
+  'recheckAndTakeOver',
+  'bindToCanvas',
+  'openSession',
+  'openHomeCanvas',
+  'migrateHome',
+  'focusFrame',
+  'registerWorkspace',
+  'pickDirectory',
+  'releaseCanvas',
+  'answerApproval',
+  'listModels',
+  'generateCanvas',
+] as const;
+
+export type BridgeAction = (typeof BRIDGE_ACTIONS)[number];
+
+/** The closed error vocabulary. `invalid-state` carries a `reason` detail
+ *  (see INVALID_STATE_REASONS); every code maps to one HTTP status at the
+ *  bridge so callers can react without parsing prose. */
+export const ERROR_CODES = [
+  'invalid-state',
+  'lease-conflict',
+  'cwd-busy',
+  'divergence',
+  'workspace-unregistered',
+  'turn-in-progress',
+  'inherited-no-checkpoint',
+  'partial',
+  'unsupported',
+  'unlinked-session',
+  'cwd-changed',
+  'already-imported',
+  'home-conflict',
+  'source-unreadable',
+  'source-busy',
+  'unverified',
+  'unsupported-sdk-version',
+  'not-found',
+  'bad-request',
+  'unauthorized-host',
+  'internal',
+] as const;
+
+export type SessionErrorCode = (typeof ERROR_CODES)[number];
+
+/** Reasons carried in `SessionError.detail.reason` under `invalid-state`. */
+export const INVALID_STATE_REASONS = [
+  'session-started',
+  'not-canvas-created',
+] as const;
+
+export type InvalidStateReason = (typeof INVALID_STATE_REASONS)[number];
+
+const ERROR_SET = new Set<string>(ERROR_CODES);
+
+export class SessionError extends Error {
+  readonly code: SessionErrorCode;
+  readonly detail?: Readonly<Record<string, unknown>>;
+
+  constructor(code: SessionErrorCode, message: string, detail?: Readonly<Record<string, unknown>>) {
+    super(message);
+    this.name = 'SessionError';
+    this.code = code;
+    this.detail = detail;
+  }
+}
+
+/** The one way to express "this provider does not do that". */
+export function unsupported(action: string, message = `unsupported action: ${action}`): SessionError {
+  return new SessionError('unsupported', message, { action });
+}
+
+/** Coerce anything thrown into the closed vocabulary. Unknown failures stay
+ *  diagnosable without pretending to be a contract reason. */
+export function asSessionError(error: unknown, fallback: SessionErrorCode = 'internal'): SessionError {
+  if (error instanceof SessionError) return error;
+  const message = error instanceof Error ? error.message : String(error);
+  const code = (error as { code?: unknown } | null)?.code;
+  return new SessionError(typeof code === 'string' && ERROR_SET.has(code) ? (code as SessionErrorCode) : fallback, message);
+}
+
+export interface NewSessionInput {
+  provider: string;
+  cwd: string;
+  title?: string;
+  canvasId?: string;
+  workspaceId?: string;
+  model?: string;
+  permissionMode?: string;
+}
+
+export interface TurnInput {
+  /** The compiled turn payload: staged context plus the question. */
+  question: string;
+  /** The pending node id; the host uses it as the send idempotency key. */
+  idempotencyKey?: string;
+  /** Kept opaque on this side; #34 owns the compiled form. */
+  payload?: string;
+  stagedContext?: unknown;
+  images?: unknown[];
+}
+
+export type TurnCut =
+  | { kind: 'keep'; turnId: string } // branch: keep the cut turn
+  | { kind: 'before'; turnId: string }; // redo: drop the cut turn and later
+
+export interface TurnTokenUsage {
+  uncachedInputTokens?: number;
+  outputTokens?: number;
+  totalTokens?: number;
+  cacheReadTokens?: number;
+  cacheWriteTokens?: number;
+  reasoningTokens?: number;
+  costUsd?: number;
+  raw?: unknown;
+}
+
+export interface CompactionRecord {
+  compactionId: string;
+  turnId: string | null;
+  trigger: string;
+  beforeTokens?: number;
+  afterTokens?: number;
+  droppedTokens?: number;
+  outcome: 'completed' | 'failed' | 'cancelled';
+  error?: string;
+}
+
+export interface ToolRecord {
+  id: string;
+  name: string;
+  status?: 'running' | 'completed' | 'failed' | 'cancelled';
+  input?: unknown;
+  result?: unknown;
+  isError?: boolean;
+}
+
+export interface ApprovalRequest {
+  id: string;
+  turnId: string;
+  tool: string;
+  command?: string;
+  reason?: string;
+  options?: string[];
+}
+
+/** The client event vocabulary. `revision` is monotonic per session; a
+ *  subscriber passes the last value it applied as `since`. */
+export type ClientEvent =
+  | { type: 'turn'; turnId: string; index: number; revision?: number }
+  | { type: 'text' | 'thinking'; turnId: string; delta: string; revision?: number }
+  | { type: 'tool'; turnId: string; call: ToolRecord; raw?: unknown; revision?: number }
+  | { type: 'approval'; turnId: string; request: ApprovalRequest; revision?: number }
+  | { type: 'usage'; turnId: string; usage: TurnTokenUsage; costUsd?: number; revision?: number }
+  | { type: 'compaction'; compaction: CompactionRecord; revision?: number }
+  | { type: 'end'; turnId: string; outcome: 'completed' | 'failed' | 'cancelled'; revision?: number };
+
+export interface TurnAnchor {
+  /** Provider user-message uuid used by file rewind. */
+  rewind?: string;
+  /** Last chain entry of the retained turn, used as a fork cut. */
+  fork?: string;
+  /** Which runtime owns this turn's file checkpoint. */
+  checkpointOwner?: 'child-native' | 'inherited';
+}
+
+export interface TurnSnapshot {
+  turnId: string;
+  index: number;
+  status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'interrupted' | 'unavailable';
+  question?: string;
+  answer?: string;
+  tools?: ToolRecord[];
+  usage?: TurnTokenUsage;
+  compaction?: CompactionRecord;
+  anchor?: TurnAnchor;
+  revision?: number;
+}
+
+export interface SessionSnapshot {
+  sessionId: string;
+  provider: string;
+  title?: string;
+  cwd?: string;
+  lease: Lease;
+  link: Link;
+  status: 'blank' | 'idle' | 'running' | 'approval' | 'archived' | 'converted' | 'orphaned' | 'unregistered' | 'tombstone';
+  /** Monotonic projection cursor; pass it as `since` to resume events. */
+  cursor: number;
+  capabilities: SessionCapabilities;
+  turns: TurnSnapshot[];
+}
+
+export interface RewindPreview {
+  turnId: string;
+  files: string[];
+  skipped: string[];
+}
+
+export interface RewindResult {
+  turnId: string;
+  files: string[];
+  skipped: string[];
+  partial?: boolean;
+}
+
+export interface BlankReconfigureInput {
+  provider?: string;
+  cwd?: string;
+  model?: string;
+  permissionMode?: string;
+  title?: string;
+}
+
+export interface SubagentDispatchInput {
+  /** The canvas branch the subagent runs against. */
+  sourceBranchNodeId: string;
+  /** Opaque payload reference; the subagent loads it through canvas tools. */
+  payloadRef?: unknown;
+  instruction?: string;
+}
+
+export interface ImportSessionInput {
+  provider: string;
+  providerSessionId: string;
+  generation?: number;
+  cwd: string;
+  title?: string;
+  canvasId?: string;
+}
+
+export interface SourceDescriptor {
+  provider: string;
+  providerSessionId: string;
+  title?: string;
+  cwd?: string;
+  updatedAt?: string;
+  liveness: 'live' | 'unknown' | 'none';
+}
+
+export interface SessionProvider {
+  readonly provider: string;
+  /** Static per provider; a session may narrow it in its snapshot. */
+  capabilities(sessionId?: string): SessionCapabilities;
+
+  create(input: NewSessionInput): Promise<{ sessionId: string }>;
+  read(sessionId: string): Promise<SessionSnapshot>;
+  events(sessionId: string, since?: number): AsyncIterable<ClientEvent>;
+  send(sessionId: string, input: TurnInput): Promise<{ turnId: string }>;
+  cancelTurn(sessionId: string, turnId: string): Promise<void>;
+  fork(sessionId: string, cut: TurnCut): Promise<{ sessionId: string }>;
+  previewRewind(sessionId: string, turnId: string): Promise<RewindPreview>;
+  applyRewind(sessionId: string, turnId: string): Promise<RewindResult>;
+  reconfigureBlankSession(sessionId: string, input: BlankReconfigureInput): Promise<{ sessionId: string }>;
+  discardBlankSession(sessionId: string): Promise<void>;
+  dispatchSubagent(sessionId: string, input: SubagentDispatchInput): Promise<{ runId: string }>;
+  importSession(input: ImportSessionInput): Promise<{ sessionId: string; generation: number }>;
+  releaseRuntime(sessionId: string): Promise<void>;
+
+  setModel?(sessionId: string, model: string): Promise<void>;
+  setPermissionMode?(sessionId: string, mode: string): Promise<void>;
+  acquireLease?(sessionId: string, lease: Lease): Promise<{ lease: Lease }>;
+  discoverSources?(): Promise<SourceDescriptor[]>;
+}
+
+/** The host-side contract per provider: the provider surface plus the
+ *  normalization, anchor and serialization hooks the host owns. */
+export interface SessionDriver extends SessionProvider {
+  /** Normalize one raw provider event; `null` means "not in the vocabulary". */
+  normalizeEvent(sessionId: string, raw: unknown): ClientEvent | null;
+  /** Persist the two per-turn anchors through the host's link ledger. */
+  saveAnchor(sessionId: string, turnId: string, anchor: TurnAnchor): Promise<void>;
+  loadAnchor(sessionId: string, turnId: string): Promise<TurnAnchor | undefined>;
+  /** All writes for one session go through here, in order. */
+  serialize<T>(sessionId: string, task: () => Promise<T>): Promise<T>;
+}

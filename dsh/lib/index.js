@@ -74,6 +74,8 @@ import { createRequire } from 'node:module'
 import os from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { zstdDecompressSync } from 'node:zlib'
+import { createCanvasBridge } from './unified/bridge.js'
+import { createMemoryRegistry } from './unified/registry.js'
 
 export const inject = ['webServer', 'sessions', 'sessionController', 'agents', 'llm', 'attachments', 'web', 'tools', 'commands', 'systemPrompt', 'approval']
 
@@ -1375,6 +1377,14 @@ export async function apply(ctx, config) {
     : '/thoughtdag'
   const trustedHosts = new Set(['localhost', '127.0.0.1', ...[...(config?.trustedHosts ?? [])].map(h => String(h).trim().toLowerCase()).filter(Boolean)])
 
+  // The unified canvas's bridge (#25). The driver(s) and registry are
+  // injected: production wires the DSH/Claude halves as they land, while S2
+  // mounts the same route with fakes. Absent hooks answer `unsupported`.
+  const canvasBridge = createCanvasBridge({
+    drivers: config?.sessionDrivers ?? null,
+    registry: config?.canvasRegistry ?? createMemoryRegistry(),
+  })
+
   // The host page is rendered by the harness; the browser half runs later and
   // needs the ONE runtime fact the build cannot know: where this profile
   // mounts the canvas. A structured boot row hands it over without a request,
@@ -1388,11 +1398,17 @@ export async function apply(ctx, config) {
   let registeredProviders = []
   const api = async (req, res) => {
     try {
-      const hostname = (typeof req.headers.host === 'string' ? req.headers.host : '').replace(/:\d+$/, '').toLowerCase()
-      if (!trustedHosts.has(hostname)) return sendJson(res, 403, { error: 'untrusted Host header' })
       const url = new URL(req.url ?? '/', 'http://dsh.local')
       // full pathname is /<prefix>/api/<rest>; the register prefix strips /api
       const path = url.pathname.slice((prefix + '/api').length)
+      // The unified canvas's action surface. The bridge fences its own
+      // routes so its errors stay in the contract vocabulary even when the
+      // legacy lane below would answer them differently.
+      if (path === '/canvas' || path.startsWith('/canvas/')) {
+        return canvasBridge.handleHttp(req, res, path.slice('/canvas'.length) || '/', url, { trustedHosts })
+      }
+      const hostname = (typeof req.headers.host === 'string' ? req.headers.host : '').replace(/:\d+$/, '').toLowerCase()
+      if (!trustedHosts.has(hostname)) return sendJson(res, 403, { error: 'untrusted Host header' })
       // The canvas's liveness probe. Deliberately local and cheap: no
       // registry, no session walk. A failed request means the canvas can
       // still lay out what it holds, but must not pretend a write will land.

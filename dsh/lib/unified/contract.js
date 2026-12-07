@@ -1,0 +1,218 @@
+// The host half of the SessionProvider/SessionDriver contract (ADR 0002).
+//
+// This file is the JavaScript twin of src/lib/unified/contract.ts: the client
+// bundle cannot import it (it must stay free of the host), so the two lists
+// are asserted equal by the S1/S2 tests. Keep them in the same order.
+
+export const CAPABILITIES = Object.freeze([
+  'rewindFiles',
+  'forkAnchors',
+  'nativeSubagent',
+  'blankReconfigure',
+  'blankDiscard',
+  'modelSwitch',
+  'permissionSwitch',
+  'leaseAdopt',
+  'externalSessionDiscovery',
+])
+
+export const SESSION_ACTIONS = Object.freeze([
+  'create',
+  'read',
+  'events',
+  'send',
+  'cancelTurn',
+  'fork',
+  'previewRewind',
+  'applyRewind',
+  'reconfigureBlankSession',
+  'discardBlankSession',
+  'dispatchSubagent',
+  'importSession',
+  'releaseRuntime',
+  'setModel',
+  'setPermissionMode',
+  'acquireLease',
+  'discoverSources',
+])
+
+export const BRIDGE_ACTIONS = Object.freeze([
+  ...SESSION_ACTIONS,
+  'subscribe',
+  'scanExternalSessions',
+  'importGeneration',
+  'recheckAndTakeOver',
+  'bindToCanvas',
+  'openSession',
+  'openHomeCanvas',
+  'migrateHome',
+  'focusFrame',
+  'registerWorkspace',
+  'pickDirectory',
+  'releaseCanvas',
+  'answerApproval',
+  'listModels',
+  'generateCanvas',
+])
+
+export const ERROR_CODES = Object.freeze([
+  'invalid-state',
+  'lease-conflict',
+  'cwd-busy',
+  'divergence',
+  'workspace-unregistered',
+  'turn-in-progress',
+  'inherited-no-checkpoint',
+  'partial',
+  'unsupported',
+  'unlinked-session',
+  'cwd-changed',
+  'already-imported',
+  'home-conflict',
+  'source-unreadable',
+  'source-busy',
+  'unverified',
+  'unsupported-sdk-version',
+  'not-found',
+  'bad-request',
+  'unauthorized-host',
+  'internal',
+])
+
+/** Reasons carried in `SessionError.detail.reason` under `invalid-state`. */
+export const INVALID_STATE_REASONS = Object.freeze([
+  'session-started',
+  'not-canvas-created',
+])
+
+const ERROR_SET = new Set(ERROR_CODES)
+
+/** Which declared capability gates each optional action. A driver that
+ *  implements the method but does not declare the capability still answers
+ *  `unsupported`: capabilities are the contract, the method is the wiring. */
+export const ACTION_CAPABILITY = Object.freeze({
+  fork: 'forkAnchors',
+  previewRewind: 'rewindFiles',
+  applyRewind: 'rewindFiles',
+  reconfigureBlankSession: 'blankReconfigure',
+  discardBlankSession: 'blankDiscard',
+  dispatchSubagent: 'nativeSubagent',
+  setModel: 'modelSwitch',
+  setPermissionMode: 'permissionSwitch',
+  acquireLease: 'leaseAdopt',
+  discoverSources: 'externalSessionDiscovery',
+})
+
+/**
+ * The host-side driver contract, one per provider (ADR 0002). It is the
+ * provider surface plus the three hooks the host owns:
+ *   - normalizeEvent(sessionId, raw) → a ClientEvent, or null when the raw
+ *     provider event is outside the client vocabulary (provider payloads
+ *     belong in `raw`, never in a new event type);
+ *   - saveAnchor/loadAnchor(sessionId, turnId, anchor) → the link ledger's
+ *     rewind (user-message uuid) and fork (last chain entry) anchors;
+ *   - serialize(sessionId, task) → every write to one session runs in order
+ *     (createSessionQueue below), while different sessions run concurrently.
+ *
+ * The provider surface is required for the core actions; the optional actions
+ * mirror `SessionProvider` (a missing method answers `unsupported`, and an
+ * undeclared capability gates it even when the method exists).
+ *
+ * @typedef {object} SessionDriver
+ * @property {string} provider
+ * @property {(sessionId?: string) => object} capabilities
+ * @property {(input: object) => Promise<{ sessionId: string }>} create
+ * @property {(sessionId: string) => Promise<object>} read
+ * @property {(sessionId: string, since?: number) => AsyncIterable<object>} events
+ * @property {(sessionId: string, input: object) => Promise<{ turnId: string }>} send
+ * @property {(sessionId: string, turnId: string) => Promise<void>} cancelTurn
+ * @property {(sessionId: string, cut: object) => Promise<{ sessionId: string }>} fork
+ * @property {(sessionId: string, turnId: string) => Promise<object>} previewRewind
+ * @property {(sessionId: string, turnId: string) => Promise<object>} applyRewind
+ * @property {(sessionId: string, input: object) => Promise<{ sessionId: string }>} reconfigureBlankSession
+ * @property {(sessionId: string) => Promise<void>} discardBlankSession
+ * @property {(sessionId: string, input: object) => Promise<{ runId: string }>} dispatchSubagent
+ * @property {(input: object) => Promise<{ sessionId: string, generation: number }>} importSession
+ * @property {(sessionId: string) => Promise<void>} releaseRuntime
+ * @property {(sessionId: string, model: string) => Promise<void>} [setModel]
+ * @property {(sessionId: string, mode: string) => Promise<void>} [setPermissionMode]
+ * @property {(sessionId: string, lease: string) => Promise<{ lease: string }>} [acquireLease]
+ * @property {() => Promise<object[]>} [discoverSources]
+ * @property {(sessionId: string, raw: unknown) => object | null} normalizeEvent
+ * @property {(sessionId: string, turnId: string, anchor: object) => Promise<void>} saveAnchor
+ * @property {(sessionId: string, turnId: string) => Promise<object | undefined>} loadAnchor
+ * @property {(sessionId: string, task: () => Promise<any>) => Promise<any>} serialize
+ */
+
+/** The one carrier of a contract failure. `detail` is for diagnostics; the
+ *  `code` is the stable part callers branch on. */
+export class SessionError extends Error {
+  constructor(code, message, detail) {
+    super(message)
+    this.name = 'SessionError'
+    this.code = code
+    this.detail = detail
+  }
+}
+
+export function isSessionError(error) {
+  return error instanceof SessionError
+}
+
+export function unsupported(action, message = `unsupported action: ${action}`) {
+  return new SessionError('unsupported', message, { action })
+}
+
+/** Coerce anything thrown into the closed vocabulary. An error that already
+ *  names one of our codes (a fake registry, a driver) keeps it. */
+export function asSessionError(error) {
+  if (error instanceof SessionError) return error
+  const code = typeof error?.code === 'string' && ERROR_SET.has(error.code) ? error.code : 'internal'
+  const message = error instanceof Error ? error.message : String(error)
+  return new SessionError(code, message)
+}
+
+const STATUS_BY_CODE = Object.freeze({
+  'bad-request': 400,
+  'not-found': 404,
+  'unauthorized-host': 403,
+  'unsupported': 501,
+  'unsupported-sdk-version': 501,
+  'internal': 500,
+  'workspace-unregistered': 422,
+  'source-unreadable': 422,
+  'lease-conflict': 409,
+  'turn-in-progress': 409,
+  'invalid-state': 409,
+  'unlinked-session': 409,
+  'home-conflict': 409,
+  'divergence': 409,
+  'already-imported': 409,
+  'cwd-busy': 409,
+  'cwd-changed': 409,
+  'inherited-no-checkpoint': 409,
+  'partial': 409,
+  'source-busy': 409,
+  'unverified': 409,
+})
+
+export function statusForError(error) {
+  const normalized = asSessionError(error)
+  return STATUS_BY_CODE[normalized.code] ?? 500
+}
+
+/** Same-session writes queue here, in order; different sessions do not wait.
+ *  A driver owns one queue and routes every mutating call through it. */
+export function createSessionQueue() {
+  const tails = new Map()
+  return function serialize(sessionId, task) {
+    const previous = tails.get(sessionId) ?? Promise.resolve()
+    const run = previous.then(() => task(), () => task())
+    const settled = run.then(() => {}, () => {})
+    tails.set(sessionId, settled)
+    settled.then(() => {
+      if (tails.get(sessionId) === settled) tails.delete(sessionId)
+    })
+    return run
+  }
+}

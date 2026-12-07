@@ -35,6 +35,9 @@
     "test:claude-fork": "node scripts/test-claude-fork.mjs",
     "desktop:why": "esbuild cli/src/lib.ts --bundle --platform=node --format=esm --target=node20 --define:import.meta.env={} --outfile=desktop/why.mjs --log-level=warning",
     "test:plugin-mount": "node scripts/test-plugin-mount.mjs",
+    "test:canvas-session": "node scripts/test-canvas-session-client.mjs",
+    "test:canvas-bridge": "node scripts/test-canvas-bridge.mjs",
+    "test:canvas-contract": "node scripts/test-canvas-session-client.mjs && node scripts/test-canvas-bridge.mjs",
     "dsh:smoke": "node dsh/scripts/smoke.mjs"
   },
   "dependencies": {

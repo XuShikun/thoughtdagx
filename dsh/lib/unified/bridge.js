@@ -1,0 +1,410 @@
+// The host bridge: the only HTTP surface the unified canvas speaks (#25).
+//
+// One route per bridge action, a Host-header fence on every one, and a single
+// result/error envelope `{ ok, result } | { ok: false, error: { code, ... } }`.
+// The bridge never touches a session file; it delegates to the injected
+// SessionDriver(s). Actions whose driver hook is absent answer `unsupported`
+// with the action name, so the surface is complete before the provider
+// implementations land (#28, #30, #31, #40…). The bridge-only actions that
+// later tickets own (approvals #46, models #31, generation #35, imports
+// #40-#43, workspace pickers #28) are routed here but answer `unsupported`
+// until those tickets land; #25 owns the seam, not their behaviour.
+
+import {
+  ACTION_CAPABILITY,
+  SessionError,
+  asSessionError,
+  statusForError,
+  unsupported,
+} from './contract.js'
+import { createMemoryRegistry } from './registry.js'
+
+const MAX_BODY_BYTES = 4 * 1024 * 1024
+const MAX_EVENT_PAGE = 1000
+
+// The complete action surface. Each route is the only way to reach its action;
+// S2 asserts that every BRIDGE_ACTION has one.
+const ROUTES = Object.freeze([
+  { action: 'create', method: 'POST', pattern: /^\/sessions$/ },
+  { action: 'read', method: 'GET', pattern: /^\/sessions\/(?<sessionId>[^/]+)$/ },
+  { action: 'subscribe', method: 'GET', pattern: /^\/sessions\/(?<sessionId>[^/]+)\/events$/ },
+  { action: 'events', method: 'GET', pattern: /^\/sessions\/(?<sessionId>[^/]+)\/events\/page$/ },
+  { action: 'send', method: 'POST', pattern: /^\/sessions\/(?<sessionId>[^/]+)\/send$/ },
+  { action: 'cancelTurn', method: 'POST', pattern: /^\/sessions\/(?<sessionId>[^/]+)\/turns\/(?<turnId>[^/]+)\/cancel$/ },
+  { action: 'fork', method: 'POST', pattern: /^\/sessions\/(?<sessionId>[^/]+)\/fork$/ },
+  { action: 'previewRewind', method: 'POST', pattern: /^\/sessions\/(?<sessionId>[^/]+)\/rewind\/preview$/ },
+  { action: 'applyRewind', method: 'POST', pattern: /^\/sessions\/(?<sessionId>[^/]+)\/rewind\/apply$/ },
+  { action: 'reconfigureBlankSession', method: 'POST', pattern: /^\/sessions\/(?<sessionId>[^/]+)\/blank\/reconfigure$/ },
+  { action: 'discardBlankSession', method: 'DELETE', pattern: /^\/sessions\/(?<sessionId>[^/]+)\/blank$/ },
+  { action: 'dispatchSubagent', method: 'POST', pattern: /^\/sessions\/(?<sessionId>[^/]+)\/subagent$/ },
+  { action: 'importSession', method: 'POST', pattern: /^\/imports$/ },
+  { action: 'releaseRuntime', method: 'POST', pattern: /^\/sessions\/(?<sessionId>[^/]+)\/runtime\/release$/ },
+  { action: 'setModel', method: 'PATCH', pattern: /^\/sessions\/(?<sessionId>[^/]+)\/model$/ },
+  { action: 'setPermissionMode', method: 'PATCH', pattern: /^\/sessions\/(?<sessionId>[^/]+)\/permission$/ },
+  { action: 'acquireLease', method: 'POST', pattern: /^\/sessions\/(?<sessionId>[^/]+)\/lease$/ },
+  { action: 'discoverSources', method: 'GET', pattern: /^\/sources$/ },
+  { action: 'scanExternalSessions', method: 'GET', pattern: /^\/imports\/scan$/ },
+  { action: 'importGeneration', method: 'POST', pattern: /^\/imports\/(?<importId>[^/]+)\/generation$/ },
+  { action: 'recheckAndTakeOver', method: 'POST', pattern: /^\/imports\/(?<importId>[^/]+)\/recheck$/ },
+  { action: 'bindToCanvas', method: 'POST', pattern: /^\/sessions\/(?<sessionId>[^/]+)\/bind$/ },
+  { action: 'openSession', method: 'POST', pattern: /^\/open-session$/ },
+  { action: 'openHomeCanvas', method: 'GET', pattern: /^\/sessions\/(?<sessionId>[^/]+)\/home-canvas$/ },
+  { action: 'migrateHome', method: 'POST', pattern: /^\/migrate-home$/ },
+  { action: 'focusFrame', method: 'POST', pattern: /^\/focus-frame$/ },
+  { action: 'registerWorkspace', method: 'POST', pattern: /^\/workspaces\/register$/ },
+  { action: 'pickDirectory', method: 'POST', pattern: /^\/pick-directory$/ },
+  { action: 'releaseCanvas', method: 'POST', pattern: /^\/canvas\/release$/ },
+  { action: 'answerApproval', method: 'POST', pattern: /^\/approvals\/(?<approvalId>[^/]+)$/ },
+  { action: 'listModels', method: 'GET', pattern: /^\/models$/ },
+  { action: 'generateCanvas', method: 'POST', pattern: /^\/generate$/ },
+])
+
+const DEFAULT_TRUSTED_HOSTS = new Set(['localhost', '127.0.0.1'])
+
+export function createCanvasBridge({
+  drivers = null,
+  registry = createMemoryRegistry(),
+} = {}) {
+  const driverMap = drivers ?? {}
+  const sessionProviders = new Map()
+
+  function driverFor(sessionId, input) {
+    const provider = input?.provider ?? (sessionId ? sessionProviders.get(sessionId) : undefined)
+    if (provider && driverMap[provider]) return driverMap[provider]
+    const values = Object.values(driverMap)
+    if (values.length === 1) return values[0]
+    if (values.length === 0) {
+      throw new SessionError('unsupported', 'no provider driver is available', {
+        reason: 'no-driver',
+        sessionId: sessionId ?? null,
+        provider: provider ?? null,
+      })
+    }
+    throw new SessionError('invalid-state', `no driver for provider: ${provider ?? '(unknown)'}`, {
+      reason: 'unknown-provider',
+      sessionId: sessionId ?? null,
+      provider: provider ?? null,
+    })
+  }
+
+  function callDriver(action, driver, method, ...args) {
+    const capability = ACTION_CAPABILITY[action]
+    if (capability && typeof driver?.capabilities === 'function' && driver.capabilities(args[0])?.[capability] !== true) {
+      throw unsupported(action)
+    }
+    if (typeof driver?.[method] !== 'function') throw unsupported(action)
+    return driver[method](...args)
+  }
+
+  function requireSessionId(input) {
+    if (typeof input?.sessionId !== 'string' || input.sessionId === '') {
+      throw new SessionError('bad-request', 'the route needs a session id')
+    }
+    return input.sessionId
+  }
+
+  function remember(sessionId, provider, homeCanvasId = null) {
+    if (provider) sessionProviders.set(sessionId, provider)
+    if (typeof registry?.put === 'function') registry.put(sessionId, { provider: provider ?? null, homeCanvasId })
+  }
+
+  const handlers = {
+    async create(input) {
+      if (typeof input?.provider !== 'string' || input.provider === '') {
+        throw new SessionError('bad-request', 'create needs a provider')
+      }
+      const driver = driverFor(null, input)
+      const created = await callDriver('create', driver, 'create', input)
+      remember(created.sessionId, input.provider, input.canvasId ?? null)
+      return created
+    },
+
+    async read(input) {
+      const sessionId = requireSessionId(input)
+      return callDriver('read', driverFor(sessionId, input), 'read', sessionId)
+    },
+
+    async events(input) {
+      const sessionId = requireSessionId(input)
+      const driver = driverFor(sessionId, input)
+      if (typeof driver?.events !== 'function') throw unsupported('events')
+      const since = toNumber(input.since, 0)
+      const limit = Math.min(Math.max(toNumber(input.limit, 200), 1), MAX_EVENT_PAGE)
+      const events = []
+      for await (const event of driver.events(sessionId, since)) {
+        events.push(event)
+        if (events.length >= limit) break
+      }
+      const cursor = events.reduce((max, event) => Math.max(max, toNumber(event?.revision, 0)), since)
+      return { events, cursor }
+    },
+
+    async send(input) {
+      const sessionId = requireSessionId(input)
+      return callDriver('send', driverFor(sessionId, input), 'send', sessionId, input)
+    },
+
+    async cancelTurn(input) {
+      const sessionId = requireSessionId(input)
+      return callDriver('cancelTurn', driverFor(sessionId, input), 'cancelTurn', sessionId, input.turnId)
+    },
+
+    async fork(input) {
+      const sessionId = requireSessionId(input)
+      const driver = driverFor(sessionId, input)
+      const child = await callDriver('fork', driver, 'fork', sessionId, input.cut)
+      const provider = sessionProviders.get(sessionId) ?? input.provider ?? null
+      remember(child.sessionId, provider, null)
+      return child
+    },
+
+    async previewRewind(input) {
+      const sessionId = requireSessionId(input)
+      return callDriver('previewRewind', driverFor(sessionId, input), 'previewRewind', sessionId, input.turnId)
+    },
+
+    async applyRewind(input) {
+      const sessionId = requireSessionId(input)
+      return callDriver('applyRewind', driverFor(sessionId, input), 'applyRewind', sessionId, input.turnId)
+    },
+
+    async reconfigureBlankSession(input) {
+      const sessionId = requireSessionId(input)
+      return callDriver('reconfigureBlankSession', driverFor(sessionId, input), 'reconfigureBlankSession', sessionId, input)
+    },
+
+    async discardBlankSession(input) {
+      const sessionId = requireSessionId(input)
+      return callDriver('discardBlankSession', driverFor(sessionId, input), 'discardBlankSession', sessionId)
+    },
+
+    async dispatchSubagent(input) {
+      const sessionId = requireSessionId(input)
+      return callDriver('dispatchSubagent', driverFor(sessionId, input), 'dispatchSubagent', sessionId, input)
+    },
+
+    async importSession(input) {
+      const driver = driverFor(null, input)
+      const created = await callDriver('importSession', driver, 'importSession', input)
+      remember(created.sessionId, input.provider ?? null, input.canvasId ?? null)
+      return created
+    },
+
+    async releaseRuntime(input) {
+      const sessionId = requireSessionId(input)
+      return callDriver('releaseRuntime', driverFor(sessionId, input), 'releaseRuntime', sessionId)
+    },
+
+    async setModel(input) {
+      const sessionId = requireSessionId(input)
+      return callDriver('setModel', driverFor(sessionId, input), 'setModel', sessionId, input.model)
+    },
+
+    async setPermissionMode(input) {
+      const sessionId = requireSessionId(input)
+      return callDriver('setPermissionMode', driverFor(sessionId, input), 'setPermissionMode', sessionId, input.mode)
+    },
+
+    async acquireLease(input) {
+      const sessionId = requireSessionId(input)
+      return callDriver('acquireLease', driverFor(sessionId, input), 'acquireLease', sessionId, input.lease)
+    },
+
+    async discoverSources(input) {
+      return callDriver('discoverSources', driverFor(null, input), 'discoverSources')
+    },
+
+    // ── canvas navigation: host facts, not provider turns ──
+    async openSession(input) {
+      const sessionId = requireSessionId(input)
+      const record = registry?.get?.(sessionId)
+      if (record) {
+        return { sessionId, provider: record.provider ?? null, homeCanvasId: record.homeCanvasId ?? null }
+      }
+      const snapshot = await callDriver('read', driverFor(sessionId, input), 'read', sessionId)
+      return { sessionId, provider: snapshot?.provider ?? null, homeCanvasId: null }
+    },
+
+    async openHomeCanvas(input) {
+      const sessionId = requireSessionId(input)
+      const record = registry?.get?.(sessionId)
+      if (!record) throw new SessionError('not-found', `no such session: ${sessionId}`, { sessionId })
+      return { sessionId, canvasId: record.homeCanvasId ?? null }
+    },
+
+    async migrateHome(input) {
+      const sessionId = requireSessionId(input)
+      if (typeof input.canvasId !== 'string' || input.canvasId === '') {
+        throw new SessionError('bad-request', 'migrateHome needs a canvasId')
+      }
+      if (typeof registry?.moveHomeCanvas !== 'function') throw unsupported('migrateHome')
+      const { previous } = registry.moveHomeCanvas(sessionId, input.canvasId)
+      return { sessionId, canvasId: input.canvasId, previous }
+    },
+
+    async focusFrame(input) {
+      const sessionId = requireSessionId(input)
+      const record = registry?.get?.(sessionId)
+      if (!record) throw new SessionError('not-found', `no such session: ${sessionId}`, { sessionId })
+      return {
+        sessionId,
+        frameId: typeof input.frameId === 'string' && input.frameId !== '' ? input.frameId : sessionId,
+      }
+    },
+
+    async releaseCanvas(input) {
+      if (typeof input.canvasId !== 'string' || input.canvasId === '') {
+        throw new SessionError('bad-request', 'releaseCanvas needs a canvasId')
+      }
+      const sessions = typeof registry?.sessionsOnCanvas === 'function'
+        ? registry.sessionsOnCanvas(input.canvasId)
+        : []
+      const released = []
+      for (const sessionId of sessions) {
+        let driver
+        try { driver = driverFor(sessionId) } catch { continue }
+        if (typeof driver?.releaseRuntime !== 'function') continue
+        await driver.releaseRuntime(sessionId)
+        released.push(sessionId)
+      }
+      return { canvasId: input.canvasId, released }
+    },
+  }
+
+  async function invoke(action, input) {
+    const handler = handlers[action]
+    if (typeof handler !== 'function') throw unsupported(action)
+    return handler(input)
+  }
+
+  async function handleHttp(req, res, pathname, url, { trustedHosts = DEFAULT_TRUSTED_HOSTS } = {}) {
+    const path = pathname || '/'
+    const hostname = (typeof req.headers.host === 'string' ? req.headers.host : '')
+      .replace(/:\d+$/, '')
+      .toLowerCase()
+    if (!trustedHosts.has(hostname)) {
+      return sendError(res, new SessionError('unauthorized-host', `untrusted Host header: ${hostname || '(none)'}`))
+    }
+
+    const route = ROUTES.find((candidate) => candidate.method === req.method && candidate.pattern.test(path))
+    if (!route) {
+      return sendError(res, new SessionError('not-found', `no such canvas route: ${req.method} ${path}`, {
+        method: req.method,
+        path,
+      }))
+    }
+
+    let input
+    try {
+      input = await buildInput(req, url, route, path)
+    } catch (error) {
+      return sendError(res, error)
+    }
+
+    if (route.action === 'subscribe') return streamEvents(req, res, input)
+
+    try {
+      sendOk(res, await invoke(route.action, input))
+    } catch (error) {
+      sendError(res, error)
+    }
+  }
+
+  function streamEvents(req, res, input) {
+    let driver
+    let sessionId
+    try {
+      sessionId = requireSessionId(input)
+      driver = driverFor(sessionId, input)
+      if (typeof driver?.events !== 'function') throw unsupported('subscribe')
+    } catch (error) {
+      return sendError(res, error)
+    }
+
+    res.writeHead(200, {
+      'content-type': 'text/event-stream; charset=utf-8',
+      'cache-control': 'no-cache',
+      connection: 'keep-alive',
+    })
+    let closed = false
+    req.on('close', () => { closed = true })
+    const since = toNumber(input.since, 0)
+    ;(async () => {
+      try {
+        for await (const event of driver.events(sessionId, since)) {
+          if (closed || res.writableEnded) break
+          const revision = toNumber(event?.revision, 0)
+          res.write(`id: ${revision}\ndata: ${JSON.stringify(event)}\n\n`)
+        }
+      } catch (error) {
+        const normalized = asSessionError(error)
+        if (!res.writableEnded) {
+          res.write(`event: error\ndata: ${JSON.stringify({ ok: false, error: { code: normalized.code, message: normalized.message } })}\n\n`)
+        }
+      } finally {
+        if (!res.writableEnded) res.end()
+      }
+    })()
+  }
+
+  return { handleHttp, invoke }
+}
+
+function toNumber(value, fallback) {
+  const n = Number(value)
+  return Number.isFinite(n) ? n : fallback
+}
+
+async function buildInput(req, url, route, path) {
+  const pathArgs = Object.fromEntries(
+    Object.entries(route.pattern.exec(path)?.groups ?? {})
+      .map(([key, value]) => [key, decodeURIComponent(value)]),
+  )
+  const query = {}
+  for (const [key, value] of url.searchParams) {
+    query[key] = key === 'since' || key === 'limit' ? toNumber(value, 0) : value
+  }
+  let body = {}
+  if (req.method !== 'GET' && req.method !== 'HEAD') {
+    body = await readJson(req)
+  }
+  if (body === null || typeof body !== 'object' || Array.isArray(body)) {
+    throw new SessionError('bad-request', 'the request body must be a JSON object')
+  }
+  return { ...query, ...body, ...pathArgs }
+}
+
+async function readJson(req) {
+  const chunks = []
+  let length = 0
+  for await (const chunk of req) {
+    length += chunk.length
+    if (length > MAX_BODY_BYTES) {
+      throw new SessionError('bad-request', `request body too large: more than ${MAX_BODY_BYTES} bytes`)
+    }
+    chunks.push(chunk)
+  }
+  if (length === 0) return {}
+  try {
+    return JSON.parse(Buffer.concat(chunks).toString('utf8'))
+  } catch {
+    throw new SessionError('bad-request', 'request body is not valid JSON')
+  }
+}
+
+function sendOk(res, result) {
+  const body = { ok: true }
+  if (result !== undefined) body.result = result
+  res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
+  res.end(JSON.stringify(body))
+}
+
+function sendError(res, error) {
+  const normalized = asSessionError(error)
+  const body = { ok: false, error: { code: normalized.code, message: normalized.message } }
+  if (normalized.detail !== undefined) body.error.detail = normalized.detail
+  if (!res.headersSent) {
+    res.writeHead(statusForError(normalized), { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
+  }
+  res.end(JSON.stringify(body))
+}
