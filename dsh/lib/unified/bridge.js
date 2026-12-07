@@ -53,6 +53,7 @@ const ROUTES = Object.freeze([
   { action: 'migrateHome', method: 'POST', pattern: /^\/migrate-home$/ },
   { action: 'focusFrame', method: 'POST', pattern: /^\/focus-frame$/ },
   { action: 'registerWorkspace', method: 'POST', pattern: /^\/workspaces\/register$/ },
+  { action: 'listWorkspaces', method: 'GET', pattern: /^\/workspaces$/ },
   { action: 'pickDirectory', method: 'POST', pattern: /^\/pick-directory$/ },
   { action: 'releaseCanvas', method: 'POST', pattern: /^\/canvas\/release$/ },
   { action: 'answerApproval', method: 'POST', pattern: /^\/approvals\/(?<approvalId>[^/]+)$/ },
@@ -74,12 +75,14 @@ const READ_ONLY_ACTIONS = new Set([
   'openSession',
   'openHomeCanvas',
   'focusFrame',
+  'listWorkspaces',
   'listModels',
 ])
 
 export function createCanvasBridge({
   drivers = null,
   registry = createMemoryRegistry(),
+  listWorkspaces = null,
 } = {}) {
   const driverMap = drivers ?? {}
   const sessionProviders = new Map()
@@ -318,6 +321,15 @@ export function createCanvasBridge({
         sessionId,
         frameId: typeof input.frameId === 'string' && input.frameId !== '' ? input.frameId : sessionId,
       }
+    },
+
+    /** The dialog offers only registered workspaces; this is the read side of
+     *  `registerWorkspace`. It answers `unsupported` when the host has no
+     *  workspace registry, so the dialog can fall back to a typed path. */
+    async listWorkspaces() {
+      if (typeof listWorkspaces !== 'function') throw unsupported('listWorkspaces')
+      const workspaces = await listWorkspaces()
+      return { workspaces: Array.isArray(workspaces) ? workspaces : [] }
     },
 
     async releaseCanvas(input) {

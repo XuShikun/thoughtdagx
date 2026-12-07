@@ -48,6 +48,7 @@ export const BRIDGE_ACTIONS = Object.freeze([
   'migrateHome',
   'focusFrame',
   'registerWorkspace',
+  'listWorkspaces',
   'pickDirectory',
   'releaseCanvas',
   'answerApproval',

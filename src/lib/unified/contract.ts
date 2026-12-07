@@ -66,6 +66,7 @@ export const BRIDGE_ACTIONS = [
   'migrateHome',
   'focusFrame',
   'registerWorkspace',
+  'listWorkspaces',
   'pickDirectory',
   'releaseCanvas',
   'answerApproval',
@@ -212,12 +213,12 @@ export interface ApprovalRequest {
  *  subscriber passes the last value it applied as `since`. */
 export type ClientEvent =
   | { type: 'turn'; turnId: string; index: number; revision?: number }
-  | { type: 'text' | 'thinking'; turnId: string; delta: string; revision?: number }
+  | { type: 'text' | 'thinking'; turnId: string; delta: string; replace?: boolean; revision?: number }
   | { type: 'tool'; turnId: string; call: ToolRecord; raw?: unknown; revision?: number }
   | { type: 'approval'; turnId: string; request: ApprovalRequest; revision?: number }
   | { type: 'usage'; turnId: string; usage: TurnTokenUsage; costUsd?: number; revision?: number }
   | { type: 'compaction'; compaction: CompactionRecord; revision?: number }
-  | { type: 'end'; turnId: string; outcome: 'completed' | 'failed' | 'cancelled'; revision?: number };
+  | { type: 'end'; turnId: string; outcome: 'completed' | 'failed' | 'cancelled' | 'interrupted'; revision?: number };
 
 export interface TurnAnchor {
   /** Provider user-message uuid used by file rewind. */
@@ -248,7 +249,7 @@ export interface SessionSnapshot {
   cwd?: string;
   lease: Lease;
   link: Link;
-  status: 'blank' | 'idle' | 'running' | 'approval' | 'archived' | 'converted' | 'orphaned' | 'unregistered' | 'tombstone';
+  status: 'blank' | 'idle' | 'running' | 'approval' | 'archived' | 'converted' | 'orphaned' | 'unregistered' | 'tombstone' | 'unavailable';
   /** Monotonic projection cursor; pass it as `since` to resume events. */
   cursor: number;
   capabilities: SessionCapabilities;

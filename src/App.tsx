@@ -23,6 +23,8 @@ import ParadigmNode from './components/ParadigmNode';
 import { useAppearance, edgePalette, LEGACY_EDGE_HEX } from './lib/appearance';
 import ContentNode from './components/ContentNode';
 import FrameNode from './components/FrameNode';
+import SessionFrameNode from './components/SessionFrameNode';
+import SessionTurnNode from './components/SessionTurnNode';
 import ThoughtEdgeView from './components/ThoughtEdgeView';
 import FocusPanel from './components/focus-panel';
 import SelectionToolbar from './components/SelectionToolbar';
@@ -63,6 +65,7 @@ import { bootDesktopUpdateUI } from './lib/desktop-update-ui';
 import { confirmDialog, toast, useUiStore } from './lib/ui-store';
 import ConfirmDialog from './components/ui/ConfirmDialog';
 import Toaster from './components/ui/Toaster';
+import NewSessionDialog, { type EditableBlankSession } from './components/NewSessionDialog';
 import GlobalTooltip from './components/ui/GlobalTooltip';
 import RoleManagerModal from './components/ui/RoleManagerModal';
 import MemoryManagerModal from './components/ui/MemoryManagerModal';
@@ -97,6 +100,10 @@ import { useZoomTier } from './lib/use-map-mode';
 import { TimelineBar } from './components/ui/TimelineBar';
 import TimelineOverviewModal from './components/ui/TimelineOverviewModal';
 import { useStore as useRfStore, useReactFlow } from '@xyflow/react';
+import { useSessionCanvas } from './lib/unified/use-session-canvas';
+import type { SessionCanvas, SessionFlowNode } from './lib/unified/session-canvas';
+import { cleanupLegacyCanvasStorage, legacyCanvasStorageKeys } from './lib/unified/canvas-document';
+import { canvasDocumentStorage } from './lib/unified/idb-storage';
 
 // One node type key, three renderers: content nodes (notes / files) render
 // the same in every mode; otherwise the active project's kind decides
@@ -106,6 +113,11 @@ import { useStore as useRfStore, useReactFlow } from '@xyflow/react';
 const NodeDispatch = memo(function NodeDispatch(props: Parameters<typeof ThoughtNode>[0]) {
   const isParadigm = useProjects((s) => s.projects.find((p) => p.id === s.activeId)?.kind === 'paradigm');
   if (props.data?.stepKind === 'frame') return <FrameNode {...props} />;
+  // Session node data is a different shape that never enters the store; the
+  // union on ThoughtData cannot name it, so widen the tag for this branch.
+  const stepKind = props.data?.stepKind as string | undefined;
+  if (stepKind === 'session-frame') return <SessionFrameNode {...props} />;
+  if (stepKind === 'session-turn') return <SessionTurnNode {...props} />;
   if (isContentKind(props.data?.stepKind)) return <ContentNode {...props} />;
   return isParadigm ? <ParadigmNode {...props} /> : <ThoughtNode {...props} />;
 });
@@ -293,6 +305,64 @@ function Canvas() {
   const condenseRunState = useUiStore((s) => s.condenseRun);
   const condenseBuilding = condenseRunState.status === 'building';
   const isParadigm = useProjects((s) => s.projects.find((p) => p.id === s.activeId)?.kind === 'paradigm');
+
+  // Unified session frames (#29): one session projection per frame, bound to
+  // the active canvas document. These nodes never enter the project store.
+  const activeCanvasId = useProjects((s) => s.activeId);
+  const [newSessionOpen, setNewSessionOpen] = useState(false);
+  const [reconfigureTarget, setReconfigureTarget] = useState<EditableBlankSession | null>(null);
+  const [legacyStorageKeys, setLegacyStorageKeys] = useState<string[]>([]);
+  const sessionNodesRef = useRef<SessionFlowNode[]>([]);
+  const sessionCanvasRef = useRef<SessionCanvas | null>(null);
+  const sessionPlacement = useCallback((): { x: number; y: number } => {
+    let right = 0;
+    let top = Number.POSITIVE_INFINITY;
+    for (const node of useStore.getState().nodes) {
+      right = Math.max(right, node.position.x + (node.measured?.width ?? node.width ?? 360));
+      top = Math.min(top, node.position.y);
+    }
+    for (const node of sessionNodesRef.current) {
+      right = Math.max(right, node.position.x + node.style.width);
+      top = Math.min(top, node.position.y);
+    }
+    return { x: right > 0 ? right + 240 : 120, y: Number.isFinite(top) ? top : 120 };
+  }, []);
+  const toggleSessionCollapsed = useCallback((sessionId: string) => {
+    const canvas = sessionCanvasRef.current;
+    const frame = canvas?.frameOf(sessionId);
+    if (!canvas || !frame) return;
+    canvas.setCollapsed(sessionId, !frame.collapsed);
+  }, []);
+  const configureSession = useCallback((sessionId: string) => {
+    const frame = sessionCanvasRef.current?.frameOf(sessionId);
+    if (!frame) return;
+    setReconfigureTarget({
+      sessionId,
+      provider: frame.provider,
+      cwd: frame.cwd,
+      title: frame.title,
+    });
+  }, []);
+  const session = useSessionCanvas({
+    canvasId: activeCanvasId,
+    placement: sessionPlacement,
+    onToggleCollapse: toggleSessionCollapsed,
+    onConfigure: configureSession,
+  });
+  useEffect(() => { sessionCanvasRef.current = session.canvas; }, [session.canvas]);
+  useEffect(() => {
+    let cancelled = false;
+    legacyCanvasStorageKeys(canvasDocumentStorage)
+      .then((keys) => { if (!cancelled) setLegacyStorageKeys(keys); })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, []);
+  sessionNodesRef.current = session.nodes;
+  const sessionCanvas = session.canvas;
+  const sessionTitles = sessionCanvas?.frames().map((frame) => frame.title ?? '').filter(Boolean) ?? [];
+  // A canvas that holds only session frames is not empty: the landing hero
+  // must not cover a session the dialog just placed.
+  const hasCanvasContent = hasNodes || session.nodes.length > 0;
 
   // No configured model: do NOT ambush the first open with the key dialog —
   // the example canvas needs no key and must be the first thing a newcomer
@@ -560,10 +630,20 @@ function Canvas() {
   // the mutation with the stale pre-render snapshot.
   const onNodesChange: OnNodesChange = useCallback(
     (changes) => {
+      // Session nodes are view-only: their position/selection lives in the
+      // canvas document layer, never in the project store.
+      const sessionChanges = [];
+      const canvasChanges = [];
+      for (const change of changes) {
+        if ('id' in change && sessionCanvas?.owns(change.id)) sessionChanges.push(change);
+        else canvasChanges.push(change);
+      }
+      if (sessionChanges.length > 0) sessionCanvas?.applyChanges(sessionChanges);
+      if (canvasChanges.length === 0) return;
       const current = useStore.getState().nodes;
-      setNodes(applyNodeChanges(changes, current) as typeof current);
+      setNodes(applyNodeChanges(canvasChanges, current) as typeof current);
     },
-    [setNodes]
+    [setNodes, sessionCanvas]
   );
 
   const onEdgesChange: OnEdgesChange = useCallback(
@@ -577,6 +657,9 @@ function Canvas() {
   // delta from ITS start position, so there is no incremental drift.
   const frameDrag = useRef<{ frameId: string; start: { x: number; y: number }; members: { id: string; start: { x: number; y: number } }[] } | null>(null);
   const onNodeDragStart: OnNodeDrag<ThoughtNodeType> = useCallback((_e, node) => {
+    // Session frames and turns carry their own display positions; project
+    // history has nothing to record for them.
+    if (sessionCanvas?.owns(node.id)) return;
     // a move is a step of its own: settle anything unrecorded before it
     useStore.getState().pushHistory();
     // unlinked frames (frameCarry === false) move alone — the state while
@@ -593,7 +676,7 @@ function Canvas() {
       .map((n) => ({ id: n.id, start: n.position }));
     if (members.length === 0) return;
     frameDrag.current = { frameId: frame.id, start: frame.position, members };
-  }, []);
+  }, [sessionCanvas]);
   const onNodeDrag: OnNodeDrag<ThoughtNodeType> = useCallback((_e, node) => {
     const drag = frameDrag.current;
     if (!drag || node.id !== drag.frameId) return;
@@ -607,10 +690,14 @@ function Canvas() {
       }),
     }));
   }, []);
-  const onNodeDragStop: OnNodeDrag<ThoughtNodeType> = useCallback(() => {
+  const onNodeDragStop: OnNodeDrag<ThoughtNodeType> = useCallback((_e, node) => {
+    if (sessionCanvas?.owns(node.id)) {
+      sessionCanvas.commit();
+      return;
+    }
     frameDrag.current = null;
     useStore.getState().pushHistory();
-  }, []);
+  }, [sessionCanvas]);
   const recordMove = useCallback(() => useStore.getState().pushHistory(), []);
 
   // Edge right-click context menu
@@ -980,8 +1067,11 @@ function Canvas() {
         };
       });
     }
-    return out;
-  }, [nodes, edges, annotationsHidden, searchHitIds, focusSets, selectedNodeId]);
+    // Session frames and turns are appended last so their z-order sits above
+    // the project canvas; the frame's own negative zIndex keeps it behind its
+    // turn cards.
+    return [...out, ...(session.nodes as unknown as ThoughtNodeType[])];
+  }, [nodes, edges, annotationsHidden, searchHitIds, focusSets, selectedNodeId, session.nodes]);
 
   const highlightedEdges = useMemo((): ThoughtEdge[] => {
     // Visual law: SOLID = structural (conversation, layout, cascade),
@@ -1126,7 +1216,7 @@ function Canvas() {
           if (e.dataTransfer.types.includes('application/thoughtdag-content') || e.dataTransfer.types.includes('Files')) {
             e.preventDefault();
             e.dataTransfer.dropEffect = 'copy';
-            if (!hasNodes && !isParadigm) setIsDraggingLanding(true);
+            if (!hasCanvasContent && !isParadigm) setIsDraggingLanding(true);
           }
         }}
         onDrop={(e) => {
@@ -1134,7 +1224,7 @@ function Canvas() {
           const el = e.target as HTMLElement;
           // Landing (empty canvas): dropping a document means "start from
           // this material" — file nodes + the reader, not attachments
-          if (!hasNodes && !isParadigm && e.dataTransfer.files.length > 0) {
+          if (!hasCanvasContent && !isParadigm && e.dataTransfer.files.length > 0) {
             e.preventDefault();
             setIsDraggingLanding(false);
             startFromDocuments(e.dataTransfer.files);
@@ -1299,7 +1389,7 @@ function Canvas() {
           </div>
         </div>
       )}
-      {isViewerMode && !hasNodes && (
+      {isViewerMode && !hasCanvasContent && (
         <div className="absolute inset-0 flex items-center justify-center">
           <div className="text-center max-w-[420px] px-6">
             {viewerLoadError ? (
@@ -1316,7 +1406,7 @@ function Canvas() {
           </div>
         </div>
       )}
-      {!hasNodes && !isParadigm && !isViewerMode && (
+      {!hasCanvasContent && !isParadigm && !isViewerMode && (
         <div className="absolute inset-0 flex items-center justify-center pointer-events-none overflow-hidden">
           {/* Watermark: faint DAG sketches anchoring the corners */}
           <svg className="absolute -left-10 top-[8%] w-[360px] h-[300px] opacity-[0.35] pointer-events-none" viewBox="0 0 360 300" aria-hidden>
@@ -1687,6 +1777,38 @@ function Canvas() {
         {!isParadigm && <AgentCwdChip />}
         {!isParadigm && <AgentPermissionChip />}
         {!isParadigm && <ModelPicker />}
+        {!isParadigm && sessionCanvas && (
+          <button
+            onClick={() => { setReconfigureTarget(null); setNewSessionOpen(true); }}
+            className="bg-card/90 backdrop-blur border border-line rounded-lg h-8 px-3 flex items-center gap-1.5 shadow-sm hover:bg-wash transition-colors text-ink-muted hover:text-accent text-xs font-medium"
+            title={t('session.new')}
+            data-new-session-entry
+          >
+            <Bot size={14} strokeWidth={1.75} /> {t('session.new')}
+          </button>
+        )}
+        {/* Explicit, never automatic: legacy thoughtdag keys are only removed
+            when the user asks, and only when any exist. */}
+        {legacyStorageKeys.length > 0 && (
+          <button
+            onClick={() => {
+              void confirmDialog({
+                title: t('session.cleanupLegacyTitle'),
+                message: fmt(t('session.cleanupLegacyMsg'), { n: legacyStorageKeys.length }),
+                confirmLabel: t('session.cleanupLegacyConfirm'),
+              }).then((confirmed) => {
+                if (!confirmed) return;
+                void cleanupLegacyCanvasStorage(canvasDocumentStorage)
+                  .then(() => setLegacyStorageKeys([]));
+              });
+            }}
+            className="bg-card/90 backdrop-blur border border-amber-500/40 rounded-lg w-8 h-8 flex items-center justify-center shadow-sm hover:bg-amber-500/10 transition-colors text-amber-600"
+            title={t('session.cleanupLegacy')}
+            data-session-legacy-cleanup
+          >
+            <Trash2 size={14} strokeWidth={1.75} />
+          </button>
+        )}
         {/* Landing convenience only: inside the canvas the picker's own
             empty state (Connect a model) is the door — no twin key icon. */}
         {!hasNodes && (
@@ -2137,6 +2259,22 @@ function Canvas() {
           centerNode(n, { zoom: 1 });
         }
       }} />
+
+      <NewSessionDialog
+        open={newSessionOpen || reconfigureTarget !== null}
+        provider={session.provider}
+        existing={reconfigureTarget}
+        existingTitles={sessionTitles}
+        onClose={() => { setNewSessionOpen(false); setReconfigureTarget(null); }}
+        onCreated={async (created, draft) => {
+          await sessionCanvasRef.current?.attachCreated(created, draft);
+        }}
+        onReconfigured={(sessionId, draft) => {
+          const canvas = sessionCanvasRef.current;
+          if (!canvas) return Promise.reject(new Error('no session canvas'));
+          return canvas.reconfigure(sessionId, draft);
+        }}
+      />
     </div>
   );
 }

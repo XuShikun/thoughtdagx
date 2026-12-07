@@ -321,6 +321,8 @@ try {
   ok('releaseCanvas answers for the canvas', r.status === 200 && result(r).canvasId === 'canvas-b' && Array.isArray(result(r).released), JSON.stringify(r.body));
   r = await call('POST', '/open-session', { sessionId: 'never-seen' });
   ok('openSession on an unknown session reports unregistered, not a provider snapshot', r.status === 200 && result(r).state === 'unregistered' && result(r).homeCanvasId === null, JSON.stringify(r.body));
+  r = await call('GET', '/workspaces');
+  ok('listWorkspaces answers the registered workspace list', r.status === 200 && Array.isArray(result(r).workspaces), JSON.stringify(r.body));
 
   console.log('\nEvery action has a route; the unimplemented ones say unsupported');
   const unimplemented = [
@@ -352,7 +354,7 @@ try {
     'reconfigureBlankSession', 'discardBlankSession', 'dispatchSubagent', 'importSession', 'releaseRuntime',
     'setModel', 'setPermissionMode', 'acquireLease', 'discoverSources', 'subscribe', 'scanExternalSessions',
     'importGeneration', 'recheckAndTakeOver', 'bindToCanvas', 'openSession', 'openHomeCanvas', 'migrateHome',
-    'focusFrame', 'registerWorkspace', 'pickDirectory', 'releaseCanvas', 'answerApproval', 'listModels', 'generateCanvas'];
+    'focusFrame', 'registerWorkspace', 'listWorkspaces', 'pickDirectory', 'releaseCanvas', 'answerApproval', 'listModels', 'generateCanvas'];
   ok('the bridge advertises every action, including releaseRuntime', all.every((a) => BRIDGE_ACTIONS.includes(a)) && BRIDGE_ACTIONS.length === all.length, JSON.stringify(BRIDGE_ACTIONS));
   r = await call('POST', `/sessions/${sessionId}/runtime/release`);
   ok('releaseRuntime without a driver hook answers 501', r.status === 501 && code(r) === 'unsupported', `${r.status} ${JSON.stringify(r.body)}`);

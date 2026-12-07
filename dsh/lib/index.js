@@ -78,6 +78,8 @@ import { createCanvasBridge } from './unified/bridge.js'
 import { createSessionQueue } from './unified/contract.js'
 import { createBlankSessionDriver } from './unified/blank-session.js'
 import { createDshBlankHost } from './unified/dsh-blank-host.js'
+import { createDshProjectionHost } from './unified/dsh-projection-host.js'
+import { createProjectionDriver } from './unified/projection-driver.js'
 import { createStorageRegistry } from './unified/session-registry.js'
 
 export const inject = ['webServer', 'sessions', 'sessionController', 'agents', 'llm', 'attachments', 'web', 'tools', 'commands', 'systemPrompt', 'approval', 'storageDomain']
@@ -1400,15 +1402,48 @@ export async function apply(ctx, config) {
   // this same queue so a reconfigure and a first send cannot interleave
   // (ADR 0010); it is created here, at the wiring point both halves share.
   const claudeQueue = createSessionQueue()
-  const drivers = config?.sessionDrivers ?? {
-    claude: createBlankSessionDriver({
-      host: createDshBlankHost({ ctx, logger: ctx.logger, workspaceRegistry: () => workspaceRegistry }),
-      provider: 'claude',
-      serialize: claudeQueue,
-      isCanvasCreated: (sessionId) => registry?.get?.(sessionId)?.canvasCreated === true,
+  const dshBlankHost = createDshBlankHost({
+    ctx,
+    logger: ctx.logger,
+    workspaceRegistry: () => workspaceRegistry,
+  })
+  const claudeBlankDriver = createBlankSessionDriver({
+    host: dshBlankHost,
+    provider: 'claude',
+    serialize: claudeQueue,
+    isCanvasCreated: (sessionId) => registry?.get?.(sessionId)?.canvasCreated === true,
+  })
+  // The read half (#29): the durable log projected into turn snapshots, plus
+  // live harness rows. One driver per provider is the merge of both halves;
+  // the blank methods stay authoritative for writes and capabilities.
+  const claudeProjection = createProjectionDriver({
+    host: createDshProjectionHost({
+      ctx,
+      logger: ctx.logger,
+      blankHost: dshBlankHost,
+      readEvents: (sessionId) => eventsOfSession(ctx, sessionId),
     }),
+    provider: 'claude',
+    capabilities: claudeBlankDriver.capabilities(),
+    stateOf: (sessionId) => registry?.stateOf?.(sessionId) ?? null,
+    registryStatus: () => registry?.status ?? 'ok',
+    leaseOf: (sessionId) => registry?.get?.(sessionId)?.lease ?? null,
+  })
+  const drivers = config?.sessionDrivers ?? {
+    claude: { ...claudeProjection, ...claudeBlankDriver },
   }
-  const canvasBridge = createCanvasBridge({ drivers, registry })
+  const canvasBridge = createCanvasBridge({
+    drivers,
+    registry,
+    listWorkspaces: () => {
+      if (typeof workspaceRegistry?.list !== 'function') return []
+      return workspaceRegistry.list().map((workspace) => ({
+        id: workspace.id,
+        path: workspace.path,
+        ...(workspace.name ? { name: workspace.name } : {}),
+      }))
+    },
+  })
 
   // The host page is rendered by the harness; the browser half runs later and
   // needs the ONE runtime fact the build cannot know: where this profile

@@ -1,0 +1,182 @@
+// The DSH session driver's read half: snapshot + event stream (#29).
+//
+// The blank driver (#28) owns create/reconfigure/discard; this driver owns
+// `read` and `events`, so the canvas can project one session into one frame.
+// It is assembled in index.js with the blank driver into the production
+// `claude` driver; S2 exercises it over a fake host with real DSH row shapes.
+//
+// Two rules live here rather than in the projection:
+//   - a session whose DSH log is gone is a tombstone, and a set-aside registry
+//     is `unregistered`; neither invents an empty live session;
+//   - `events(sessionId, since)` replays the durable log above `since` and then
+//     follows live rows. The client's revision gate makes a replay/live race
+//     idempotent, so this side does not need a second dedupe.
+
+import { SessionError, asSessionError } from './contract.js'
+import { DshEventNormalizer, projectDshEvents } from './session-projection.js'
+
+const LIFECYCLE_STATUS = new Set(['tombstone', 'unregistered', 'archived', 'converted', 'orphaned'])
+
+/**
+ * @param {object} options
+ * @param {object} options.host - DSH adapter:
+ *   sessionFacts(sessionId) -> object | null,
+ *   events(sessionId) -> object[] | null,
+ *   subscribeEvents(sessionId, onEvent) -> unsubscribe (optional).
+ * @param {string} [options.provider]
+ * @param {object} [options.capabilities] - declared optional surface.
+ * @param {(sessionId: string) => string|null} [options.stateOf] - registry state.
+ * @param {() => string} [options.registryStatus] - 'ok' | 'unregistered'.
+ * @param {(sessionId: string) => string|null} [options.leaseOf]
+ * @param {(sessionId: string) => string|null} [options.linkOf]
+ */
+export function createProjectionDriver({
+  host,
+  provider = 'claude',
+  capabilities = {},
+  stateOf = () => null,
+  registryStatus = () => 'ok',
+  leaseOf = () => null,
+  linkOf = () => null,
+} = {}) {
+  if (!host) throw new TypeError('createProjectionDriver needs a host adapter')
+
+  function lifecycleSnapshot(sessionId, status) {
+    return {
+      sessionId,
+      provider,
+      lease: leaseOf(sessionId) ?? 'owned',
+      link: linkOf(sessionId) ?? 'linked',
+      status,
+      cursor: 0,
+      capabilities: {},
+      turns: [],
+    }
+  }
+
+  async function read(sessionId) {
+    if (typeof host.sessionFacts !== 'function') {
+      throw new SessionError('unsupported', 'this host cannot read sessions', { action: 'read' })
+    }
+    const facts = await host.sessionFacts(sessionId)
+    const events = typeof host.events === 'function' ? await host.events(sessionId) : null
+    const state = stateOf(sessionId)
+    const registry = registryStatus()
+
+    if (!facts && !events) {
+      // No DSH log: the registry alone can say whether the frame is a
+      // tombstone or an unregistered corpus. Otherwise the session is simply
+      // not there; guessing would turn a typo into an empty frame.
+      if (registry === 'unregistered') return lifecycleSnapshot(sessionId, 'unregistered')
+      if (state === 'tombstone') return lifecycleSnapshot(sessionId, 'tombstone')
+      throw new SessionError('not-found', `no such session: ${sessionId}`, { sessionId })
+    }
+
+    const projected = projectDshEvents(events ?? [], {
+      ...(facts ?? {}),
+      sessionId,
+      provider: facts?.provider ?? provider,
+      capabilities: facts?.capabilities ?? capabilities,
+      lease: facts?.lease ?? leaseOf(sessionId) ?? 'owned',
+      link: facts?.link ?? linkOf(sessionId) ?? 'linked',
+    }).snapshot
+
+    if (state && LIFECYCLE_STATUS.has(state)) projected.status = state
+    if (registry === 'unregistered') projected.status = 'unregistered'
+    return projected
+  }
+
+  async function* events(sessionId, since = 0) {
+    const base = typeof since === 'number' && Number.isFinite(since) ? since : 0
+    const normalizer = new DshEventNormalizer()
+    let lastRevision = base
+
+    // Subscribe before replaying the durable log. Rows emitted between the
+    // replay's last read and the subscribe would otherwise be lost; they are
+    // buffered raw and normalized only after the replay, so the shared
+    // normalizer state still sees durable events in order.
+    const queue = typeof host.subscribeEvents === 'function' ? createEventQueue() : null
+    let unsubscribe = null
+    if (queue) {
+      unsubscribe = host.subscribeEvents(sessionId, (event) => queue.push(event))
+    }
+    try {
+      let raw = null
+      try {
+        raw = typeof host.events === 'function' ? await host.events(sessionId) : null
+      } catch (error) {
+        throw asSessionError(error)
+      }
+      for (const event of raw ?? []) {
+        for (const projected of normalizer.normalize(event)) {
+          const revision = projected.revision
+          if (typeof revision === 'number' && revision <= lastRevision) continue
+          if (typeof revision === 'number') lastRevision = revision
+          yield projected
+        }
+      }
+
+      if (!queue) return
+
+      for (;;) {
+        const next = await queue.next()
+        if (next.done) break
+        for (const projected of normalizer.normalize(next.value)) {
+          const revision = projected.revision
+          if (typeof revision === 'number' && revision <= lastRevision) continue
+          if (typeof revision === 'number') lastRevision = revision
+          yield projected
+        }
+      }
+    } finally {
+      if (typeof unsubscribe === 'function') unsubscribe()
+      else if (typeof unsubscribe?.dispose === 'function') unsubscribe.dispose()
+      queue?.close()
+    }
+  }
+
+  /** Stateless normalization for the contract hook; the streaming path keeps
+   *  its own stateful normalizer so tool results can recover their call name. */
+  function normalizeEvent(_sessionId, raw) {
+    const events = new DshEventNormalizer().normalize(raw)
+    return events.length === 1 ? events[0] : null
+  }
+
+  return { provider, capabilities: () => ({ ...capabilities }), read, normalizeEvent, events }
+}
+
+/** A minimal async queue: live events arrive whenever the harness emits them,
+ *  while the consumer awaits the next one. `close` wakes a parked consumer. */
+function createEventQueue() {
+  const items = []
+  let resolver = null
+  let closed = false
+
+  const push = (item) => {
+    if (closed) return
+    if (resolver) {
+      const resolve = resolver
+      resolver = null
+      resolve({ value: item, done: false })
+    } else {
+      items.push(item)
+    }
+  }
+
+  const next = () => {
+    if (items.length > 0) return Promise.resolve({ value: items.shift(), done: false })
+    if (closed) return Promise.resolve({ value: undefined, done: true })
+    return new Promise((resolve) => { resolver = resolve })
+  }
+
+  const close = () => {
+    closed = true
+    if (resolver) {
+      const resolve = resolver
+      resolver = null
+      resolve({ value: undefined, done: true })
+    }
+  }
+
+  return { push, next, close }
+}

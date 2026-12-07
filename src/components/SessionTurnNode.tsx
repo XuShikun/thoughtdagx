@@ -1,0 +1,100 @@
+import { Circle, CircleCheck, CircleX, Loader2, Wrench } from 'lucide-react';
+import type { NodeProps } from '@xyflow/react';
+import type { ThoughtNode as ThoughtNodeType } from '../types';
+import type { SessionTurnData } from '../lib/unified/session-canvas';
+import { useT, fmt } from '../i18n';
+import type { MessageKey } from '../i18n';
+
+// One DSH turn is one card: the question, the answer (or its live text), and
+// the tool activity. Usage and compaction are session facts, not card content
+// — those stay in the projection and are read elsewhere.
+
+const STATUS_KEY: Record<SessionTurnData['status'], MessageKey> = {
+  pending: 'session.turn.pending',
+  running: 'session.turn.running',
+  completed: 'session.turn.completed',
+  failed: 'session.turn.failed',
+  cancelled: 'session.turn.cancelled',
+  interrupted: 'session.turn.interrupted',
+  unavailable: 'session.turn.unavailable',
+};
+
+const TOOL_LIMIT = 4;
+
+function preview(text: string, limit = 900): string {
+  return text.length > limit ? `${text.slice(0, limit)}…` : text;
+}
+
+export default function SessionTurnNode({ data, selected }: NodeProps<ThoughtNodeType>) {
+  const value = data as unknown as SessionTurnData;
+  const t = useT();
+  const running = value.status === 'running' || value.status === 'pending';
+  const answer = value.answer ?? value.transientText;
+  const tools = value.tools.slice(0, TOOL_LIMIT);
+  const extra = value.tools.length - tools.length;
+
+  return (
+    <div
+      className={`w-full h-full rounded-xl border bg-card shadow-sm flex flex-col overflow-hidden ${
+        selected ? 'border-accent/60 ring-1 ring-accent/30' : 'border-line'
+      } ${value.status === 'unavailable' ? 'opacity-70 border-dashed' : ''}`}
+      data-session-turn={value.turnId}
+    >
+      <div className="h-9 shrink-0 px-3 flex items-center gap-2 border-b border-line/70 bg-surface/60">
+        <span className="text-2xs font-mono text-ink-faint">#{value.index}</span>
+        <span className="text-2xs text-ink-muted flex items-center gap-1">
+          {running && <Loader2 size={12} strokeWidth={2} className="animate-spin" />}
+          {value.status === 'completed' && <CircleCheck size={12} strokeWidth={2} className="text-emerald-600" />}
+          {(value.status === 'failed' || value.status === 'cancelled') && <CircleX size={12} strokeWidth={2} className="text-red-500" />}
+          {(value.status === 'pending' || value.status === 'interrupted' || value.status === 'unavailable') && (
+            <Circle size={10} strokeWidth={2} className="text-ink-faint" />
+          )}
+          {t(STATUS_KEY[value.status])}
+        </span>
+        <span className="flex-1" />
+        {value.tools.length > 0 && (
+          <span className="text-2xs text-ink-faint flex items-center gap-1">
+            <Wrench size={11} strokeWidth={1.75} /> {value.tools.length}
+          </span>
+        )}
+      </div>
+
+      {value.question && (
+        <div className="px-3 pt-2 text-xs text-ink font-medium whitespace-pre-wrap [overflow-wrap:anywhere] line-clamp-3">
+          {value.question}
+        </div>
+      )}
+
+      <div className="flex-1 min-h-0 px-3 py-2 text-xs text-ink-muted leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere] overflow-hidden">
+        {value.status === 'unavailable'
+          ? t('session.turn.unavailableHint')
+          : answer
+            ? preview(answer)
+            : running
+              ? (value.transientThinking ? t('session.turn.thinking') : t('session.turn.waiting'))
+              : ''}
+      </div>
+
+      {tools.length > 0 && (
+        <div className="shrink-0 px-3 pb-2 flex flex-wrap gap-1">
+          {tools.map((tool) => (
+            <span
+              key={tool.id}
+              className={`text-2xs font-mono px-1.5 py-0.5 rounded border ${
+                tool.status === 'failed' ? 'border-red-500/30 text-red-600 bg-red-500/5'
+                  : tool.status === 'running' ? 'border-accent/30 text-accent bg-accent/5'
+                    : 'border-line text-ink-muted bg-wash'
+              }`}
+              title={tool.result ?? undefined}
+            >
+              {tool.name}
+            </span>
+          ))}
+          {extra > 0 && (
+            <span className="text-2xs text-ink-faint px-1">{fmt(t('session.toolsMore'), { n: extra })}</span>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
