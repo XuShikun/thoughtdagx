@@ -1,12 +1,13 @@
-# dsh-thoughtdag extends the Web profile: it reuses the existing DSH server
-# and mounts the ThoughtDAG SPA under /thoughtdag/ on the same origin.
+# dsh-unified-canvas extends the Web profile: it reuses the existing DSH server
+# and mounts the ThoughtDAG SPA under a configurable prefix on the same origin.
 - insert:
-    - id: thoughtdag
-      name: dsh-thoughtdag
+    - id: unified-canvas
+      name: dsh-unified-canvas
       config:
-        # Path prefix this plugin serves the SPA under.
+        # Path prefix this plugin serves the SPA under. The browser half reads
+        # the effective value from the host page, so changing it here is enough.
         mountPrefix: /thoughtdag
-        # Extra authorities the /thoughtdag/api Host check accepts; localhost
+        # Extra authorities the <mountPrefix>/api Host check accepts; localhost
         # and 127.0.0.1 are always allowed.
         trustedHosts: []
         # The why layer as native harness tools (why_check, why_file, why_find,

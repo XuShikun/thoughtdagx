@@ -618,8 +618,8 @@ export const WHATS_NEW: WhatsNewEntry[] = [
     date: '2026-09-11',
     announce: false,
     lead: {
-      zh: '插件的「有新版本」提示现在复制 dsh plugin --profile web add dsh-thoughtdag@latest，这条命令对从 npm 装和从 Release 文件装的用户都有效（update 对文件安装无效）。其余同 0.4.13。',
-      en: 'The plugin\'s update hint now copies dsh plugin --profile web add dsh-thoughtdag@latest, which works for installs from npm and from a release file alike (update does nothing for a file install). Otherwise the same as 0.4.13.',
+      zh: '插件的「有新版本」提示现在复制带版本号的 add 安装命令，这条命令对从 npm 装和从 Release 文件装的用户都有效（update 对文件安装无效）。其余同 0.4.13。',
+      en: 'The plugin\'s update hint now copies the versioned add form of the install command, which works for installs from npm and from a release file alike (update does nothing for a file install). Otherwise the same as 0.4.13.',
     },
     items: [],
   },
@@ -747,8 +747,8 @@ export const WHATS_NEW: WhatsNewEntry[] = [
       {
         title: { zh: 'DeepSeek Harness 插件上线', en: 'DeepSeek Harness plugin is live' },
         body: {
-          zh: 'dsh plugin --profile web add dsh-thoughtdag，Harness 的网页里多一个"思维图"视图：在画布上提问、让 Harness 的 Agent 带工具作答，why 也成了它的原生工具。',
-          en: 'dsh plugin --profile web add dsh-thoughtdag adds a canvas view to the Harness web UI: ask from the canvas, let its agent answer with tools, and why becomes a native tool there.',
+          zh: '安装本插件后，Harness 的网页里多一个"思维图"视图：在画布上提问、让 Harness 的 Agent 带工具作答，why 也成了它的原生工具。',
+          en: 'Installing the plugin adds a canvas view to the Harness web UI: ask from the canvas, let its agent answer with tools, and why becomes a native tool there.',
         },
         link: { label: { zh: '插件说明', en: 'Plugin README' }, href: 'https://github.com/chenxiachan/thoughtdag/tree/main/dsh#readme' },
       },

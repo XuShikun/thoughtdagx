@@ -1,10 +1,10 @@
-// dsh-thoughtdag client half — the lightest possible browser shim.
+// dsh-unified-canvas client half — the lightest possible browser shim.
 // It puts ThoughtDAG where the harness puts its own pages: an entry in the
 // sidebar's panel list (beside Plugins and Scheduled tasks) that opens the
 // canvas in the main column, through the host's own `main` panel slot and
-// `layout.selectPanel`. The canvas itself is a SAME-ORIGIN iframe at
-// /thoughtdag/ (the SPA is served by the host half on the same web server —
-// no CORS, no second origin). The iframe never lives inside the host's React
+// `layout.selectPanel`. The canvas itself is a SAME-ORIGIN iframe at the
+// profile's mount prefix (the SPA is served by the host half on the same web
+// server — no CORS, no second origin). The iframe never lives inside the host's React
 // tree: the main slot renders only the selected panel and would unmount it on
 // every switch, reloading the canvas. So the panel page is a placeholder that
 // fills the main column, and the iframe is a fixed layer laid exactly over
@@ -24,7 +24,7 @@
 // apply touches the DOM.
 
 window.__ModuleLoader__.load({
-  id: 'dsh-thoughtdag',
+  id: 'dsh-unified-canvas',
   factory: (require) => {
     const module = { exports: {} }
 
@@ -55,11 +55,11 @@ window.__ModuleLoader__.load({
       // this sheet went with a stranger and the overlay collapsed into the
       // document flow (#70). data-plugin names the owner, data-plugin-css the
       // sheet; and apply reuses what an earlier run left, so nothing doubles.
-      const CSS_ID = 'dsh-thoughtdag/client.css'
+      const CSS_ID = 'dsh-unified-canvas/client.css'
       let style = document.head.querySelector(`style[data-plugin-css="${CSS_ID}"]`)
       if (!style) {
         style = document.createElement('style')
-        style.setAttribute('data-plugin', 'dsh-thoughtdag')
+        style.setAttribute('data-plugin', 'dsh-unified-canvas')
         style.setAttribute('data-plugin-css', CSS_ID)
         document.head.append(style)
       }
@@ -73,17 +73,25 @@ window.__ModuleLoader__.load({
       // (#39), the overlay filling the window below the strip.
       style.textContent = '.dsh-td-page{display:block;width:100%;height:100%;min-height:100%;box-sizing:border-box}html[data-platform="darwin"] .dsh-td-page{padding-top:var(--dsh-frame-top-clearance,0px)}.dsh-td-overlay{position:fixed;z-index:100;background:#faf9f7}.dsh-td-overlay[hidden]{display:none}.dsh-td-overlay iframe{display:block;width:100%;height:100%;border:0}.dsh-td-overlay.dsh-td-full{inset:var(--dsh-frame-top-clearance,0px) 0 0 0}.dsh-td-switch{position:fixed;z-index:120;top:12px;left:60%;display:flex;align-items:center;gap:2px;transform:translateX(-50%);-webkit-app-region:no-drag;border:1px solid #d1d5db;border-radius:999px;background:rgba(255,255,255,.96);padding:3px;backdrop-filter:blur(10px)}.dsh-td-switch button{height:28px;border:0;border-radius:999px;background:transparent;padding:0 11px;color:#6b7280;font:600 12px Inter,system-ui,sans-serif;cursor:pointer;white-space:nowrap}.dsh-td-switch button:hover{background:#f3f4f6;color:#111827}.dsh-td-switch button.active{background:#111827;color:#fff}.dsh-td-switch .dsh-td-mark{display:inline-block;width:8px;height:8px;border-radius:50%;background:#6d5dfc;box-shadow:0 -7px 0 #a99cff,0 7px 0 #f0a35a;margin:0 6px 0 8px;flex:none}.dsh-td-switch[hidden]{display:none}html[data-platform] .dsh-td-switch,html[data-windows-titlebar] .dsh-td-switch{top:max(2px,calc((var(--dsh-frame-top-clearance,40px) - 36px) / 2))}.dsh-td-bar{position:fixed;z-index:121;top:0;left:0;right:0;height:var(--dsh-frame-top-clearance,0px);display:flex;align-items:center;gap:14px;padding:0 16px;box-sizing:border-box;background:#faf9f7;border-bottom:1px solid #e7e2d9;font:500 12px Inter,system-ui,sans-serif;color:#6b7280;overflow:hidden;-webkit-app-region:drag;user-select:none}.dsh-td-bar[hidden]{display:none}html[data-platform="darwin"] .dsh-td-bar{padding-left:max(var(--dsh-frame-leading-clearance,0px),84px)}html[data-windows-titlebar] .dsh-td-bar{padding-right:calc(100% - env(titlebar-area-width,100%) + 16px)}.dsh-td-bar .dsh-td-brand{display:flex;align-items:center;gap:7px;color:#111827;font-weight:600;font-size:13px;white-space:nowrap}.dsh-td-bar .dsh-td-brand i{display:inline-block;width:8px;height:8px;border-radius:50%;background:#6d5dfc;box-shadow:0 -7px 0 #a99cff,0 7px 0 #f0a35a}.dsh-td-bar .dsh-td-switch{position:static;transform:none;-webkit-app-region:no-drag}.dsh-td-bar .dsh-td-title{min-width:0;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#6b7280}'
 
-      let host = document.body.querySelector(':scope > [data-dsh-thoughtdag]')
+      let host = document.body.querySelector(':scope > [data-dsh-unified-canvas]')
       if (!host) {
         host = document.createElement('div')
-        host.setAttribute('data-dsh-thoughtdag', '')
+        host.setAttribute('data-dsh-unified-canvas', '')
         document.body.append(host)
       }
-      host.innerHTML = '<div class="dsh-td-switch" role="group" aria-label="view switch" hidden><i class="dsh-td-mark" title="ThoughtDAG"></i><button type="button" data-view="dialog" class="active" aria-pressed="true">对话</button><button type="button" data-view="map" aria-pressed="false">思维图</button></div><div class="dsh-td-bar" data-window-drag hidden><span class="dsh-td-brand"><i></i>ThoughtDAG</span><div class="dsh-td-switch" role="group" aria-label="view switch"><button type="button" data-view="dialog" aria-pressed="false">对话</button><button type="button" data-view="map" class="active" aria-pressed="true">思维图</button></div><span class="dsh-td-title"></span></div><section class="dsh-td-overlay" hidden><iframe title="ThoughtDAG" data-src="/thoughtdag/"></iframe></section>'
+      host.innerHTML = '<div class="dsh-td-switch" role="group" aria-label="view switch" hidden><i class="dsh-td-mark" title="ThoughtDAG"></i><button type="button" data-view="dialog" class="active" aria-pressed="true">对话</button><button type="button" data-view="map" aria-pressed="false">思维图</button></div><div class="dsh-td-bar" data-window-drag hidden><span class="dsh-td-brand"><i></i>ThoughtDAG</span><div class="dsh-td-switch" role="group" aria-label="view switch"><button type="button" data-view="dialog" aria-pressed="false">对话</button><button type="button" data-view="map" class="active" aria-pressed="true">思维图</button></div><span class="dsh-td-title"></span></div><section class="dsh-td-overlay" hidden><iframe title="ThoughtDAG"></iframe></section>'
 
+      // The harness injects this global into its own boot page. Older
+      // harnesses (and a host that never emitted the row) keep the historical
+      // default, so the door still opens.
+      const boot = globalThis.__DSH_UNIFIED_CANVAS__
+      const mountPrefix = typeof boot?.mountPrefix === 'string' && boot.mountPrefix.startsWith('/') && boot.mountPrefix.length > 1
+        ? boot.mountPrefix.replace(/\/+$/, '')
+        : '/thoughtdag'
+      const frameSrc = mountPrefix + '/'
       // the plugin's version, for the canvas's update dialog and release history
       let pluginVersion = null
-      fetch('/thoughtdag/api/version').then(r => (r.ok ? r.json() : null)).then(j => { if (j && typeof j.version === 'string') pluginVersion = j.version }).catch(() => {})
+      fetch(mountPrefix + '/api/version').then(r => (r.ok ? r.json() : null)).then(j => { if (j && typeof j.version === 'string') pluginVersion = j.version }).catch(() => {})
 
       const switchEl = host.querySelector(':scope > .dsh-td-switch')
       const bar = host.querySelector('.dsh-td-bar')
@@ -92,10 +100,11 @@ window.__ModuleLoader__.load({
       const mapBtn = host.querySelector('[data-view="map"]')
       const overlay = host.querySelector('.dsh-td-overlay')
       const frame = host.querySelector('iframe')
+      frame.dataset.src = frameSrc
       // the desktop host marks its root; the strip is the window's top band (not in native fullscreen)
       const desktop = () => document.documentElement.dataset.platform !== undefined || document.documentElement.hasAttribute('data-windows-titlebar')
       const strip = () => parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--dsh-frame-top-clearance')) || 0
-      const send = (type, payload) => frame.contentWindow?.postMessage({ source: 'dsh-thoughtdag', type, ...payload }, location.origin)
+      const send = (type, payload) => frame.contentWindow?.postMessage({ source: 'dsh-unified-canvas', type, ...payload }, location.origin)
       const syncCurrent = () => send('td:current-session', { session: currentSession() })
       // the SPA boots on first open, never while hidden: a canvas that
       // measures itself inside a display:none frame fits its view to a 0×0
@@ -103,8 +112,8 @@ window.__ModuleLoader__.load({
       const ensureSrc = () => { if (!frame.src) frame.src = frame.dataset.src + (pluginVersion ? (frame.dataset.src.includes('?') ? '&' : '?') + 'dv=' + encodeURIComponent(pluginVersion) : '') }
 
       // ── panel mode: the host's sidebar entry and main-column page ──
-      const PANEL_ID = 'thoughtdag'
-      const NS = 'dsh-thoughtdag'
+      const PANEL_ID = 'unified-canvas'
+      const NS = 'dsh-unified-canvas'
       let panelMode = false
       // the page element while the panel is selected (null otherwise)
       let pageEl = null
@@ -163,13 +172,13 @@ window.__ModuleLoader__.load({
             }, [])
             return h('div', { ref, className: 'dsh-td-page', 'data-td-page': '' })
           }
-          ctx.effect(() => ctx.locale.register(NS, { zh: { panel: 'ThoughtDAG' }, en: { panel: 'ThoughtDAG' } }), 'dsh-thoughtdag: dictionaries')
+          ctx.effect(() => ctx.locale.register(NS, { zh: { panel: 'ThoughtDAG' }, en: { panel: 'ThoughtDAG' } }), 'dsh-unified-canvas: dictionaries')
           const t = ctx.locale.bind(NS)
           ctx.slots.inject('main', () => ctx.slots.register({ name: 'main', key: PANEL_ID, locale: NS, inject: () => ({}) }, PanelPage))
           ctx.slots.inject('sidebar.panellist', () => { const dispose = ctx.slots.register({ name: 'sidebar.panellist', id: PANEL_ID, order: 30, locale: NS, label: () => t('panel') }, PanelIcon); registered = true; return dispose })
           panelMode = true
         } catch (error) {
-          console.warn('[dsh-thoughtdag] panel entry unavailable, using the floating switch:', error)
+          console.warn('[dsh-unified-canvas] panel entry unavailable, using the floating switch:', error)
           panelMode = false
         }
       }
@@ -217,13 +226,13 @@ window.__ModuleLoader__.load({
       // the slot system takes registrations only once the host declares the
       // slot; a host that has not declared sidebar.panellist within a moment
       // of our apply has no panel list at all, so the floating switch returns
-      else window.setTimeout(() => { if (!registered) { console.warn('[dsh-thoughtdag] no sidebar panel list on this host, using the floating switch'); enableFallback() } }, 2500)
+      else window.setTimeout(() => { if (!registered) { console.warn('[dsh-unified-canvas] no sidebar panel list on this host, using the floating switch'); enableFallback() } }, 2500)
 
       // back to the conversation: the host's own navigation in panel mode, the overlay's close otherwise
       const close = () => { if (panelMode) { try { ctx.layout.selectPanel(null) } catch { closePanel() } } else closeFallback() }
 
       window.addEventListener('message', event => {
-        if (event.origin !== location.origin || event.data?.source !== 'dsh-thoughtdag') return
+        if (event.origin !== location.origin || event.data?.source !== 'dsh-unified-canvas') return
         if (event.data.type === 'td:close') return close()
         // the canvas asks for a working directory: open the harness's own
         // picker and hand the path back (null when cancelled; unsupported

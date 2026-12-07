@@ -1,5 +1,5 @@
 // ThoughtDAG inside DeepSeek Harness: the same session bridge the desktop
-// shell exposes as window.desktopSessions, implemented over the dsh-thoughtdag
+// shell exposes as window.desktopSessions, implemented over the dsh-unified-canvas
 // plugin's HTTP bridge on the harness's own web server (same origin — the SPA
 // is served under /thoughtdag/). Everything the atlas and the live mirror do
 // with the desktop bridge works unchanged: one root ("DeepSeek Harness"),
@@ -217,7 +217,7 @@ export function installDshSessionsBridge(apiBase: string): void {
   document.addEventListener('visibilitychange', wake);
 
   const select = (id: string): void => {
-    window.parent.postMessage({ source: 'dsh-thoughtdag', type: 'td:select-session', session: id }, window.location.origin);
+    window.parent.postMessage({ source: 'dsh-unified-canvas', type: 'td:select-session', session: id }, window.location.origin);
   };
 
   const bridge: Bridge = {
@@ -308,7 +308,7 @@ export function installDshSessionsBridge(apiBase: string): void {
   // canvas to offer "mirror this one" and to name a fork's parent
   window.addEventListener('message', (ev: MessageEvent) => {
     const d = ev.data as { source?: string; type?: string; session?: { id: string; title: string | null; cwd: string | null } | null } | null;
-    if (ev.origin !== window.location.origin || d?.source !== 'dsh-thoughtdag') return;
+    if (ev.origin !== window.location.origin || d?.source !== 'dsh-unified-canvas') return;
     if (d.type === 'td:current-session') {
       currentSession = d.session ?? null;
       window.dispatchEvent(new CustomEvent('td:dsh-current', { detail: currentSession }));
@@ -322,7 +322,7 @@ export function installDshSessionsBridge(apiBase: string): void {
       if (shown && !was) wake(); else if (!shown && was) schedule();
     }
   });
-  window.parent.postMessage({ source: 'dsh-thoughtdag', type: 'td:request-current' }, window.location.origin);
+  window.parent.postMessage({ source: 'dsh-unified-canvas', type: 'td:request-current' }, window.location.origin);
   // the host's title band names the canvas: told now and on every switch (a lazy import keeps the store cycle out)
   void import('../../store/projects').then(({ useProjects }) => {
     let last: string | null = null;
@@ -331,7 +331,7 @@ export function installDshSessionsBridge(apiBase: string): void {
       const name = st.projects.find((pr) => pr.id === st.activeId)?.name ?? '';
       if (name === last) return;
       last = name;
-      window.parent.postMessage({ source: 'dsh-thoughtdag', type: 'td:title', name }, window.location.origin);
+      window.parent.postMessage({ source: 'dsh-unified-canvas', type: 'td:title', name }, window.location.origin);
     };
     tell(); useProjects.subscribe(tell);
   });

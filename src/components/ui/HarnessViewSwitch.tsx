@@ -16,7 +16,7 @@ export default function HarnessViewSwitch() {
   // the host's sidebar carries the ThoughtDAG entry and its own way back (any session): no switch here
   const hostPanel = useUiStore((st) => !!st.harnessHost?.panel);
   if (!IN_HARNESS_FRAME || hostBar || hostPanel) return null;
-  const close = () => window.parent.postMessage({ source: 'dsh-thoughtdag', type: 'td:close' }, window.location.origin);
+  const close = () => window.parent.postMessage({ source: 'dsh-unified-canvas', type: 'td:close' }, window.location.origin);
   return (
     <div className="bg-card/90 backdrop-blur border border-line rounded-xl p-0.5 shadow-sm flex items-center" role="group" aria-label="view switch" data-harness-view-switch>
       <button

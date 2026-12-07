@@ -37,7 +37,7 @@ const inj = await post(`/sessions/${child}/inject`, { text: CTX });
 ok('inject accepted', inj.status === 200 && inj.body.accepted === true, JSON.stringify(inj.body));
 await new Promise(r => setTimeout(r, 800));
 const childLog1 = await log(child);
-ok('injected context is on the child log (inbox splice, source plugin)', childLog1.includes('teal') && childLog1.includes('"plugin":"dsh-thoughtdag"'));
+ok('injected context is on the child log (inbox splice, source plugin)', childLog1.includes('teal') && childLog1.includes('"plugin":"dsh-unified-canvas"'));
 
 const fu = await post(`/sessions/${child}/followup`, { text: 'Reply with the favourite colour from the context, one word, nothing else.' });
 ok('followup accepted', fu.status === 200 && fu.body.accepted === true, JSON.stringify(fu.body));

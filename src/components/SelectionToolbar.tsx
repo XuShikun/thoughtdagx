@@ -6,6 +6,7 @@ import { updateSummaries } from '../lib/ladder-reselect';
 import { selectionMarkdown, downloadMarkdown } from '../lib/export';
 import { isImeComposing } from '../utils';
 import { useT, t as ti, fmt } from '../i18n';
+import { useHostWritable } from '../lib/host-status';
 
 // The two families of batch actions share one input row:
 //   explore   → REQUIRED question (a new direction needs words)
@@ -16,6 +17,7 @@ type PendingAction = 'explore' | 'merge' | 'mergeDelete' | 'weave' | null;
 export default function SelectionToolbar() {
   const { selectedNodeIds, nodes, batchDelete, batchMergeSummarize, weaveHighlights, exploreFrom, alignSelection, setArchived, duplicateSelection } = useStore();
   const t = useT();
+  const hostWritable = useHostWritable();
   const [pending, setPending] = useState<PendingAction>(null);
   const [input, setInput] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
@@ -44,6 +46,7 @@ export default function SelectionToolbar() {
   const allHighlights = selectedNodes.flatMap((n) => n?.data.highlights || []);
 
   const run = () => {
+    if (!hostWritable) return;
     const text = input.trim();
     if (pending === 'explore') {
       if (!text) return;
@@ -127,8 +130,9 @@ export default function SelectionToolbar() {
           </button>
 
           <button
-            onClick={() => { void updateSummaries(selectedNodeIds); }}
-            className="bg-wash hover:bg-line text-ink-muted w-8 h-7 rounded-lg transition-colors flex items-center justify-center"
+            onClick={() => { if (hostWritable) void updateSummaries(selectedNodeIds); }}
+            disabled={!hostWritable}
+            className="bg-wash hover:bg-line text-ink-muted w-8 h-7 rounded-lg transition-colors flex items-center justify-center disabled:opacity-40 disabled:cursor-not-allowed"
             title={`${t('toolbar.reselectLadders')} — ${t('toolbar.reselectLaddersTitle')}`}
             data-batch-reselect
           >
@@ -199,7 +203,7 @@ export default function SelectionToolbar() {
             />
             <button
               onClick={run}
-              disabled={pending === 'explore' && !input.trim()}
+              disabled={!hostWritable || (pending === 'explore' && !input.trim())}
               className="text-xs bg-accent text-white px-3 py-2 rounded-lg hover:bg-accent-strong transition-colors shrink-0 disabled:opacity-30"
             >
               {t('common.go')}

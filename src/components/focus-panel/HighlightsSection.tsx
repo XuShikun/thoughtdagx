@@ -4,6 +4,7 @@ import { useStore } from '../../store';
 import { isImeComposing } from '../../utils';
 import { useT } from '../../i18n';
 import { isViewerMode } from '../../lib/viewer';
+import { useHostWritable } from '../../lib/host-status';
 import type { Highlight } from '../../types';
 
 // Highlights: the list, how they pass downstream (tag / filter-only — no
@@ -23,6 +24,7 @@ export default function HighlightsSection({
   const removeHighlight = useStore((s) => s.removeHighlight);
   const setHighlightMode = useStore((s) => s.setHighlightMode);
   const t = useT();
+  const hostWritable = useHostWritable();
 
   const [highlightExploreContext, setHighlightExploreContext] = useState('');
   const [highlightExploreInput, setHighlightExploreInput] = useState('');
@@ -36,7 +38,7 @@ export default function HighlightsSection({
   }, [highlightExploreContext]);
 
   const submitExplore = () => {
-    if (!highlightExploreInput.trim()) return;
+    if (!hostWritable || !highlightExploreInput.trim()) return;
     addQuestion(highlightExploreInput.trim(), { parentId: nodeId, branchContext: highlightExploreContext });
     setHighlightExploreInput('');
     setHighlightExploreContext('');
@@ -115,11 +117,13 @@ export default function HighlightsSection({
                       if (e.key === 'Escape') { setHighlightExploreContext(''); setHighlightExploreInput(''); }
                     }}
                     placeholder={t('highlight.explorePlaceholder')}
-                    className="flex-1 text-xs border border-accent/30 rounded-lg px-3 py-2 focus:outline-none focus:ring-1 focus:ring-accent bg-accent/5"
+                    disabled={!hostWritable}
+                    className="flex-1 text-xs border border-accent/30 rounded-lg px-3 py-2 focus:outline-none focus:ring-1 focus:ring-accent bg-accent/5 disabled:opacity-40 disabled:cursor-not-allowed"
                   />
                   <button
                     onClick={submitExplore}
-                    className="text-xs bg-accent text-white px-3 py-2 rounded-lg hover:bg-accent-strong transition-colors shrink-0"
+                    disabled={!hostWritable}
+                    className="text-xs bg-accent text-white px-3 py-2 rounded-lg hover:bg-accent-strong transition-colors shrink-0 disabled:opacity-40 disabled:cursor-not-allowed"
                   >
                     {t('common.go')}
                   </button>

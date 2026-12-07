@@ -13,8 +13,8 @@ title: 功能状态
 | 受支持本地会话的 Agent 对话地图 | 桌面版与 Harness 插件 | 已适配 Codex、Claude Code、DeepSeek Harness 与 Pi；runner 格式可能变化 |
 | 增量会话镜像与 tool result 附件 | 当前功能 | 整理镜像不改写来源历史 |
 | Why 层 CLI 与只读 MCP | 已发布，实验性 | 候选解释不等于已核验的原因 |
-| Harness 内嵌画布与 Agent 轮次 | 插件 0.4.4 已发布 | 普通模型回答仅留画布；Agent 方式执行并记录真实轮次 |
-| Harness 原生 why 工具与 /why | 主分支已实现，待 npm 新版发布 | 不包含在 dsh-thoughtdag@0.4.4 中 |
+| Harness 内嵌画布与 Agent 轮次 | 插件 0.6.0 | 普通模型回答仅留画布；Agent 方式执行并记录真实轮次 |
+| Harness 原生 why 工具与 /why | 已包含在 dsh-unified-canvas@0.6.0 | 不包含在更早的 0.4.4 线中 |
 | Context Bundle v0 | 实验性提案 | 可运行 fixture 不等于兼容标准已冻结 |
 | 自动多 Agent 调度 | 不属于当前承诺 | 不应暗示对话地图会调度 Agent |
 | 改写原始 Agent 会话的已有历史 | 不支持 | 通过 Harness 追加新轮次，不等于改写旧日志 |

@@ -9,6 +9,7 @@ import { isViewerMode } from '../../lib/viewer';
 import { withinOneCodeBlock } from '../../lib/highlight-match';
 import { generateId, isImeComposing } from '../../utils';
 import { useT } from '../../i18n';
+import { useHostWritable } from '../../lib/host-status';
 
 // The answer, reading-size: the same reading loop the PDF reader gives
 // external material, for the model's own text — select to highlight or to
@@ -21,6 +22,7 @@ export default function ResponseViewer() {
   const nodeId = useUiStore((s) => s.responseViewerNodeId);
   const node = useStore((s) => (nodeId ? s.nodes.find((n) => n.id === nodeId) : undefined));
   const t = useT();
+  const hostWritable = useHostWritable();
   const close = () => useUiStore.getState().setResponseViewerNodeId(null);
 
   const bodyRef = useRef<HTMLDivElement>(null);
@@ -98,7 +100,7 @@ export default function ResponseViewer() {
 
   const ask = () => {
     const q = input.trim();
-    if (!q || data.isLoading) return;
+    if (!hostWritable || !q || data.isLoading) return;
     void useStore.getState().addQuestion(q, {
       parentId: nodeId,
       branchContext: branchFrom || undefined,
@@ -200,7 +202,7 @@ export default function ResponseViewer() {
                 />
                 <button
                   onClick={ask}
-                  disabled={!input.trim() || data.isLoading}
+                  disabled={!hostWritable || !input.trim() || data.isLoading}
                   title={t('viewerqa.askTitle')}
                   className="w-9 h-9 rounded-xl bg-accent text-white flex items-center justify-center hover:bg-accent-strong transition-colors disabled:opacity-30 shrink-0"
                 >

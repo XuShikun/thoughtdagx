@@ -5,6 +5,7 @@ import { useStore } from '../store';
 import { useUiStore, confirmDialog, toast } from '../lib/ui-store';
 import { recapToNote } from '../lib/recap';
 import { updateSummaries } from '../lib/ladder-reselect';
+import { useHostWritable } from '../lib/host-status';
 import { useT, fmt, t as ti } from '../i18n';
 
 // Right-click on a node: the app's own context menu (same visual language
@@ -16,6 +17,7 @@ export default function NodeContextMenu({ x, y, nodeId, onClose }: {
   x: number; y: number; nodeId: string; onClose: () => void;
 }) {
   const t = useT();
+  const hostWritable = useHostWritable();
   const ref = useRef<HTMLDivElement>(null);
   const node = useStore((s) => s.nodes.find((n) => n.id === nodeId));
 
@@ -35,7 +37,7 @@ export default function NodeContextMenu({ x, y, nodeId, onClose }: {
     ? (kind === 'note' || kind === 'link' ? node.data.question : '')
     : node.data.response;
 
-  const item = 'w-full text-left px-3 py-2 text-xs text-ink hover:bg-wash transition-colors flex items-center gap-2.5';
+  const item = 'w-full text-left px-3 py-2 text-xs text-ink hover:bg-wash transition-colors flex items-center gap-2.5 disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-transparent';
   const icon = 'text-ink-faint shrink-0';
 
   // Keep the menu inside the viewport (it renders at the pointer)
@@ -62,22 +64,22 @@ export default function NodeContextMenu({ x, y, nodeId, onClose }: {
         </button>
       )}
       {hasResponse && (
-        <button className={item} onClick={run(() => { void useStore.getState().rerunNode(nodeId); })}>
+        <button className={item} disabled={!hostWritable} onClick={run(() => { void useStore.getState().rerunNode(nodeId); })}>
           <RefreshCw size={14} strokeWidth={1.75} className={icon} /> {t('ctx.rerun')}
         </button>
       )}
       {hasResponse && (
-        <button className={item} title={ti('actions.regenBranchTitle')} onClick={run(() => { void useStore.getState().regenerate(nodeId); })}>
+        <button className={item} disabled={!hostWritable} title={ti('actions.regenBranchTitle')} onClick={run(() => { void useStore.getState().regenerate(nodeId); })}>
           <GitFork size={14} strokeWidth={1.75} className={icon} /> {t('ctx.regenBranch')}
         </button>
       )}
       {hasResponse && (node.data.response?.length ?? 0) >= 400 && (
-        <button className={item} onClick={run(() => { void updateSummaries([nodeId]); })} data-reselect-ladder>
+        <button className={item} disabled={!hostWritable} onClick={run(() => { void updateSummaries([nodeId]); })} data-reselect-ladder>
           <Layers size={14} strokeWidth={1.75} className={icon} /> {t('ctx.reselectLadder')}
         </button>
       )}
       {hasResponse && (
-        <button className={item} onClick={run(() => { void recapToNote(nodeId); })}>
+        <button className={item} disabled={!hostWritable} onClick={run(() => { void recapToNote(nodeId); })}>
           <StickyNote size={14} strokeWidth={1.75} className={icon} /> {t('continue.summarize')}
         </button>
       )}

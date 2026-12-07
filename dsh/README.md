@@ -1,6 +1,6 @@
-# dsh-thoughtdag
+# dsh-unified-canvas
 
-This directory is the DeepSeek Harness plugin of [ThoughtDAG](../README.md), published to npm as `dsh-thoughtdag`; its version follows the app's, and the ThoughtDAG build it embeds is the one in this tree.
+This directory is the DeepSeek Harness plugin of [ThoughtDAG](../README.md), published to npm as `dsh-unified-canvas`, starting a 0.6.0 version line; the ThoughtDAG build it embeds is the one in this tree.
 
 ThoughtDAG for DeepSeek Harness: open DSH sessions (live or on disk) as
 editable thought graphs on ThoughtDAG's infinite canvas — from inside the
@@ -11,7 +11,7 @@ Source, releases and issues live at **[github.com/chenxiachan/thoughtdag](https:
 This is a [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)
 plugin (a Cordis plugin distributed as an npm package), built on the same shell
 pattern as [dsh-synapse](https://github.com/liangmianya/dsh-synapse): the host
-half mounts the ThoughtDAG SPA under `/thoughtdag/` on the EXISTING harness
+half mounts the ThoughtDAG SPA under a configurable prefix (default `/thoughtdag/`) on the EXISTING harness
 web server (no second process, no second port), and the client half adds a
 **ThoughtDAG** entry to the harness sidebar (beside Plugins) that shows the
 canvas in the main column, in a same-origin iframe.
@@ -26,25 +26,32 @@ canvas in the main column, in a same-origin iframe.
 
 ## What works
 
-- `dsh plugin --profile web add dsh-thoughtdag` installs the plugin from npm; every GitHub release also carries `dsh-thoughtdag-<version>.tgz`, and the same command takes that file's URL (`dsh plugin` forwards to pnpm)
+- `dsh plugin --profile web add dsh-unified-canvas` installs the plugin from npm; every GitHub release also carries `dsh-unified-canvas-<version>.tgz`, and the same command takes that file's URL (`dsh plugin` forwards to pnpm)
 - The harness sidebar gains a **ThoughtDAG** entry; selecting it opens ThoughtDAG at
-  `/thoughtdag/` (same origin — no CORS, no second server)
+  the configured prefix (default `/thoughtdag/`; same origin — no CORS, no
+  second server)
+- If the host stops answering, the canvas still loads from the same server and
+  shows a diagnostic banner (endpoint + failure) with **Retry**; sending is
+  disabled, layout and reading keep working
 - The host serves the SPA plus a read-only session bridge:
+
+  Paths below use the default `/thoughtdag` prefix; set `mountPrefix` to move them.
 
   | Endpoint | Purpose |
   |---|---|
+  | `GET /thoughtdag/api/health` | liveness probe: `{ ok, package, version, mountPrefix }`; the canvas uses it to show a read-only banner instead of pretending a write will land |
   | `GET /thoughtdag/api/disksessions` | list durable sessions on disk (id, title, cwd from the session header; newest first) |
   | `GET /thoughtdag/api/disksessions/<id>/log` | one disk session as JSONL — the exact dialect ThoughtDAG's `dsh-session` adapter parses, so a past harness session imports like a local file |
   | `GET /thoughtdag/api/sessions` | list live sessions in this process |
   | `GET /thoughtdag/api/sessions/<id>/log` | one live session's events as JSONL |
   | `GET /thoughtdag/api/sessions/<id>/turns` | turn boundaries (start/end seq, the person's message id) of a live or on-disk session — the fork points a canvas can name |
   | `POST /thoughtdag/api/sessions/<id>/fork` | `{ afterTurn }` or `{ atSeq }` → a child session inheriting the prefix through that completed turn (`sessionController.fork`, so the chat UI lists it) |
-  | `POST /thoughtdag/api/sessions/<id>/inject` | `{ text }` or `{ blocks: [{type:'text',text}] }` → model-facing context for the next step (`agent.inject`; no wake; shown in the transcript as injected context from `dsh-thoughtdag`) |
+  | `POST /thoughtdag/api/sessions/<id>/inject` | `{ text }` or `{ blocks: [{type:'text',text}] }` → model-facing context for the next step (`agent.inject`; no wake; shown in the transcript as injected context from `dsh-unified-canvas`) |
   | `POST /thoughtdag/api/sessions/<id>/followup` | `{ text | blocks, mode?: 'queue' | 'steer' }` → a user prompt through `sessionController.prompt`, exactly as the composer sends one |
   | `GET /thoughtdag/api/roots` · `GET /thoughtdag/api/roots/<key>/list\|head\|read\|range` | the other agents' session directories on this machine (`claude-projects` = `~/.claude/projects`, `codex-sessions` = `~/.codex/sessions`) with the desktop bridge's file primitives, so Session Atlas inside the harness lists all three sources and mirrors a Claude Code or Codex session as the desktop does; `rel` never escapes its root |
   | `GET /thoughtdag/api/models` | the harness's model catalog in the SPA's list shape (`<provider>/<model>` ids, the harness default) |
-  | `POST /thoughtdag/api/stream` · `POST /thoughtdag/api/claude` | the SPA's own proxy protocol, answered on the harness's providers and credentials (`ctx.llm.stream`); the embedded SPA is built with `VITE_API_BASE=/thoughtdag`, so its model picker and every canvas-native generation (summaries, condensing, a canvas that is not a mirrored session) run on the harness's models. These calls do not enter a session log; a mirrored session's turns go through `/followup` |
-  | `harness/agent` (a catalog entry) | pick it in the picker and the question goes INTO the harness: a fresh session per call, the canvas's wired context injected first (`agent.inject`, source `dsh-thoughtdag`), the question as a user follow-up, the harness's own agent loop with tools; text, reasoning and tool calls stream back as the SPA's frames, the first frame names the session (`{ harnessSession }`) and, once the question enters the surface, the turn it created (`{ harnessTurn: { turn, userMessageId, seq } }`), so the canvas can mark its node as that turn's mirror instead of receiving it twice. The session stays in the Chat and the atlas. `harness: { cwd }` sets the session's working directory (the canvas passes the project it mirrors, else the current chat session's); `harness: { session }` continues a mirrored session instead of forking a fresh one (a tail follow-up); `images` (base64) are admitted through the controller's prompt and a vision model is selected for that turn, so a picture the canvas holds is read by the harness's own eyes |
+  | `POST /thoughtdag/api/stream` · `POST /thoughtdag/api/claude` | the SPA's own proxy protocol, answered on the harness's providers and credentials (`ctx.llm.stream`); the embedded SPA is built with a relative `VITE_API_BASE=.` under the mount prefix, so its model picker and every canvas-native generation (summaries, condensing, a canvas that is not a mirrored session) run on the harness's models. These calls do not enter a session log; a mirrored session's turns go through `/followup` |
+  | `harness/agent` (a catalog entry) | pick it in the picker and the question goes INTO the harness: a fresh session per call, the canvas's wired context injected first (`agent.inject`, source `dsh-unified-canvas`), the question as a user follow-up, the harness's own agent loop with tools; text, reasoning and tool calls stream back as the SPA's frames, the first frame names the session (`{ harnessSession }`) and, once the question enters the surface, the turn it created (`{ harnessTurn: { turn, userMessageId, seq } }`), so the canvas can mark its node as that turn's mirror instead of receiving it twice. The session stays in the Chat and the atlas. `harness: { cwd }` sets the session's working directory (the canvas passes the project it mirrors, else the current chat session's); `harness: { session }` continues a mirrored session instead of forking a fresh one (a tail follow-up); `images` (base64) are admitted through the controller's prompt and a vision model is selected for that turn, so a picture the canvas holds is read by the harness's own eyes |
   | `POST /thoughtdag/api/fetch-url` | the SPA's link snapshot (`{ url }` → `{ title, text, fetchedAt, html? }`) through the harness's bounded, credential-free fetcher (`ctx.web.fetch`) |
 
   Disk logs are zstd *concatenated-frame* files; the bridge locates frame
@@ -53,11 +60,39 @@ canvas in the main column, in a same-origin iframe.
   module is needed.
 - The bridge is Host-header fenced (localhost/127.0.0.1 + `trustedHosts`)
 
+## Mounting and configuration
+
+`cordis.patch.yml` inserts the plugin with `mountPrefix: /thoughtdag`. Change
+that value (and restart the harness) to serve the canvas elsewhere:
+
+```yaml
+- insert:
+    - id: unified-canvas
+      name: dsh-unified-canvas
+      config:
+        mountPrefix: /canvas
+```
+
+The host registers the page, assets and API under that prefix and advertises
+the effective value to the browser half as the `__DSH_UNIFIED_CANVAS__` boot
+global, so the iframe follows without rebuilding the SPA. The SPA itself is
+built with a relative base and relative API paths for the same reason.
+
+`trustedHosts` adds extra authorities to the API's Host-header fence;
+`localhost` and `127.0.0.1` are always accepted.
+
+## Verified (2026-12)
+
+- `npm run dsh:build && node dsh/scripts/smoke.mjs` opens an empty canvas in a
+  harness-like page under a non-default prefix, asserts the iframe is
+  same-origin on that prefix, that the host tab title is unchanged, and that a
+  failing `/health` route produces the read-only banner with sending disabled
+
 ## Verified (2026-09)
 
 - installed into the local `web` profile via `dsh plugin --profile web add <dir>`
 - a fresh web-profile boot serves `/thoughtdag/` (SPA) and the bridge API; the
-  index injection table lists `dsh-thoughtdag/client.js`
+  index injection table lists `dsh-unified-canvas/client.js`
 - headless-browser walk: the ThoughtDAG entry appears in the sidebar, selecting it lays the
   same-origin iframe over the main column, and ThoughtDAG boots inside it
 - fetching the bridge from INSIDE the thoughtdag origin works with no extra
@@ -83,7 +118,7 @@ as part of the turn's record. If the canvas stream is gone, the request
 is handed down the chain to the harness's panel unchanged.
 
 Inside the iframe the canvas runs with this bridge as its session source
-(the SPA is built with `VITE_DSH_BRIDGE=/thoughtdag/api`): Session Atlas
+(the SPA is built with the relative `VITE_DSH_BRIDGE=api`): Session Atlas
 lists the harness's sessions beside Claude Code's, Codex's and Pi's (served by
 this host from their directories), opens one as a graph, and follows it
 live by polling the session's seq. The client half tells the canvas which
@@ -113,7 +148,11 @@ Both are on by default; `whyTools: false` / `whyPrompt: false` in the plugin con
 ## Development
 
 ```bash
-# 1. build the embedded ThoughtDAG SPA with a /thoughtdag/ subpath base (from the repo root)
+# browser smoke: build first, then open the stand-in host
+npm run dsh:build
+node dsh/scripts/smoke.mjs
+
+# 1. build the embedded ThoughtDAG SPA with a relative base (from the repo root)
 npm run dsh:build            # writes dsh/dist-app, which git ignores
 
 # 2. install into a profile from this directory (pnpm link)
@@ -125,9 +164,9 @@ dsh plugin --profile web add /abs/path/to/thoughtdag/dsh
 The script drives `tsc`, `vite` and `esbuild` through Node directly, so the
 same code path builds on Windows, macOS and Linux. Always run it as
 `npm run dsh:build` instead of passing the flags through Git Bash by hand:
-MSYS path conversion rewrites `--base=/thoughtdag/` into a Git-install path,
-which bakes a broken base into `dist-app` — every asset request then falls
-through to the SPA fallback HTML and the canvas mounts as a blank white page.
+MSYS path conversion rewrites absolute-looking flags; the npm script keeps the
+relative base intact, and a relative base is what lets one build follow any
+configured mount prefix.
 
 While developing, the profile keeps a pnpm *link* to this directory, so edits
 to `lib/` apply on the next restart without reinstalling.

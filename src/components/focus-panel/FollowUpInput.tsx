@@ -13,6 +13,7 @@ import { countTokens } from '../../utils';
 import { useT, fmt } from '../../i18n';
 import MentionSurface from '../ui/NodeMention';
 import { useMentions } from '../../lib/mentions';
+import { useHostWritable } from '../../lib/host-status';
 
 const ROLE_STYLES: Record<string, string> = {
   system: 'bg-accent/10 text-accent',
@@ -34,6 +35,7 @@ export default function FollowUpInput({
   const nodes = useStore((s) => s.nodes);
   const edges = useStore((s) => s.edges);
   const t = useT();
+  const hostWritable = useHostWritable();
 
   // Draft survives node switches (the component remounts per node) and
   // panel close/reopen; cleared on submit.
@@ -102,7 +104,7 @@ export default function FollowUpInput({
   }, [nodeId, branchContext]);
 
   const submit = () => {
-    if (!continueInput.trim()) return;
+    if (!hostWritable || !continueInput.trim()) return;
     addQuestion(continueInput.trim(), {
       parentId: nodeId,
       branchContext: branchContext || undefined,
@@ -228,7 +230,7 @@ export default function FollowUpInput({
         </button>
         <button
           onClick={submit}
-          disabled={!continueInput.trim()}
+          disabled={!hostWritable || !continueInput.trim()}
           className="text-ink-faint hover:text-accent disabled:opacity-30 disabled:hover:text-ink-faint transition-colors shrink-0 rounded-full w-7 h-7 flex items-center justify-center hover:bg-line"
         >
           <Send size={18} strokeWidth={1.75} />

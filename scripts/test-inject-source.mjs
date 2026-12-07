@@ -35,8 +35,8 @@ if (m) {
 }
 ok('SOURCE is a plain object', !!source, m?.[1]);
 ok('the v4 format admits SOURCE (producer-owned kind, never the bare "plugin")', v4Admits(source), JSON.stringify(source));
-ok('the kind names this plugin', typeof source?.kind === 'string' && source.kind.includes('dsh-thoughtdag'), source?.kind);
-ok('the plugin field still says who we are', source?.plugin === 'dsh-thoughtdag', source?.plugin);
+ok('the kind names this plugin', typeof source?.kind === 'string' && source.kind.includes('dsh-unified-canvas'), source?.kind);
+ok('the plugin field still says who we are', source?.plugin === 'dsh-unified-canvas', source?.plugin);
 
 // both write sites attach the one constant: the ask route's context injection and the inject route
 const injectSites = src.match(/agent\.inject\(/g)?.length ?? 0;

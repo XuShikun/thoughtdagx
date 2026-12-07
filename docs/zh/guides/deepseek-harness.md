@@ -10,20 +10,20 @@ title: 在 DeepSeek Harness 中使用 ThoughtDAG
 
 前提：已安装并配置 DeepSeek Harness **0.1.2-rc.1 或更新版本**，使用 Node.js **22.19+（22.x）或 24+**。
 
-**桌面版 Harness**（0.2.0-rc.2 起）：打开「插件」页，在列表里搜索 `dsh-thoughtdag`，点安装。装完**重启一次 Harness**，插件在启动时加载。之后侧栏「插件」下面多一行 **ThoughtDAG**，点它画布在主栏打开；回到对话点侧栏里的任一会话。
+**桌面版 Harness**（0.2.0-rc.2 起）：打开「插件」页，在列表里搜索 `dsh-unified-canvas`，点安装。装完**重启一次 Harness**，插件在启动时加载。之后侧栏「插件」下面多一行 **ThoughtDAG**，点它画布在主栏打开；回到对话点侧栏里的任一会话。
 
 **网页版**用命令行：
 
 ```bash
-dsh plugin --profile web add dsh-thoughtdag
+dsh plugin --profile web add dsh-unified-canvas
 dsh web
 ```
 
-打开 `dsh web` 输出的地址，在侧栏选择 **ThoughtDAG**。需要返回聊天时，点侧栏里的会话。
+打开 `dsh web` 输出的地址，在侧栏选择 **ThoughtDAG**。需要返回聊天时，点侧栏里的会话。画布与宿主同源，位于插件的 `mountPrefix` 下（默认 `/thoughtdag/`）。宿主若把插件的前缀广播给浏览器端，改插件配置里的 `mountPrefix` 并重启即可换位置；没有该广播的宿主保持默认前缀。
 
-**刚发布的版本要点名安装。** `dsh plugin` 底层运行 pnpm，pnpm 默认压住发布不满 24 小时的版本，桌面版和网页版都一样：插件列表里看得到新版本号，不点名却会装到前一天的版本。想在发版当天装到新版，直接写版本号：桌面版在添加插件处输入 `dsh-thoughtdag@<版本号>`，网页版 `dsh plugin --profile web add dsh-thoughtdag@<版本号>`（桌面版的配置名是 `desktop`，同一条命令换成 `--profile desktop` 也能从命令行给桌面版装）。每个 Release 的 GitHub 资产里也附带插件文件 `dsh-thoughtdag-<版本>.tgz`，同一条命令接受这个文件的链接或本地路径。
+**刚发布的版本要点名安装。** `dsh plugin` 底层运行 pnpm，pnpm 默认压住发布不满 24 小时的版本，桌面版和网页版都一样：插件列表里看得到新版本号，不点名却会装到前一天的版本。想在发版当天装到新版，直接写版本号：桌面版在添加插件处输入 `dsh-unified-canvas@<版本号>`，网页版 `dsh plugin --profile web add dsh-unified-canvas@<版本号>`（桌面版的配置名是 `desktop`，同一条命令换成 `--profile desktop` 也能从命令行给桌面版装）。每个 Release 的 GitHub 资产里也附带插件文件 `dsh-unified-canvas-<版本>.tgz`，同一条命令接受这个文件的链接或本地路径。
 
-**更新**：桌面版在插件页重新添加 `dsh-thoughtdag@<版本号>`，然后重启 Harness；网页版 `dsh plugin --profile web add dsh-thoughtdag@latest`。画布里出现新版本提示时，提示里写的就是这一步。
+**更新**：桌面版在插件页重新添加 `dsh-unified-canvas@<版本号>`，然后重启 Harness；网页版 `dsh plugin --profile web add dsh-unified-canvas@latest`。画布里出现新版本提示时，提示里写的就是这一步。
 
 插件已包含画布，**无需另装 ThoughtDAG 桌面版、CLI 或 MCP**。模型与工具沿用你的 Harness 配置。
 
@@ -69,7 +69,7 @@ dsh web
 
 ## 查询历史
 
-已发布的 `dsh-thoughtdag@0.5.3` 包含画布、会话集成和下面的原生历史查询工具。如果仍在使用 `0.4.4`，请更新插件以使用这些工具与 `/why` 命令。如果还需要独立的历史查询工具，参见 [Why 层：CLI 与 MCP](./why-layer)。
+已发布的 `dsh-unified-canvas@0.6.0` 包含画布、会话集成和下面的原生历史查询工具。如果仍在使用已停更的 `dsh-thoughtdag` 包（0.4.4 及更早），请安装 `dsh-unified-canvas` 以使用这些工具与 `/why` 命令。如果还需要独立的历史查询工具，参见 [Why 层：CLI 与 MCP](./why-layer)。
 
 | 工具 / 命令 | 参数 | 作用 |
 |---|---|---|
@@ -92,6 +92,6 @@ dsh web
 | 看不到预期模型 | Harness 中是否已配置相应模型和凭证 |
 | 节点有回答，但 Harness 日志没有新轮次 | 是否选择了普通模型；需要日志与工具执行时选择 Agent 方式 |
 | Atlas 没找到其他工具的会话 | 对应日志是否位于 Harness 所在机器上，且属于受支持格式 |
-| 安装后没有 `/why` | `0.4.4` 不包含原生查询工具，见上面的发布状态说明 |
+| 安装后没有 `/why` | 已停更的 `dsh-thoughtdag` 0.4.4 线不包含原生查询工具；请安装 `dsh-unified-canvas` |
 
 本地索引不代表检索结果永远不离开设备：当 Agent 把结果用于远程模型请求时，命中的历史内容可能随请求发送。存储与删除方式见[隐私与存储](../reference/privacy-storage)。

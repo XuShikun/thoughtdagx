@@ -8,6 +8,7 @@ import { copyText } from '../../lib/export';
 import { Markdown, HighlightedMarkdown } from '../Markdown';
 import { useT } from '../../i18n';
 import { isViewerMode } from '../../lib/viewer';
+import { useHostWritable } from '../../lib/host-status';
 import { collectExploreMarksKey, type ExploreMark } from '../../lib/explore-marks';
 import { withinOneCodeBlock } from '../../lib/highlight-match';
 import ReasoningDisclosure from '../ui/ReasoningDisclosure';
@@ -31,6 +32,7 @@ export default function ResponseSection({
   onExploreSelection: (text: string) => void;
   onFocusNode?: (id: string) => void;
 }) {
+  const hostWritable = useHostWritable();
   const editResponse = useStore((s) => s.editResponse);
   const editQuestion = useStore((s) => s.editQuestion);
   const setEditingResponse = useStore((s) => s.setEditingResponse);
@@ -257,8 +259,9 @@ export default function ResponseSection({
       {data.response && !data.isLoading && !data.isEditingResponse && !data.generationFailed && (
         <div className="mt-2 flex items-center gap-0.5 text-ink-faint">
           {!isViewerMode && <button
-            onClick={() => void rerunNode(nodeId, {})}
-            className="rounded-full w-7 h-7 flex items-center justify-center hover:text-accent hover:bg-wash transition-colors"
+            onClick={() => { if (hostWritable) void rerunNode(nodeId, {}); }}
+            disabled={!hostWritable}
+            className="rounded-full w-7 h-7 flex items-center justify-center hover:text-accent hover:bg-wash transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
             title={t('common.regenerate')}
           >
             <RefreshCw size={15} strokeWidth={1.75} />

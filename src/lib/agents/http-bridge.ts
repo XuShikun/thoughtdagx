@@ -48,14 +48,14 @@ export async function installAgentsHttpBridge(apiBase: string): Promise<boolean>
     const requestId = `cwd-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
     const onMessage = (ev: MessageEvent) => {
       const d = ev.data as { source?: string; type?: string; requestId?: string; path?: string | null; unsupported?: boolean } | null;
-      if (ev.origin !== window.location.origin || d?.source !== 'dsh-thoughtdag' || d.type !== 'td:picked-cwd' || d.requestId !== requestId) return;
+      if (ev.origin !== window.location.origin || d?.source !== 'dsh-unified-canvas' || d.type !== 'td:picked-cwd' || d.requestId !== requestId) return;
       window.removeEventListener('message', onMessage);
       // a harness without the picker: the chip falls back to the typed field from now on
       if (d.unsupported) capabilities.nativePicker = false;
       resolve(typeof d.path === 'string' && d.path ? d.path : null);
     };
     window.addEventListener('message', onMessage);
-    window.parent.postMessage({ source: 'dsh-thoughtdag', type: 'td:pick-cwd', requestId }, window.location.origin);
+    window.parent.postMessage({ source: 'dsh-unified-canvas', type: 'td:pick-cwd', requestId }, window.location.origin);
   });
   window.desktopAgents = {
     capabilities,

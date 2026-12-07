@@ -9,6 +9,7 @@ import { askCanvas, aliasNodes, answerForCanvas, nodeLabel, type CanvasChatTurn 
 import { makeNode } from '../lib/import-chat';
 import { Markdown } from './Markdown';
 import { COLORS } from '../lib/constants';
+import { useHostWritable } from '../lib/host-status';
 import type { ThoughtEdge } from '../types';
 
 // The "ask the canvas" dialog, bottom right: the model reads the canvas's
@@ -25,6 +26,7 @@ const saveTurns = (projectId: string, turns: CanvasChatTurn[]) => { try { localS
 
 export default function CanvasChat({ open, onClose, onLocate }: { open: boolean; onClose: () => void; onLocate: (id: string) => void }) {
   const t = useT();
+  const hostWritable = useHostWritable();
   const lang = useI18n((s) => s.lang);
   const projectId = useProjects((s) => s.activeId) ?? 'default';
   const nodes = useStore((s) => s.nodes);
@@ -50,6 +52,7 @@ export default function CanvasChat({ open, onClose, onLocate }: { open: boolean;
   const { byAlias, byId } = useMemo(() => aliasNodes(nodes), [nodes]);
 
   const send = async () => {
+    if (!hostWritable) return;
     const q = draft.trim();
     if (!q || busy) return;
     // the question belongs to the canvas it is asked on: the answer is stored and shown there and nowhere else,
@@ -191,7 +194,7 @@ export default function CanvasChat({ open, onClose, onLocate }: { open: boolean;
             onInput={(e) => { const ta = e.currentTarget; ta.style.height = 'auto'; ta.style.height = `${Math.min(120, ta.scrollHeight)}px`; }}
             data-chat-input
           />
-          <button type="button" onClick={() => void send()} disabled={!draft.trim() || busy} className="w-8 h-8 rounded-lg bg-accent text-white flex items-center justify-center disabled:opacity-30 shrink-0" title={t('chat.send')} data-chat-send><Send size={14} strokeWidth={1.75} /></button>
+          <button type="button" onClick={() => void send()} disabled={!hostWritable || !draft.trim() || busy} className="w-8 h-8 rounded-lg bg-accent text-white flex items-center justify-center disabled:opacity-30 shrink-0" title={t('chat.send')} data-chat-send><Send size={14} strokeWidth={1.75} /></button>
         </div>
       </div>
     </div>

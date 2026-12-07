@@ -32,7 +32,7 @@ Branch a side question, connect the paths you need, and choose what the model se
 | Use it as | Start with |
 |---|---|
 | Desktop app (macOS, Windows, Linux) | `brew install --cask thoughtdag`, or [download](https://chenxiachan.github.io/thoughtdag/#download) |
-| A plugin inside DeepSeek Harness | `dsh plugin --profile web add dsh-thoughtdag` · [plugin guide](https://chenxiachan.github.io/thoughtdag/docs/guides/deepseek-harness) |
+| A plugin inside DeepSeek Harness | `dsh plugin --profile web add dsh-unified-canvas` · [plugin guide](https://chenxiachan.github.io/thoughtdag/docs/guides/deepseek-harness) |
 | CLI and read-only MCP for your agent | `npx thoughtdag why src/lib/api.ts` · [CLI guide](cli/README.md) |
 | From source | `npm install`, then `npm run dev:vite-server` for the proxy and Vite together (or `npm run server` and `npm run dev` in two terminals) · [setup](docs/setup.md) |
 

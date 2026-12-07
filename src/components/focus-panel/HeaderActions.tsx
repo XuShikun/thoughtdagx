@@ -5,6 +5,7 @@ import { contextChainMarkdown, downloadMarkdown, copyText } from '../../lib/expo
 import ModelPicker from '../ui/ModelPicker';
 import FanOutModal from '../FanOutModal';
 import { toast } from '../../lib/ui-store';
+import { useHostWritable } from '../../lib/host-status';
 import { useT } from '../../i18n';
 
 // Compact action strip: the two actions you actually reach for (regenerate,
@@ -12,6 +13,7 @@ import { useT } from '../../i18n';
 // (once = candidates, follow = reviewers) live here until the palette lands.
 
 export default function HeaderActions({ nodeId, isLoading }: { nodeId: string; isLoading: boolean }) {
+  const hostWritable = useHostWritable();
   const regenerate = useStore((s) => s.regenerate);
   const rerunNode = useStore((s) => s.rerunNode);
   const stopGeneration = useStore((s) => s.stopGeneration);
@@ -72,8 +74,8 @@ export default function HeaderActions({ nodeId, isLoading }: { nodeId: string; i
         </button>
       ) : (
         <button
-          onClick={() => void rerunNode(nodeId, {})}
-          disabled={isLoading}
+          onClick={() => { if (hostWritable) void rerunNode(nodeId, {}); }}
+          disabled={!hostWritable || isLoading}
           title={isLoading ? t('node.generatingTitle') : t('common.regenerate')}
           className={`${iconBtn} disabled:opacity-25 disabled:cursor-not-allowed`}
         >
@@ -98,7 +100,7 @@ export default function HeaderActions({ nodeId, isLoading }: { nodeId: string; i
             <button className={menuItem} onClick={() => { setMenuOpen(false); setFanOutOpen(true); }} title={t('fanout.entryTitle')}>
               <Split size={15} strokeWidth={1.75} /> {t('fanout.entry')}
             </button>
-            <button className={menuItem} onClick={() => { setMenuOpen(false); void regenerate(nodeId); }} title={t('actions.regenBranchTitle')}>
+            <button className={menuItem} disabled={!hostWritable} onClick={() => { setMenuOpen(false); void regenerate(nodeId); }} title={t('actions.regenBranchTitle')}>
               <GitFork size={15} strokeWidth={1.75} /> {t('actions.regenBranch')}
             </button>
             <button className={menuItem} onClick={() => { setMenuOpen(false); duplicateNode(nodeId); }}>

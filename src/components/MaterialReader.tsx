@@ -9,6 +9,7 @@ import { generateDigest, recognizePdfPages, spawnContentNode, extractImage } fro
 import { Markdown, HighlightedMarkdown } from './Markdown';
 import { generateId, isImeComposing } from '../utils';
 import { useT, fmt } from '../i18n';
+import { useHostWritable } from '../lib/host-status';
 import { isViewerMode } from '../lib/viewer';
 import { loadAttachmentContent } from '../lib/attachment-vault';
 import { HtmlMaterialView } from './HtmlMaterialView';
@@ -93,6 +94,7 @@ export default function MaterialReader({ onLocate }: { onLocate: (id: string) =>
 
 function ReaderOverlay({ node, onLocate, dock }: { node: ThoughtNode; onLocate: (id: string) => void; dock: ReaderDock }) {
   const t = useT();
+  const hostWritable = useHostWritable();
   const data = node.data;
   // Three faces, one body (lib/reader-dock decides which): the full-screen
   // overlay; the column docked on the canvas's left, where the canvas and
@@ -213,7 +215,7 @@ function ReaderOverlay({ node, onLocate, dock }: { node: ThoughtNode; onLocate: 
   // way PDFs do — docAtt is whichever document this material carries
   const docAtt = pdfAtt ?? htmlAtt;
   const startDigest = async () => {
-    if (!docAtt || digestBusy) return;
+    if (!docAtt || digestBusy || !hostWritable) return;
     setDigestBusy(true);
     setView('digest'); // the digest node streams; watch it arrive in place
     if (isViewerMode) return;
@@ -324,6 +326,7 @@ function ReaderOverlay({ node, onLocate, dock }: { node: ThoughtNode; onLocate: 
   }, []);
 
   const submitAsk = () => {
+    if (!hostWritable) return;
     const q = draft.trim();
     if (!q || !ask) return;
     // p.N provenance rides inside the quoted passage (document selections only)
@@ -447,7 +450,7 @@ function ReaderOverlay({ node, onLocate, dock }: { node: ThoughtNode; onLocate: 
       // auto-read once (when a vision model exists): the companion text makes
       // the clip legible to text-only models too. The toast names the call
       // BEFORE it happens — no silent API spend from a drag.
-      if (hasVisionModel) {
+      if (hasVisionModel && hostWritable) {
         toast('success', t('reader.clippedImageReading'));
         void extractImage(freshId, attId);
       } else {
@@ -488,7 +491,7 @@ function ReaderOverlay({ node, onLocate, dock }: { node: ThoughtNode; onLocate: 
       useStore.setState((st) => ({
         nodes: st.nodes.map((n) => (n.id === freshId ? { ...n, data: { ...n.data, anchor } } : n)),
       }));
-      if (hasVisionModel) {
+      if (hasVisionModel && hostWritable) {
         toast('success', t('reader.clippedImageReading'));
         void extractImage(freshId, attId);
       } else {
@@ -531,6 +534,7 @@ function ReaderOverlay({ node, onLocate, dock }: { node: ThoughtNode; onLocate: 
   // Selection is the hero gesture; this keeps "the whole thing" one step away.
   const [wholeDraft, setWholeDraft] = useState('');
   const submitWhole = () => {
+    if (!hostWritable) return;
     const q = wholeDraft.trim();
     if (!q) return;
     const prevSelected = useStore.getState().selectedNodeId;
@@ -547,7 +551,7 @@ function ReaderOverlay({ node, onLocate, dock }: { node: ThoughtNode; onLocate: 
   const [progress, setProgress] = useState<[number, number] | null>(null);
   const cancelRef = useRef(false);
   const startRecognize = async () => {
-    if (!pdfAtt?.pageImages?.length) return;
+    if (!pdfAtt?.pageImages?.length || !hostWritable) return;
     setRecog('running');
     cancelRef.current = false;
     if (isViewerMode) return;
@@ -638,6 +642,7 @@ function ReaderOverlay({ node, onLocate, dock }: { node: ThoughtNode; onLocate: 
 
   const [followDraft, setFollowDraft] = useState('');
   const submitFollow = () => {
+    if (!hostWritable) return;
     const q = followDraft.trim();
     const last = thread[thread.length - 1];
     if (!q || !last) return;
@@ -842,8 +847,8 @@ function ReaderOverlay({ node, onLocate, dock }: { node: ThoughtNode; onLocate: 
           )}
           {!pdfAtt && imageAtts.length > 0 && !isViewerMode && (
             <button
-              onClick={() => { if (hasVisionModel) imageAtts.forEach((a) => void extractImage(node.id, a.id)); }}
-              disabled={!hasVisionModel || imageAtts.some((a) => a.isExtracting)}
+              onClick={() => { if (hasVisionModel && hostWritable) imageAtts.forEach((a) => void extractImage(node.id, a.id)); }}
+              disabled={!hasVisionModel || !hostWritable || imageAtts.some((a) => a.isExtracting)}
               title={hasVisionModel ? t('reader.imageRecognizeTitle') : t('content.noVisionModel')}
               data-image-recognize
               className="flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-lg border border-line text-ink-muted hover:bg-wash transition-colors shrink-0 disabled:opacity-40"
@@ -857,8 +862,9 @@ function ReaderOverlay({ node, onLocate, dock }: { node: ThoughtNode; onLocate: 
           {docAtt && !digestText && !digesting && !!docAtt.extractedText?.trim() && !isViewerMode && (
             <button
               onClick={() => void startDigest()}
+              disabled={!hostWritable}
               title={t('reader.digestTitle')}
-              className="flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-lg border border-line text-ink-muted hover:bg-wash transition-colors shrink-0"
+              className="flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-lg border border-line text-ink-muted hover:bg-wash transition-colors shrink-0 disabled:opacity-40 disabled:cursor-not-allowed"
             >
               <Sparkles size={13} strokeWidth={1.75} />
               {t('reader.digest')}
@@ -877,7 +883,7 @@ function ReaderOverlay({ node, onLocate, dock }: { node: ThoughtNode; onLocate: 
               <button
                 onClick={() => (recog === 'confirm' ? void startRecognize() : setRecog('confirm'))}
                 onBlur={() => setRecog((r) => (r === 'confirm' ? 'idle' : r))}
-                disabled={!pdfAtt.pageImages?.length || !hasVisionModel}
+                disabled={!pdfAtt.pageImages?.length || !hasVisionModel || !hostWritable}
                 title={!hasVisionModel ? t('content.noVisionModel') : pdfAtt.pageImages?.length ? t('reader.recognizeTitle') : t('reader.noImages')}
                 className={`flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-lg border transition-colors shrink-0 disabled:opacity-40 disabled:cursor-not-allowed ${
                   recog === 'confirm' ? 'border-amber-400 bg-amber-50 text-amber-700' : 'border-line text-ink-muted hover:bg-wash'
@@ -1117,7 +1123,7 @@ function ReaderOverlay({ node, onLocate, dock }: { node: ThoughtNode; onLocate: 
               />
               <button
                 onClick={submitFollow}
-                disabled={!followDraft.trim()}
+                disabled={!hostWritable || !followDraft.trim()}
                 className="w-8 h-8 rounded-lg bg-accent text-white flex items-center justify-center disabled:opacity-30 transition-opacity shrink-0"
               >
                 <Send size={14} strokeWidth={1.75} />
@@ -1142,7 +1148,7 @@ function ReaderOverlay({ node, onLocate, dock }: { node: ThoughtNode; onLocate: 
           <SearchToggles size={15} />
           <button
             onClick={submitWhole}
-            disabled={!wholeDraft.trim()}
+            disabled={!hostWritable || !wholeDraft.trim()}
             className="w-8 h-8 rounded-lg bg-accent text-white flex items-center justify-center disabled:opacity-30 transition-opacity shrink-0"
           >
             <Send size={14} strokeWidth={1.75} />
@@ -1248,7 +1254,7 @@ function ReaderOverlay({ node, onLocate, dock }: { node: ThoughtNode; onLocate: 
             )}
             <button
               onClick={submitAsk}
-              disabled={!draft.trim()}
+              disabled={!hostWritable || !draft.trim()}
               className="w-8 h-8 rounded-lg bg-accent text-white flex items-center justify-center disabled:opacity-30 transition-opacity shrink-0"
             >
               <Send size={14} strokeWidth={1.75} />

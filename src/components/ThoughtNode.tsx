@@ -39,6 +39,7 @@ import { useT, fmt } from '../i18n';
 import MentionSurface from './ui/NodeMention';
 import { useMentions } from '../lib/mentions';
 import { isViewerMode } from '../lib/viewer';
+import { useHostWritable } from '../lib/host-status';
 
 export default function ThoughtNode({ id, data }: NodeProps<ThoughtNodeType>) {
   // Actions are stable references: selecting them one by one (instead of a
@@ -61,6 +62,7 @@ export default function ThoughtNode({ id, data }: NodeProps<ThoughtNodeType>) {
   const addAttachment = useStore((s) => s.addAttachment);
   const rerunNode = useStore((s) => s.rerunNode);
   const t = useT();
+  const hostWritable = useHostWritable();
   const [isDropTarget, setIsDropTarget] = useState(false);
   const [fanoutOpen, setFanoutOpen] = useState(false);
   // fan-out placeholder shows its expand button until branches exist
@@ -223,7 +225,7 @@ export default function ThoughtNode({ id, data }: NodeProps<ThoughtNodeType>) {
   };
 
   const handleSubmitBranch = () => {
-    if (!inputValue.trim()) return;
+    if (!hostWritable || !inputValue.trim()) return;
     addQuestion(inputValue.trim(), {
       parentId: id,
       branchContext: branchFromText || undefined,
@@ -626,10 +628,11 @@ export default function ThoughtNode({ id, data }: NodeProps<ThoughtNodeType>) {
           )}
           {isStale && !data.isLoading && (
             <button
-              onClick={(e) => { e.stopPropagation(); if (!isViewerMode) void rerunNode(id, {}); }}
+              onClick={(e) => { e.stopPropagation(); if (!isViewerMode && hostWritable) void rerunNode(id, {}); }}
+              disabled={!hostWritable}
               title={staleTitle}
               data-stale-badge
-              className="text-2xs bg-amber-500/10 text-amber-600 hover:bg-amber-500/25 px-1.5 py-0.5 rounded-md flex items-center gap-1 font-medium transition-colors"
+              className="text-2xs bg-amber-500/10 text-amber-600 hover:bg-amber-500/25 px-1.5 py-0.5 rounded-md flex items-center gap-1 font-medium transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
             >
               <RefreshCw size={11} strokeWidth={1.75} /> {t('node.staleBadge')}
             </button>
@@ -967,8 +970,9 @@ export default function ThoughtNode({ id, data }: NodeProps<ThoughtNodeType>) {
             <div className="mt-1.5 flex items-center gap-0.5 text-ink-faint">
               {!isViewerMode && (
                 <button
-                  onClick={(e) => { e.stopPropagation(); void rerunNode(id, {}); }}
-                  className={`rounded-full w-6 h-6 flex items-center justify-center transition-colors ${data.isEvaluator ? 'hover:text-watch hover:bg-red-50' : 'hover:text-accent hover:bg-wash'}`}
+                  onClick={(e) => { e.stopPropagation(); if (hostWritable) void rerunNode(id, {}); }}
+                  disabled={!hostWritable}
+                  className={`rounded-full w-6 h-6 flex items-center justify-center transition-colors disabled:opacity-30 disabled:cursor-not-allowed ${data.isEvaluator ? 'hover:text-watch hover:bg-red-50' : 'hover:text-accent hover:bg-wash'}`}
                   title={data.isEvaluator ? t('evaluator.rerun') : t('common.regenerate')}
                 >
                   <RefreshCw size={14} strokeWidth={1.75} />
@@ -1107,7 +1111,7 @@ export default function ThoughtNode({ id, data }: NodeProps<ThoughtNodeType>) {
                 <ThinkingChip iconOnly size={15} modelHint={data.model} />
                 <button
                   onClick={handleSubmitBranch}
-                  disabled={!inputValue.trim()}
+                  disabled={!hostWritable || !inputValue.trim()}
                   className="text-ink-faint hover:text-accent disabled:opacity-30 disabled:hover:text-ink-faint transition-colors shrink-0 rounded-full w-7 h-7 flex items-center justify-center hover:bg-line"
                 >
                   <Send size={18} strokeWidth={1.75} />

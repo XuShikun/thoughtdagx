@@ -10,20 +10,20 @@ The plugin embeds the ThoughtDAG canvas in the Harness web UI. Compose the next 
 
 Prerequisites: a configured DeepSeek Harness installation, **0.1.2-rc.1 or later**, with Node.js **22.19+ (22.x) or 24+**.
 
-**Desktop Harness** (0.2.0-rc.2 or later): open the **Plugins** page, search the list for `dsh-thoughtdag`, and install it. Then **restart Harness once**; plugins load at launch. A **ThoughtDAG** entry then appears in the sidebar under Plugins; it opens the canvas in the main column, and any session in the sidebar returns to the chat.
+**Desktop Harness** (0.2.0-rc.2 or later): open the **Plugins** page, search the list for `dsh-unified-canvas`, and install it. Then **restart Harness once**; plugins load at launch. A **ThoughtDAG** entry then appears in the sidebar under Plugins; it opens the canvas in the main column, and any session in the sidebar returns to the chat.
 
 **Web profile**, from the command line:
 
 ```bash
-dsh plugin --profile web add dsh-thoughtdag
+dsh plugin --profile web add dsh-unified-canvas
 dsh web
 ```
 
-Open the address printed by `dsh web`. Select **ThoughtDAG** in the sidebar; a session in the sidebar returns to the chat.
+Open the address printed by `dsh web`. Select **ThoughtDAG** in the sidebar; a session in the sidebar returns to the chat. The canvas is served on the same origin under the plugin's `mountPrefix` (default `/thoughtdag/`). On a harness that exposes the plugin's boot advertisement to the browser half, changing `mountPrefix` in the plugin config and restarting is enough to move it; a harness without that advertisement keeps the default prefix.
 
-**A fresh release needs its version named.** `dsh plugin` runs pnpm, and pnpm holds back versions published within the last 24 hours, on the desktop as on the web: the plugin list shows the new version number, but an install without a version lands on the previous day's. To install a release the day it ships, write the version: on the desktop enter `dsh-thoughtdag@<version>` where you add the plugin; on the web run `dsh plugin --profile web add dsh-thoughtdag@<version>` (the desktop's profile is named `desktop`, so the same command with `--profile desktop` installs into the desktop app from the command line). Every release also carries the plugin as `dsh-thoughtdag-<version>.tgz` in its Assets on GitHub; the same command takes that file's URL or a local path.
+**A fresh release needs its version named.** `dsh plugin` runs pnpm, and pnpm holds back versions published within the last 24 hours, on the desktop as on the web: the plugin list shows the new version number, but an install without a version lands on the previous day's. To install a release the day it ships, write the version: on the desktop enter `dsh-unified-canvas@<version>` where you add the plugin; on the web run `dsh plugin --profile web add dsh-unified-canvas@<version>` (the desktop's profile is named `desktop`, so the same command with `--profile desktop` installs into the desktop app from the command line). Every release also carries the plugin as `dsh-unified-canvas-<version>.tgz` in its Assets on GitHub; the same command takes that file's URL or a local path.
 
-**Updating**: on the desktop, add `dsh-thoughtdag@<version>` again from the Plugins page and restart Harness; on the web, `dsh plugin --profile web add dsh-thoughtdag@latest`. When the canvas shows an update notice, the notice carries this step.
+**Updating**: on the desktop, add `dsh-unified-canvas@<version>` again from the Plugins page and restart Harness; on the web, `dsh plugin --profile web add dsh-unified-canvas@latest`. When the canvas shows an update notice, the notice carries this step.
 
 The plugin includes the canvas. **No separate ThoughtDAG desktop app, CLI, or MCP installation is required.** Models and tools use your Harness configuration.
 
@@ -69,7 +69,7 @@ Open [Session Atlas](./session-atlas) from the canvas menu to browse other conve
 
 ## Query history
 
-The published `dsh-thoughtdag@0.5.3` includes the canvas, session integration, and native history-query tools below. If you still use `0.4.4`, update the plugin to use these tools and the `/why` command. For standalone history queries, see [Why layer: CLI and MCP](./why-layer).
+The published `dsh-unified-canvas@0.6.0` includes the canvas, session integration, and native history-query tools below. If you still use the retired `dsh-thoughtdag` package (0.4.4 or earlier), install `dsh-unified-canvas` to get these tools and the `/why` command. For standalone history queries, see [Why layer: CLI and MCP](./why-layer).
 
 | Tool / command | Parameters | Purpose |
 |---|---|---|
@@ -92,6 +92,6 @@ The plugin enables native tools and a check-history-before-editing prompt by def
 | A model is missing | Check its model configuration and credentials in Harness |
 | An answer appears on the canvas but not in the Harness log | Check whether you selected a regular model; use Agent mode for tool execution and a recorded turn |
 | Atlas cannot find another tool's sessions | Check that the logs are on the Harness host and use a supported format |
-| `/why` is missing after installation | Version `0.4.4` does not include native query tools; see the release note above |
+| `/why` is missing after installation | The retired `dsh-thoughtdag` 0.4.4 line does not include native query tools; install `dsh-unified-canvas` |
 
 A local index does not mean retrieved content can never leave the device. When an agent uses results in a remote model request, the matching history may be sent with that request. See [Privacy and storage](../reference/privacy-storage).

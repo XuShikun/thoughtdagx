@@ -7,16 +7,18 @@ import { bootProjects } from './store/projects'
 import { isViewerMode, bootViewer } from './lib/viewer'
 import { initAppearance } from './lib/appearance'
 import { installDshSessionsBridge } from './lib/atlas/dsh-bridge'
+import { bootHostHealth } from './lib/host-status'
 import { API_BASE } from './lib/constants'
 
 // Theme attributes land on <html> before first paint — no wrong-theme flash
 initAppearance()
 
-// Embedded in DeepSeek Harness (the dsh-thoughtdag plugin builds with this
+// Embedded in DeepSeek Harness (the dsh-unified-canvas plugin builds with this
 // set): the harness's own web server is the session bridge, so the atlas
 // and the live mirror light up exactly as they do in the desktop shell.
 const dshApi = import.meta.env.VITE_DSH_BRIDGE as string | undefined
 if (dshApi && !window.desktopSessions) installDshSessionsBridge(dshApi)
+if (dshApi) bootHostHealth(dshApi)
 if (dshApi) void import('./lib/plugin-update').then((mod) => mod.bootPluginUpdateCheck(dshApi))
 // Agent runtimes over HTTP: the harness host serves them; a local server on
 // this machine does too. The probe answers 404 everywhere else and nothing

@@ -1,6 +1,10 @@
 import type { en } from './en';
 
 export const zh: Record<keyof typeof en, string> = {
+  // Harness host connectivity
+  'host.unreachableTitle': '无法连接宿主',
+  'host.unreachableBody': '画布仍可查看，但宿主恢复响应前禁止发送。',
+  'host.retry': '重试',
   // Landing
   'landing.tagline': '思考值得一张地图。唯一法则：连线即上下文',
   'landing.mechanism': '删一条线，换一个答案。',

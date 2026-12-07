@@ -1,11 +1,11 @@
-// dsh-thoughtdag host half — a plain Cordis plugin that mounts the
+// dsh-unified-canvas host half — a plain Cordis plugin that mounts the
 // ThoughtDAG SPA under a prefix on the EXISTING DSH web server (no second
 // process, no second port) and bridges DSH sessions to the canvas.
 //
 // Layout of this file, mirroring dsh-synapse:
 //   - the static ThoughtDAG build lives in ../dist-app (a Vite build with
-//     base = the mount prefix, so every asset reference is already
-//     /<prefix>/... and resolves through the routes registered below)
+//     a relative base, so every asset reference resolves through the routes
+//     registered below whatever the configured mount prefix is)
 //   - /<prefix>/            the SPA shell (index.html)
 //   - /<prefix>/<asset...>  static assets (prefix route, path-traversal safe)
 //   - /<prefix>/api/...     the session bridge (Host-header fenced)
@@ -41,7 +41,7 @@
 //
 // The model connection: inside the harness ThoughtDAG has no proxy of its
 // own, so this host also answers the SPA's proxy protocol with the harness's
-// providers and credentials (the SPA is built with VITE_API_BASE=/thoughtdag):
+// providers and credentials (the SPA is built with a relative VITE_API_BASE):
 //   GET  /models     the harness's model catalog in the SPA's list shape
 //                    (vision from each adapter's declared input modalities)
 //   POST /stream     one model call, streamed as the SPA's SSE frames; images
@@ -75,7 +75,6 @@ import os from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { zstdDecompressSync } from 'node:zlib'
 
-export const name = 'thoughtdag'
 export const inject = ['webServer', 'sessions', 'sessionController', 'agents', 'llm', 'attachments', 'web', 'tools', 'commands', 'systemPrompt', 'approval']
 
 const __dirname = fileURLToPath(new URL('.', import.meta.url))
@@ -92,13 +91,15 @@ const zstdFrames = require(resolve(__dirname, 'runtime', 'zstd-frames.cjs'))
 // update dialog and the release history know which release runs here, as
 // they do in the desktop shell. The registry is asked for the newest
 // version at most once a day; a failed lookup is silence, not an error.
+const PLUGIN_PACKAGE = (() => { try { return require(resolve(__dirname, '..', 'package.json')).name ?? 'dsh-unified-canvas' } catch { return 'dsh-unified-canvas' } })()
+export const name = PLUGIN_PACKAGE
 const PLUGIN_VERSION = (() => { try { return require(resolve(__dirname, '..', 'package.json')).version ?? null } catch { return null } })()
 let latestLookup = { value: null, at: 0 }
 async function latestPluginVersion() {
   if (Date.now() - latestLookup.at < 24 * 60 * 60 * 1000) return latestLookup.value
   latestLookup = { value: latestLookup.value, at: Date.now() }
   try {
-    const r = await fetch('https://registry.npmjs.org/dsh-thoughtdag/latest', { signal: AbortSignal.timeout(5000), headers: { accept: 'application/json' } })
+    const r = await fetch('https://registry.npmjs.org/' + PLUGIN_PACKAGE + '/latest', { signal: AbortSignal.timeout(5000), headers: { accept: 'application/json' } })
     if (r.ok) { const j = await r.json(); if (typeof j?.version === 'string') latestLookup.value = j.version }
   } catch { /* offline, or the registry is slow: keep what we had */ }
   return latestLookup.value
@@ -421,7 +422,7 @@ function contentOf(body) {
 // producer-owned source kind" before the Session adopts the event, so the
 // targeted turn dies and nothing is persisted, #69); only the v3→v4 migration
 // ever rewrote it. scripts/test-inject-source.mjs holds this line to that rule.
-const SOURCE = { kind: 'plugin:dsh-thoughtdag', plugin: 'dsh-thoughtdag' }
+const SOURCE = { kind: 'plugin:dsh-unified-canvas', plugin: 'dsh-unified-canvas' }
 
 // ── the other agents' session files on this machine ────────────────────
 
@@ -1320,8 +1321,8 @@ async function installWhyLayer(ctx, config) {
     why.setQuiet?.(true)
   } catch (error) {
     whyStatus.error = error instanceof Error ? error.message : String(error)
-    ctx.logger.warn('[dsh-thoughtdag] why layer not loaded: ' + whyStatus.error)
-    console.error('[dsh-thoughtdag] why layer not loaded: ' + whyStatus.error)
+    ctx.logger.warn('[dsh-unified-canvas] why layer not loaded: ' + whyStatus.error)
+    console.error('[dsh-unified-canvas] why layer not loaded: ' + whyStatus.error)
     return
   }
   whyStatus.loaded = true
@@ -1348,7 +1349,7 @@ async function installWhyLayer(ctx, config) {
         whyStatus.tools.push(name)
       } catch (error) {
         whyStatus.error = `${name}: ${error instanceof Error ? error.message : String(error)}`
-        console.error('[dsh-thoughtdag] tool not registered ' + whyStatus.error)
+        console.error('[dsh-unified-canvas] tool not registered ' + whyStatus.error)
       }
     }
     ctx.effect(() => ctx.commands.register({
@@ -1365,7 +1366,7 @@ async function installWhyLayer(ctx, config) {
     whyStatus.command = true
   }
   if (wantPrompt && wantTools) { ctx.effect(() => ctx.systemPrompt.section({ name: 'thoughtdag-why', order: 900, text: WHY_PROMPT }), 'thoughtdag: why prompt'); whyStatus.prompt = true }
-  ctx.logger.info('[dsh-thoughtdag] why layer: ' + (wantTools ? 'why_check why_file why_find why_recall, /why' : 'no tools') + (wantPrompt && wantTools ? ', prompt section' : ''))
+  ctx.logger.info('[dsh-unified-canvas] why layer: ' + (wantTools ? 'why_check why_file why_find why_recall, /why' : 'no tools') + (wantPrompt && wantTools ? ', prompt section' : ''))
 }
 
 export async function apply(ctx, config) {
@@ -1373,6 +1374,15 @@ export async function apply(ctx, config) {
     ? config.mountPrefix.replace(/\/+$/, '')
     : '/thoughtdag'
   const trustedHosts = new Set(['localhost', '127.0.0.1', ...[...(config?.trustedHosts ?? [])].map(h => String(h).trim().toLowerCase()).filter(Boolean)])
+
+  // The host page is rendered by the harness; the browser half runs later and
+  // needs the ONE runtime fact the build cannot know: where this profile
+  // mounts the canvas. A structured boot row hands it over without a request,
+  // the same way the harness advertises its directory backend.
+  const advertisement = Object.freeze({ mountPrefix: prefix, version: PLUGIN_VERSION, package: PLUGIN_PACKAGE })
+  ctx.on('webserver/index-inject', (table) => {
+    if (Array.isArray(table)) table.push({ kind: 'global', name: '__DSH_UNIFIED_CANVAS__', value: advertisement })
+  })
 
   // the interfaces the canvas registered (memory only: a restart forgets them, the canvas registers again at boot)
   let registeredProviders = []
@@ -1383,6 +1393,12 @@ export async function apply(ctx, config) {
       const url = new URL(req.url ?? '/', 'http://dsh.local')
       // full pathname is /<prefix>/api/<rest>; the register prefix strips /api
       const path = url.pathname.slice((prefix + '/api').length)
+      // The canvas's liveness probe. Deliberately local and cheap: no
+      // registry, no session walk. A failed request means the canvas can
+      // still lay out what it holds, but must not pretend a write will land.
+      if (path === '/health' && req.method === 'GET') {
+        return sendJson(res, 200, { ok: true, package: PLUGIN_PACKAGE, version: PLUGIN_VERSION, mountPrefix: prefix })
+      }
       // Durable sessions on disk — the archive ThoughtDAG's canvas imports.
       if (path === '/disksessions' && req.method === 'GET') {
         const dshHome = process.env.DSH_HOME || join(os.homedir(), '.dsh')
@@ -1757,7 +1773,7 @@ export async function apply(ctx, config) {
   ctx.effect(() => ctx.webServer.register({ kind: 'exact', path: prefix, handler: (_req, res) => { res.writeHead(302, { location: prefix + '/' }); res.end() } }), 'thoughtdag: redirect')
   ctx.effect(() => ctx.webServer.register({ kind: 'prefix', path: prefix + '/api', handler: api }), 'thoughtdag: api')
   ctx.effect(() => ctx.webServer.register({ kind: 'prefix', path: prefix, handler: staticHandler }), 'thoughtdag: static')
-  ctx.logger.info('[dsh-thoughtdag] ThoughtDAG mounted at ' + prefix + '/')
+  ctx.logger.info('[dsh-unified-canvas] ThoughtDAG mounted at ' + prefix + '/')
   installApprovalAnswerer(ctx)
   // the permission presets service is optional: hosts without it keep the canvas's 'ask'
   ctx.inject(['permissionPresets'], (pctx) => {

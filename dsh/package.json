@@ -1,7 +1,7 @@
 {
-  "name": "dsh-thoughtdag",
-  "version": "0.5.30",
-  "description": "ThoughtDAG for DeepSeek Harness: turn the current DSH session into an editable thought graph on an infinite canvas. Source, releases and issues: github.com/chenxiachan/thoughtdag",
+  "name": "dsh-unified-canvas",
+  "version": "0.6.0",
+  "description": "Unified canvas for DeepSeek Harness: turn a session into an editable thought graph on an infinite canvas.",
   "author": "Xia Chen",
   "repository": {
     "type": "git",
@@ -52,7 +52,9 @@
         "0.1.2-rc.1": "compatible",
         "0.1.5-rc.1": "compatible",
         "0.1.5-rc.2": "compatible",
-        "0.1.5-rc.3": "compatible"
+        "0.1.5-rc.3": "compatible",
+        "0.2.3-alpha.3": "compatible",
+        "0.2.3-alpha.4": "compatible"
       }
     }
   },

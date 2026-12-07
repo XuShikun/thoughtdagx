@@ -5,6 +5,7 @@ import { useStore } from '../store';
 import { effectiveRoles } from '../lib/role-templates';
 import { useUiStore } from '../lib/ui-store';
 import { useI18n, useT, fmt } from '../i18n';
+import { useHostWritable } from '../lib/host-status';
 
 // Perspectives dialog: N roles, ONE mechanism, two run policies.
 //   once   → each role answers the question once, blind to its siblings
@@ -28,6 +29,7 @@ export default function FanOutModal({
 }) {
   const fanOut = useStore((s) => s.fanOut);
   const t = useT();
+  const hostWritable = useHostWritable();
   const lang = useI18n((s) => s.lang);
   const [mode, setMode] = useState<'once' | 'follow'>('once');
   const [rounds, setRounds] = useState(1);
@@ -64,6 +66,7 @@ export default function FanOutModal({
   const roles = [...templateRoles, ...customRoles];
 
   const run = () => {
+    if (!hostWritable) return;
     if (!question.trim() || roles.length === 0) return;
     void fanOut(parentId, question.trim(), roles, { follow: mode === 'follow', rounds });
     onClose();
@@ -177,7 +180,7 @@ export default function FanOutModal({
           </button>
           <button
             onClick={run}
-            disabled={!question.trim() || roles.length === 0}
+            disabled={!hostWritable || !question.trim() || roles.length === 0}
             className={`text-xs text-white px-5 py-2 rounded-lg transition-colors disabled:opacity-30 ${
               mode === 'follow' ? 'bg-watch/90 hover:bg-watch' : 'bg-warm hover:bg-warm/90'
             }`}

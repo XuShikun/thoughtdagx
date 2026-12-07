@@ -33,7 +33,9 @@
     "test:harness-workspace": "node scripts/test-harness-workspace.mjs",
     "test:agent-launch": "node --test scripts/test-agent-launch.mjs",
     "test:claude-fork": "node scripts/test-claude-fork.mjs",
-    "desktop:why": "esbuild cli/src/lib.ts --bundle --platform=node --format=esm --target=node20 --define:import.meta.env={} --outfile=desktop/why.mjs --log-level=warning"
+    "desktop:why": "esbuild cli/src/lib.ts --bundle --platform=node --format=esm --target=node20 --define:import.meta.env={} --outfile=desktop/why.mjs --log-level=warning",
+    "test:plugin-mount": "node scripts/test-plugin-mount.mjs",
+    "dsh:smoke": "node dsh/scripts/smoke.mjs"
   },
   "dependencies": {
     "@ai-sdk/anthropic": "^4.0.8",

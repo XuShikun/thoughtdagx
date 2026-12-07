@@ -6,6 +6,7 @@ import { toolCallsIn } from '../../lib/tool-markup';
 import { isAgentModel } from '../../lib/agents/agent-runtime';
 import { HARNESS_AGENT_MODEL, isHarnessAgentModel } from '../../lib/atlas/dsh-bridge';
 import { isViewerMode } from '../../lib/viewer';
+import { useHostWritable } from '../../lib/host-status';
 import { useT } from '../../i18n';
 import type { ThoughtData } from '../../types';
 
@@ -15,6 +16,7 @@ import type { ThoughtData } from '../../types';
  *  the catalog has such an entry for the model that wrote the answer. */
 export function AgentRerunButton({ nodeId, data, size = 'sm' }: { nodeId: string; data: ThoughtData; size?: 'sm' | 'md' }) {
   const t = useT();
+  const hostWritable = useHostWritable();
   const models = useModels();
   const setNodeModel = useStore((s) => s.setNodeModel);
   const rerunNode = useStore((s) => s.rerunNode);
@@ -25,8 +27,9 @@ export function AgentRerunButton({ nodeId, data, size = 'sm' }: { nodeId: string
   if (!models?.models.some((m) => m.id === agent)) return null;
   return (
     <button
-      onClick={(e) => { e.stopPropagation(); setNodeModel(nodeId, agent); void rerunNode(nodeId, {}); }}
-      className={`rounded-full ${size === 'md' ? 'h-7 px-2.5 text-xs' : 'h-6 px-2 text-2xs'} inline-flex items-center gap-1 shrink-0 text-accent hover:bg-wash transition-colors`}
+      onClick={(e) => { e.stopPropagation(); if (!hostWritable) return; setNodeModel(nodeId, agent); void rerunNode(nodeId, {}); }}
+      disabled={!hostWritable}
+      className={`rounded-full ${size === 'md' ? 'h-7 px-2.5 text-xs' : 'h-6 px-2 text-2xs'} inline-flex items-center gap-1 shrink-0 text-accent hover:bg-wash transition-colors disabled:opacity-30 disabled:cursor-not-allowed`}
       title={t('node.agentRerunTitle')}
       data-agent-rerun
     >

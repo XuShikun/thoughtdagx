@@ -1,6 +1,10 @@
 // English dictionary — the source of truth for message keys.
 // Naming: area.name (landing.*, tutorial.*, panel.*, node.*, switcher.*, ...)
 export const en = {
+  // Harness host connectivity
+  'host.unreachableTitle': 'Host unreachable',
+  'host.unreachableBody': 'The canvas stays readable, but sending is disabled until the host answers again.',
+  'host.retry': 'Retry',
   // Landing
   'landing.tagline': 'Your thinking deserves a map. One rule: a wire is context',
   'landing.mechanism': 'Delete one edge. Get a different answer.',

@@ -15,6 +15,7 @@ import { usePlaqueClip } from '../lib/use-plaque-clip';
 import { countTokens } from '../utils';
 import { useT, fmt } from '../i18n';
 import { isViewerMode } from '../lib/viewer';
+import { useHostWritable } from '../lib/host-status';
 import { recallSourceLine } from '../lib/recall';
 
 // Content nodes: canvas material, not turns. A note (markdown), a file
@@ -31,6 +32,7 @@ const recordStep = () => useStore.getState().pushHistory();
 
 export default function ContentNode({ id, data, selected }: NodeProps<ThoughtNodeType>) {
   const t = useT();
+  const hostWritable = useHostWritable();
   const deleteNode = useStore((s) => s.deleteNode);
   const removeAttachment = useStore((s) => s.removeAttachment);
   const selectedNodeId = useStore((s) => s.selectedNodeId);
@@ -297,8 +299,9 @@ export default function ContentNode({ id, data, selected }: NodeProps<ThoughtNod
               )}
               {data.linkTitle?.startsWith('⚠') && data.linkUrl && (
                 <button
-                  onClick={(e) => { e.stopPropagation(); void fetchLinkIntoNode(id, data.linkUrl!); }}
-                  className="text-xs bg-wash hover:bg-line text-ink-muted px-3 py-1.5 rounded-lg transition-colors flex items-center gap-1.5"
+                  onClick={(e) => { e.stopPropagation(); if (hostWritable) void fetchLinkIntoNode(id, data.linkUrl!); }}
+                  disabled={!hostWritable}
+                  className="text-xs bg-wash hover:bg-line text-ink-muted px-3 py-1.5 rounded-lg transition-colors flex items-center gap-1.5 disabled:opacity-40 disabled:cursor-not-allowed"
                 >
                   <RefreshCw size={13} strokeWidth={1.75} /> {t('common.retry')}
                 </button>
@@ -344,9 +347,10 @@ export default function ContentNode({ id, data, selected }: NodeProps<ThoughtNod
                     </button>
                   ) : (
                     <button
-                      onClick={(e) => { e.stopPropagation(); void extractImage(id, att.id); }}
+                      onClick={(e) => { e.stopPropagation(); if (hostWritable) void extractImage(id, att.id); }}
+                      disabled={!hostWritable}
                       title={t('content.reExtractTitle')}
-                      className="absolute bottom-1.5 left-1.5 text-2xs bg-ink/60 hover:bg-ink/80 text-white px-2 py-0.5 rounded-full opacity-0 group-hover:opacity-100 transition-opacity flex items-center gap-1"
+                      className="absolute bottom-1.5 left-1.5 text-2xs bg-ink/60 hover:bg-ink/80 text-white px-2 py-0.5 rounded-full opacity-0 group-hover:opacity-100 transition-opacity flex items-center gap-1 disabled:cursor-not-allowed disabled:opacity-40"
                     >
                       <RefreshCw size={11} strokeWidth={1.75} /> {t('content.reExtract')}
                     </button>
@@ -376,8 +380,9 @@ export default function ContentNode({ id, data, selected }: NodeProps<ThoughtNod
                       <div className="flex items-center justify-between">
                         <span className="text-2xs text-ink-faint font-mono">{att.extractedBy}</span>
                         <button
-                          onClick={() => { setOpenExtract(null); void extractImage(id, att.id); }}
-                          className="text-2xs bg-wash hover:bg-line text-ink-muted px-2.5 py-1 rounded-lg transition-colors flex items-center gap-1"
+                          onClick={() => { if (!hostWritable) return; setOpenExtract(null); void extractImage(id, att.id); }}
+                          disabled={!hostWritable}
+                          className="text-2xs bg-wash hover:bg-line text-ink-muted px-2.5 py-1 rounded-lg transition-colors flex items-center gap-1 disabled:opacity-40 disabled:cursor-not-allowed"
                         >
                           <RefreshCw size={11} strokeWidth={1.75} /> {t('content.reExtractAgain')}
                         </button>

@@ -8,13 +8,13 @@ import { compareVersions } from '../whats-new';
 // toast the first time. Nothing updates by itself — the person runs the
 // harness's own command.
 const NOTIFIED_KEY = 'thoughtdag.pluginUpdateNotified';
-// `add dsh-thoughtdag@<version>` rewrites the profile's spec back to the
+// `add dsh-unified-canvas@<version>` rewrites the profile's spec back to the
 // registry, so it works for a profile that installed from a release file too
 // (`update` re-resolves the same file URL and never moves). The exact version
 // matters: pnpm 11 holds back versions published within the last day when it
 // resolves a tag like `latest`, but installs a named version at once.
 export function pluginUpdateCommand(latest?: string | null): string {
-  return `dsh plugin --profile web add dsh-thoughtdag@${latest || 'latest'}`;
+  return `dsh plugin --profile web add dsh-unified-canvas@${latest || 'latest'}`;
 }
 
 export async function bootPluginUpdateCheck(apiBase: string): Promise<void> {
@@ -30,7 +30,7 @@ export async function bootPluginUpdateCheck(apiBase: string): Promise<void> {
       try { localStorage.setItem(NOTIFIED_KEY, j.latest); } catch { /* ignore */ }
       // the host's word (td:view) may not have arrived this early: the same-origin parent document carries the mark itself
       const desktop = useUiStore.getState().harnessHost?.desktop ?? (() => { try { const root = window.parent?.document?.documentElement; return !!root && (root.dataset.platform !== undefined || root.hasAttribute('data-windows-titlebar')); } catch { return false; } })();
-      toast('info', fmt(t('plugin.updateAvailable'), { v: j.latest }) + (desktop ? ' ' + fmt(t('plugin.updateHintDesktop'), { pkg: `dsh-thoughtdag@${j.latest}` }) : ''), 12000);
+      toast('info', fmt(t('plugin.updateAvailable'), { v: j.latest }) + (desktop ? ' ' + fmt(t('plugin.updateHintDesktop'), { pkg: `dsh-unified-canvas@${j.latest}` }) : ''), 12000);
     }
   } catch { /* the host did not answer; nothing to say */ }
 }

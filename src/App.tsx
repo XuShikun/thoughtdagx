@@ -82,6 +82,7 @@ import ThinkingModelModal from './components/ui/ThinkingModelModal';
 import Tutorial from './components/Tutorial';
 import WhatsNewDialog from './components/ui/WhatsNewDialog';
 import LadderJobCard from './components/ui/LadderJobCard';
+import { HostStatusBanner } from './components/ui/HostStatusBanner';
 if (import.meta.env.DEV) void import('./lib/ladder-lab');
 import ReleaseNotesDialog from './components/ui/ReleaseNotesDialog';
 import AgentCwdChip from './components/ui/AgentCwdChip';
@@ -89,6 +90,7 @@ import AgentPermissionChip from './components/ui/AgentPermissionChip';
 import WaitingPill from './components/ui/WaitingPill';
 import { pluginUpdateCommand } from './lib/plugin-update';
 import { useT, t as ti, fmt, useI18n } from './i18n';
+import { useHostWritable } from './lib/host-status';
 import { isViewerMode, buildViewerLink } from './lib/viewer';
 import { useModels } from './lib/use-models';
 import { useZoomTier } from './lib/use-map-mode';
@@ -193,6 +195,7 @@ export default function App() {
   return (
     <>
       {hydrated && <Canvas />}
+      <HostStatusBanner />
       <Toaster />
       <LadderJobCard />
       <GlobalTooltip />
@@ -216,6 +219,7 @@ function Canvas() {
   const { nodes, edges, setNodes, setEdges, addQuestion, undo, redo, addCrossLink, setSelectedNodeId, setSelectedNodeIds, history, historyIndex, relayout } = useStore();
   const undoable = undoState({ nodes, edges, history, historyIndex });
   const t = useT();
+  const hostWritable = useHostWritable();
   const setTutorialOpen = useUiStore((s) => s.setTutorialOpen);
   const annotationsHidden = useUiStore((s) => s.annotationsHidden);
   const setAnnotationsHidden = useUiStore((s) => s.setAnnotationsHidden);
@@ -767,7 +771,7 @@ function Canvas() {
           // R: regenerate in place (same semantic as the UI button)
           if (e.key === 'r' || e.key === 'R') {
             e.preventDefault();
-            void useStore.getState().rerunNode(selectedNodeId, {});
+            if (hostWritable) void useStore.getState().rerunNode(selectedNodeId, {});
             return;
           }
           // Arrow keys: walk the DAG (structural edges only)
@@ -832,10 +836,10 @@ function Canvas() {
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [undo, redo, selectedNodeId, selectedNodeIds, setSelectedNodeId, setSelectedNodeIds, batchDelete, edges, deleteEdges, isParadigm, centerNode]);
+  }, [undo, redo, selectedNodeId, selectedNodeIds, setSelectedNodeId, setSelectedNodeIds, batchDelete, edges, deleteEdges, isParadigm, centerNode, hostWritable]);
 
   const handleSubmit = () => {
-    if (!inputValue.trim()) return;
+    if (!hostWritable || !inputValue.trim()) return;
     addQuestion(inputValue.trim(), {
       rolePrompt: rootRole.trim() || undefined,
       initialAttachments: pendingAttachments.length > 0 ? pendingAttachments : undefined,
@@ -1434,7 +1438,7 @@ function Canvas() {
                 />
                 <button
                   onClick={handleSubmit}
-                  disabled={!inputValue.trim() || pendingAttachments.some(a => a.isExtracting)}
+                  disabled={!hostWritable || !inputValue.trim() || pendingAttachments.some(a => a.isExtracting)}
                   className="bg-accent hover:bg-accent-strong disabled:opacity-30 disabled:cursor-not-allowed text-white text-sm px-5 py-2 rounded-xl transition-all"
                 >
                   {pendingAttachments.some(a => a.isExtracting) ? t('landing.extracting') : t('landing.send')}
@@ -1985,9 +1989,9 @@ function Canvas() {
               </button>
               {pluginUpdate && (
                 <button
-                  onClick={() => { setMoreOpen(false); const text = harnessDesktop ? `dsh-thoughtdag@${pluginUpdate.latest}` : pluginUpdateCommand(pluginUpdate.latest); void navigator.clipboard.writeText(text).then(() => toast('success', t(harnessDesktop ? 'plugin.updateCopiedDesktop' : 'plugin.updateCopied'))); }}
+                  onClick={() => { setMoreOpen(false); const text = harnessDesktop ? `dsh-unified-canvas@${pluginUpdate.latest}` : pluginUpdateCommand(pluginUpdate.latest); void navigator.clipboard.writeText(text).then(() => toast('success', t(harnessDesktop ? 'plugin.updateCopiedDesktop' : 'plugin.updateCopied'))); }}
                   className="w-full text-left px-3 py-2 text-xs text-accent hover:bg-wash transition-colors flex items-center gap-2.5"
-                  title={harnessDesktop ? fmt(t('plugin.updateHintDesktop'), { pkg: `dsh-thoughtdag@${pluginUpdate.latest}` }) : fmt(t('plugin.updateHint'), { cmd: pluginUpdateCommand(pluginUpdate.latest) })}
+                  title={harnessDesktop ? fmt(t('plugin.updateHintDesktop'), { pkg: `dsh-unified-canvas@${pluginUpdate.latest}` }) : fmt(t('plugin.updateHint'), { cmd: pluginUpdateCommand(pluginUpdate.latest) })}
                   data-plugin-update
                 >
                   <Download size={14} strokeWidth={1.75} className="shrink-0" /> {fmt(t('plugin.updateAvailable'), { v: pluginUpdate.latest })}
