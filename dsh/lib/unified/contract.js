@@ -14,6 +14,9 @@ export const CAPABILITIES = Object.freeze([
   'permissionSwitch',
   'leaseAdopt',
   'externalSessionDiscovery',
+  // The provider accepts a second send while a turn is running (it queues the
+  // turn) instead of answering `turn-in-progress` (#30).
+  'queueTurns',
 ])
 
 export const SESSION_ACTIONS = Object.freeze([

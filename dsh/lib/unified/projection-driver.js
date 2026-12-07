@@ -29,6 +29,9 @@ const LIFECYCLE_STATUS = new Set(['tombstone', 'unregistered', 'archived', 'conv
  * @param {() => string} [options.registryStatus] - 'ok' | 'unregistered'.
  * @param {(sessionId: string) => string|null} [options.leaseOf]
  * @param {(sessionId: string) => string|null} [options.linkOf]
+ * @param {(sessionId: string) => string|null} [options.runtimeOf] - the
+ *   lifecycle fact from the runtime manager; `released` stays off the snapshot
+ *   so a session that never started a turn looks blank, not released.
  */
 export function createProjectionDriver({
   host,
@@ -38,6 +41,7 @@ export function createProjectionDriver({
   registryStatus = () => 'ok',
   leaseOf = () => null,
   linkOf = () => null,
+  runtimeOf = () => null,
 } = {}) {
   if (!host) throw new TypeError('createProjectionDriver needs a host adapter')
 
@@ -83,6 +87,8 @@ export function createProjectionDriver({
 
     if (state && LIFECYCLE_STATUS.has(state)) projected.status = state
     if (registry === 'unregistered') projected.status = 'unregistered'
+    const runtime = runtimeOf(sessionId)
+    if (runtime && runtime !== 'released') projected.runtime = runtime
     return projected
   }
 

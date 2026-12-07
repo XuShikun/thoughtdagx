@@ -124,6 +124,15 @@ console.log('\nThe driver reads snapshots, lifecycle states and event pages');
   ok('a deleted session reads tombstone, not not-found', tomb.status === 'tombstone' && tomb.turns.length === 0, JSON.stringify(tomb));
   const unregistered = await makeDriver('unregistered').read('gone');
   ok('a set-aside registry reads unregistered', unregistered.status === 'unregistered', unregistered.status);
+
+  const runtimes = { s1: 'live', blank: 'released' };
+  const runtimeDriver = createProjectionDriver({
+    host,
+    stateOf: (id) => states[id] ?? null,
+    runtimeOf: (id) => runtimes[id] ?? null,
+  });
+  ok('read carries a live runtime fact onto the snapshot', (await runtimeDriver.read('s1')).runtime === 'live');
+  ok('a released runtime stays off the snapshot', (await runtimeDriver.read('blank')).runtime === undefined);
   let error = null;
   try { await driver.read('never-seen'); } catch (caught) { error = caught; }
   ok('an unknown session is not-found, not an empty frame', error?.code === 'not-found', String(error?.code));

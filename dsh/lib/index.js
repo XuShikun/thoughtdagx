@@ -79,7 +79,10 @@ import { createSessionQueue } from './unified/contract.js'
 import { createBlankSessionDriver } from './unified/blank-session.js'
 import { createDshBlankHost } from './unified/dsh-blank-host.js'
 import { createDshProjectionHost } from './unified/dsh-projection-host.js'
+import { createDshRuntimeFactory } from './unified/dsh-turn-host.js'
 import { createProjectionDriver } from './unified/projection-driver.js'
+import { createRuntimeManager, DEFAULT_CAPACITY, DEFAULT_IDLE_MS } from './unified/runtime-manager.js'
+import { createTurnDriver } from './unified/turn-driver.js'
 import { createStorageRegistry } from './unified/session-registry.js'
 import { createSourceLiveness } from './unified/source-liveness.js'
 
@@ -1414,9 +1417,36 @@ export async function apply(ctx, config) {
     serialize: claudeQueue,
     isCanvasCreated: (sessionId) => registry?.get?.(sessionId)?.canvasCreated === true,
   })
+  // The runtime lifecycle (#30, ADR 0011): lazily started, ten idle minutes,
+  // host cap four with LRU-idle eviction and queueing. The factory is the DSH
+  // adapter, so a cold session resumes through the harness; tests and hosts
+  // that supply `runtimeFactory` replace it. The sweep is a real timer in
+  // production and is disabled when a clock is injected.
+  const claudeRuntimes = createRuntimeManager({
+    factory: config?.runtimeFactory ?? createDshRuntimeFactory({ ctx, logger: ctx.logger }),
+    clock: config?.clock,
+    capacity: config?.runtimeCapacity ?? DEFAULT_CAPACITY,
+    idleMs: config?.runtimeIdleMs ?? DEFAULT_IDLE_MS,
+    autoSweep: config?.autoSweep ?? config?.clock === undefined,
+    logger: ctx.logger,
+  })
+  ctx.effect(() => () => {
+    void claudeRuntimes.releaseAll('shutdown')
+    claudeRuntimes.dispose()
+  })
+  // The write half (#30): one in-flight turn per session, the pending node id
+  // as the idempotency key, interrupt (never abort) on cancel, and release on
+  // frame/canvas teardown. It shares claudeQueue with the blank half.
+  const claudeTurns = createTurnDriver({
+    runtimes: claudeRuntimes,
+    provider: 'claude',
+    serialize: claudeQueue,
+    leaseOf: (sessionId) => registry?.get?.(sessionId)?.lease ?? null,
+  })
   // The read half (#29): the durable log projected into turn snapshots, plus
-  // live harness rows. One driver per provider is the merge of both halves;
-  // the blank methods stay authoritative for writes and capabilities.
+  // live harness rows. One driver per provider is the merge of all halves;
+  // the blank methods stay authoritative for writes and capabilities, and the
+  // runtime lifecycle fact rides on every read.
   const claudeProjection = createProjectionDriver({
     host: createDshProjectionHost({
       ctx,
@@ -1429,9 +1459,10 @@ export async function apply(ctx, config) {
     stateOf: (sessionId) => registry?.stateOf?.(sessionId) ?? null,
     registryStatus: () => registry?.status ?? 'ok',
     leaseOf: (sessionId) => registry?.get?.(sessionId)?.lease ?? null,
+    runtimeOf: (sessionId) => claudeRuntimes.stateOf(sessionId),
   })
   const drivers = config?.sessionDrivers ?? {
-    claude: { ...claudeProjection, ...claudeBlankDriver },
+    claude: { ...claudeProjection, ...claudeBlankDriver, ...claudeTurns },
   }
   // The shared writer detector (#27): import, divergence and the redo/repair
   // preflight all call this one instance. It reads the provider CLI's live

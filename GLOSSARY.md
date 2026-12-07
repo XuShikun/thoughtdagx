@@ -34,11 +34,15 @@ _Avoid_: compacted turn, summary turn
 
 **Session provider**:
 The canvas-facing contract that creates, reads, forks, and drives sessions; the host implements it over DSH.
-_Avoid_: adapter, runtime
+_Avoid_: adapter, client
 
 **Session driver**:
 The host-side contract that executes one provider's turns inside a DSH preset; the Claude driver runs the Agent SDK.
 _Avoid_: provider, backend
+
+**Runtime**:
+The live provider executor for one session: a resolved DSH agent or an SDK process. It starts on the first turn, is kept while a turn, approval or subagent is running, is released after ten idle minutes or on teardown, and is rebuilt with `resume` on the next turn. Live runtimes are bounded host-wide by a capacity.
+_Avoid_: process (a runtime may be an in-process agent), client, connection
 
 **Lease**:
 Whether this plugin may write to a session now (`owned`) or only observe it (`observed`); a locked import is `observed`.
@@ -53,7 +57,7 @@ The provider-native positions for one turn: the user-message uuid used by file r
 _Avoid_: checkpoint, cursor
 
 **Pending turn**:
-A turn whose question and staged context exist on the canvas but have not been sent to the session.
+A turn the composer has created before the session names it: its question and staged context are already on the canvas, and the node keeps its place when the host returns the turn id.
 _Avoid_: draft, composer state
 
 **Staged context**:

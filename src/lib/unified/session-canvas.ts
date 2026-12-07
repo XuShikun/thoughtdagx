@@ -13,17 +13,20 @@
 
 import type { NodeChange } from '@xyflow/react';
 import type {
+  RuntimeState,
   SessionProvider,
   SessionSnapshot,
   TurnSnapshot,
 } from './contract';
-import { SessionError } from './contract';
+import { SessionError, asSessionError } from './contract';
 import {
   FRAME_HEADER_HEIGHT,
   FRAME_MIN_WIDTH,
   FRAME_PADDING,
+  PENDING_TURN_PREFIX,
   SessionProjection,
   deriveFrameBounds,
+  isPendingTurn,
   type FrameProjection,
   type Rect,
   type TurnProjection,
@@ -49,6 +52,17 @@ import { reconfigureBlankFrame, type NewSessionDraft } from './new-session';
 export const SESSION_TURN_WIDTH = 420;
 export const SESSION_TURN_HEIGHT = 184;
 export const SESSION_TURN_GAP = 16;
+/** The footer that holds the composer; the frame reserves it below its turns. */
+export const SESSION_COMPOSER_HEIGHT = 72;
+
+const LIFECYCLE_STATUS = new Set<SessionSnapshot['status']>([
+  'tombstone',
+  'unregistered',
+  'unavailable',
+  'archived',
+  'converted',
+  'orphaned',
+]);
 
 const FRAME_LAYOUT = {
   padding: FRAME_PADDING,
@@ -76,12 +90,24 @@ export interface SessionFrameData {
   cwd?: string;
   title?: string;
   status: FrameProjection['status'];
+  runtime?: RuntimeState;
   collapsed: boolean;
   turnCount: number;
   summary: string;
   canConfigure: boolean;
+  /** A send is in flight from this canvas. */
+  sending: boolean;
+  /** Last send/cancel failure, shown inline until the next attempt. */
+  sendError?: string;
+  canSend: boolean;
+  /** The frame reserves and renders its composer. */
+  showComposer: boolean;
+  hasRunningTurn: boolean;
+  runningTurnId?: string;
   onToggleCollapse?: (sessionId: string) => void;
   onConfigure?: (sessionId: string) => void;
+  onSend?: (sessionId: string, question: string) => void;
+  onCancel?: (sessionId: string, turnId: string) => void;
 }
 
 export interface SessionTurnData {
@@ -157,6 +183,9 @@ export class SessionCanvas {
   private readonly selected = new Set<string>();
   /** Drag positions not yet committed to the document. */
   private readonly pendingPositions = new Map<string, CanvasPosition>();
+  /** sessionId -> the pending node a send is waiting on. */
+  private readonly sending = new Map<string, { pendingTurnId: string }>();
+  private readonly sendErrors = new Map<string, string>();
 
   constructor(options: SessionCanvasOptions) {
     this.canvasId = options.canvasId;
@@ -253,6 +282,13 @@ export class SessionCanvas {
     this.commitTimer = null;
     for (const stream of this.streams.values()) stream.stop();
     this.streams.clear();
+    // Closing the canvas releases every runtime immediately (ADR 0011). The
+    // DSH sessions stay; the next time this canvas opens, a send resumes them.
+    if (this.provider && typeof this.provider.releaseRuntime === 'function') {
+      for (const frame of this.projection.frames()) {
+        void Promise.resolve(this.provider.releaseRuntime(frame.sessionId)).catch(() => {});
+      }
+    }
     const release = this.releaseLock;
     this.releaseLock = null;
     void this.flush().finally(() => release?.());
@@ -294,13 +330,18 @@ export class SessionCanvas {
       const framePosition = layout.length > 0
         ? { x: bounds.x, y: bounds.y }
         : this.pendingPositions.get(frameRef.frameId) ?? frameRef.position;
+      const runningTurn = frame.turns.find((turn) => turn.status === 'running' || turn.status === 'pending');
+      const composer = !frame.collapsed && this.hasComposer(frame);
+      const height = frame.collapsed
+        ? FRAME_HEADER_HEIGHT
+        : Math.max(bounds.height, FRAME_HEADER_HEIGHT + FRAME_PADDING + (composer ? SESSION_COMPOSER_HEIGHT : 0));
       out.push({
         id: frameRef.frameId,
         type: 'thought',
         position: framePosition,
         style: {
           width: Math.max(bounds.width, FRAME_MIN_WIDTH),
-          height: frame.collapsed ? FRAME_HEADER_HEIGHT : bounds.height,
+          height,
         },
         data: {
           stepKind: 'session-frame',
@@ -310,12 +351,23 @@ export class SessionCanvas {
           cwd: frame.cwd,
           title: frame.title,
           status: frame.status,
+          runtime: frame.runtime,
           collapsed: frame.collapsed,
           turnCount: frame.turns.length,
           summary: sessionSummary(frame),
           canConfigure: this.canConfigure(frame.sessionId),
+          sending: this.sending.has(frame.sessionId),
+          sendError: this.sendErrors.get(frame.sessionId),
+          canSend: this.canSend(frame),
+          showComposer: composer,
+          hasRunningTurn: runningTurn !== undefined,
+          // The host can only interrupt a turn it has named; a pending node is
+          // still local optimism and must not become a cancel target.
+          runningTurnId: runningTurn?.status === 'running' ? runningTurn.turnId : undefined,
           onToggleCollapse: this.onToggleCollapse,
           onConfigure: this.onConfigure,
+          onSend: this.handleSend,
+          onCancel: this.handleCancel,
         },
         selected: this.selected.has(frameRef.frameId),
         draggable: true,
@@ -439,6 +491,128 @@ export class SessionCanvas {
       && frame.turns.length === 0
       && frame.capabilities.blankReconfigure === true,
     );
+  }
+
+  /** The provider can take a turn for this frame: it implements send and the
+   *  session is not in a lifecycle end state. */
+  private sendable(frame: FrameProjection): boolean {
+    return Boolean(
+      this.provider
+      && typeof this.provider.send === 'function'
+      && !LIFECYCLE_STATUS.has(frame.status),
+    );
+  }
+
+  /** Whether the frame can take a turn right now: the canvas must be the
+   *  writer and the session must be owned. The host still owns the
+   *  one-in-flight rule. */
+  canSend(frame: FrameProjection): boolean {
+    return this.sendable(frame) && this.writable && frame.lease === 'owned';
+  }
+
+  private hasComposer(frame: FrameProjection): boolean {
+    return this.sendable(frame);
+  }
+
+  private readonly handleSend = (sessionId: string, question: string): void => {
+    void this.sendTurn(sessionId, question);
+  };
+
+  private readonly handleCancel = (sessionId: string, turnId: string): void => {
+    void this.cancelTurn(sessionId, turnId);
+  };
+
+  /** Send one question. The canvas owns the optimistic pending node: it is
+   *  inserted immediately with a stable node id, then renamed to the host's
+   *  turn id once the send resolves, so the node the person is looking at is
+   *  the node the stream updates (#30). */
+  async sendTurn(sessionId: string, question: string): Promise<void> {
+    const text = question.trim();
+    const frame = this.projection.frame(sessionId);
+    if (!text || !this.provider || !frame) return;
+    if (this.sending.has(sessionId)) {
+      this.sendErrors.set(sessionId, 'turn-in-progress');
+      this.notify();
+      return;
+    }
+    if (!this.canSend(frame)) {
+      this.sendErrors.set(sessionId, frame.lease === 'owned' ? 'session-not-writable' : 'lease-conflict');
+      this.notify();
+      return;
+    }
+
+    const previousRuntime = frame.runtime;
+    // Only a cold or released session resumes; a live runtime serves the next
+    // turn without a spawn, so the frame must not flash "Resuming…".
+    const startingRuntime = previousRuntime === undefined || previousRuntime === 'released';
+    const pendingTurnId = `${PENDING_TURN_PREFIX}${uniqueId()}`;
+    const index = frame.turns.reduce((max, turn) => Math.max(max, turn.index), 0) + 1;
+    this.projection.addPendingTurn(sessionId, { turnId: pendingTurnId, index, question: text });
+    if (startingRuntime) this.projection.setRuntime(sessionId, 'starting');
+    this.sending.set(sessionId, { pendingTurnId });
+    this.sendErrors.delete(sessionId);
+    this.ensureTurnRefs(sessionId);
+    this.notify();
+
+    try {
+      const result = await this.provider.send(sessionId, {
+        question: text,
+        idempotencyKey: pendingTurnId,
+      });
+      this.projection.bindPendingTurn(sessionId, pendingTurnId, result.turnId);
+      this.projection.setRuntime(sessionId, 'live');
+      const ref = this.doc.turns.find(
+        (turn) => turn.sessionId === sessionId && turn.turnId === pendingTurnId,
+      );
+      if (ref) this.doc = upsertTurnRef(this.doc, { ...ref, turnId: result.turnId });
+      this.saveSoon();
+    } catch (error) {
+      this.projection.removePendingTurn(sessionId, pendingTurnId);
+      this.projection.setRuntime(sessionId, previousRuntime);
+      if (this.provider) this.doc = {
+        ...this.doc,
+        turns: this.doc.turns.filter(
+          (turn) => !(turn.sessionId === sessionId && turn.turnId === pendingTurnId),
+        ),
+      };
+      // The composer maps known codes to localized copy, so a refused send
+      // stores the code itself; anything else keeps the host's message.
+      const failure = asSessionError(error);
+      this.sendErrors.set(
+        sessionId,
+        failure.code === 'turn-in-progress' ? 'turn-in-progress' : failure.message,
+      );
+      this.saveSoon();
+    } finally {
+      this.sending.delete(sessionId);
+      this.notify();
+    }
+  }
+
+  async cancelTurn(sessionId: string, turnId: string): Promise<void> {
+    if (!this.provider || typeof this.provider.cancelTurn !== 'function') return;
+    // A pending node has no host turn to interrupt yet; the send owns it.
+    if (isPendingTurn(turnId)) return;
+    try {
+      await this.provider.cancelTurn(sessionId, turnId);
+      this.sendErrors.delete(sessionId);
+    } catch (error) {
+      this.sendErrors.set(sessionId, asSessionError(error).message);
+    }
+    this.notify();
+  }
+
+  /** Release the session's runtime immediately (frame/canvas teardown). The
+   *  DSH session and its log are untouched; the next send resumes it. */
+  async releaseRuntime(sessionId: string): Promise<void> {
+    if (!this.provider || typeof this.provider.releaseRuntime !== 'function') return;
+    try {
+      await this.provider.releaseRuntime(sessionId);
+      this.projection.setRuntime(sessionId, 'released');
+    } catch (error) {
+      this.sendErrors.set(sessionId, asSessionError(error).message);
+    }
+    this.notify();
   }
 
   // ---- React Flow changes -------------------------------------------------
@@ -759,7 +933,7 @@ function seedUnavailableTurns(
   if (snapshot.status === 'tombstone' || snapshot.status === 'unregistered') return snapshot;
   const known = new Set(snapshot.turns.map((turn) => turn.turnId));
   const extras: TurnSnapshot[] = doc.turns
-    .filter((turn) => turn.sessionId === sessionId && !known.has(turn.turnId))
+    .filter((turn) => turn.sessionId === sessionId && !known.has(turn.turnId) && !isPendingTurn(turn.turnId))
     .sort((left, right) => left.index - right.index)
     .map((turn) => ({
       turnId: turn.turnId,
@@ -771,6 +945,16 @@ function seedUnavailableTurns(
     ...snapshot,
     turns: [...snapshot.turns, ...extras].sort((left, right) => left.index - right.index),
   };
+}
+
+/** A unique pending-node suffix; Web Crypto where available, a counter-shaped
+ *  fallback for older webviews and node tests. */
+let pendingCounter = 0;
+function uniqueId(): string {
+  const crypto = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto;
+  if (typeof crypto?.randomUUID === 'function') return crypto.randomUUID();
+  pendingCounter++;
+  return `${Date.now().toString(36)}-${pendingCounter}`;
 }
 
 /** The collapsed frame's one line: its title, else the first question. */

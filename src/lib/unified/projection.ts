@@ -19,6 +19,7 @@ import type {
   CompactionRecord,
   Lease,
   Link,
+  RuntimeState,
   SessionCapabilities,
   SessionSnapshot,
   ToolRecord,
@@ -58,6 +59,8 @@ export interface FrameProjection {
   title?: string;
   cwd?: string;
   status: SessionSnapshot['status'];
+  /** Host runtime lifecycle; absent means no runtime has been started. */
+  runtime?: RuntimeState;
   lease: Lease;
   link: Link;
   /** Monotonic projection cursor: the last revision applied. */
@@ -66,6 +69,12 @@ export interface FrameProjection {
   collapsed: boolean;
   turns: TurnProjection[];
 }
+
+/** An optimistic turn the canvas created on send, before the host has named
+ *  the real turn. Its node id is kept when the send resolves (#30). */
+export const PENDING_TURN_PREFIX = 'pending-';
+
+export const isPendingTurn = (turnId: string): boolean => turnId.startsWith(PENDING_TURN_PREFIX);
 
 const byIndex = (left: TurnProjection, right: TurnProjection): number =>
   left.index - right.index || left.turnId.localeCompare(right.turnId);
@@ -101,6 +110,7 @@ export class SessionProjection {
       title: snapshot.title,
       cwd: snapshot.cwd,
       status: snapshot.status,
+      runtime: snapshot.runtime,
       lease: snapshot.lease,
       link: snapshot.link,
       cursor: snapshot.cursor,
@@ -117,6 +127,8 @@ export class SessionProjection {
     frame.capabilities = snapshot.capabilities ?? frame.capabilities;
     frame.cursor = Math.max(frame.cursor, snapshot.cursor);
     frame.status = snapshot.status;
+    // A read without a runtime fact means the host has no runtime for it.
+    frame.runtime = snapshot.runtime;
 
     if (snapshot.status === 'tombstone' || snapshot.status === 'unregistered') {
       this.bySession.set(snapshot.sessionId, frame);
@@ -131,9 +143,14 @@ export class SessionProjection {
       turns.push(projectSnapshotTurn(turn, previous.get(turn.turnId)));
     }
     // Reconcile: a turn the host no longer reports is a placeholder, not a
-    // deletion. Its last question/answer stays readable.
+    // deletion. Its last question/answer stays readable. A pending turn is
+    // canvas optimism, not a host fact, so it is not demoted.
     for (const turn of frame.turns) {
       if (seen.has(turn.turnId)) continue;
+      if (isPendingTurn(turn.turnId)) {
+        turns.push(turn);
+        continue;
+      }
       turns.push({
         ...turn,
         status: 'unavailable',
@@ -219,6 +236,59 @@ export class SessionProjection {
     }
 
     frame.turns.sort(byIndex);
+    return frame;
+  }
+
+  /** A send the canvas just made, before the host names its turn. The node is
+   *  rendered immediately with the question and a pending status. */
+  addPendingTurn(
+    sessionId: string,
+    input: { turnId: string; index: number; question: string },
+  ): FrameProjection | undefined {
+    const frame = this.bySession.get(sessionId);
+    if (!frame) return undefined;
+    frame.turns.push({
+      turnId: input.turnId,
+      index: input.index,
+      status: 'pending',
+      question: input.question,
+      tools: [],
+    });
+    frame.turns.sort(byIndex);
+    return frame;
+  }
+
+  /** The host named the turn: bind the optimistic node to it, reusing a real
+   *  turn that already arrived on the stream. The node id is the caller's
+   *  concern, so only the turn identity changes here. */
+  bindPendingTurn(sessionId: string, pendingTurnId: string, turnId: string): FrameProjection | undefined {
+    const frame = this.bySession.get(sessionId);
+    if (!frame) return undefined;
+    const pending = frame.turns.find((turn) => turn.turnId === pendingTurnId);
+    if (!pending) return frame;
+    const existing = frame.turns.find((turn) => turn.turnId === turnId && turn !== pending);
+    if (existing) {
+      if (!existing.question && pending.question) existing.question = pending.question;
+      frame.turns = frame.turns.filter((turn) => turn !== pending);
+    } else {
+      pending.turnId = turnId;
+      // The host's turn is authoritative as soon as it starts.
+      if (pending.status === 'pending') pending.status = 'running';
+    }
+    frame.turns.sort(byIndex);
+    return frame;
+  }
+
+  removePendingTurn(sessionId: string, turnId: string): FrameProjection | undefined {
+    const frame = this.bySession.get(sessionId);
+    if (!frame) return undefined;
+    frame.turns = frame.turns.filter((turn) => turn.turnId !== turnId);
+    return frame;
+  }
+
+  setRuntime(sessionId: string, runtime: RuntimeState | undefined): FrameProjection | undefined {
+    const frame = this.bySession.get(sessionId);
+    if (frame) frame.runtime = runtime;
     return frame;
   }
 

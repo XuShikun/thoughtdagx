@@ -50,7 +50,7 @@ try {
     RUNNERS, initialNewSessionState, updateNewSessionDraft, submitNewSession,
     createFrameForSession, reconfigureBlankFrame, cancelEmptyFrame,
     SessionCanvas, FRAME_MIN_WIDTH, SESSION_TURN_WIDTH, SESSION_TURN_HEIGHT,
-    SessionError,
+    SESSION_COMPOSER_HEIGHT, SessionError,
   } = mod;
 
   const snapshot = (over = {}) => ({
@@ -465,6 +465,146 @@ try {
     let error = null;
     try { await cancelEmptyFrame(refused, doc, createdId); } catch (e) { error = e; }
     ok('a refused cancel leaves the frame in place', error !== null && doc.frames.length === 1, error && error.code);
+  }
+
+  console.log('\nSend: the optimistic turn commits in place, cancel and release');
+  {
+    const sendStorage = memoryStorage();
+    await sendStorage.set(canvasDocumentKey('canvas-send'), {
+      schemaVersion: 1, canvasId: 'canvas-send',
+      frames: [{ frameId: 'frame-send', sessionId: 's1', position: { x: 0, y: 0 }, collapsed: false }],
+      turns: [],
+    });
+    const calls = { send: [], cancel: 0, release: [] };
+    let sendImpl = async () => ({ turnId: 'turn-7' });
+    let emitEvent = null;
+    const provider = {
+      provider: 'claude',
+      capabilities: () => ({ queueTurns: true }),
+      async read(sessionId) {
+        return {
+          sessionId, provider: 'claude', cwd: '/work', title: 'Send',
+          lease: 'owned', link: 'linked', status: 'idle', cursor: 10,
+          runtime: 'released', capabilities: { queueTurns: true }, turns: [],
+        };
+      },
+      // A driven stream: the test hands the canvas one event at a time, so
+      // the read/refresh cycle stays out of these assertions.
+      async *events() {
+        for (;;) yield await new Promise((resolve) => { emitEvent = resolve; });
+      },
+      send(sessionId, input) { calls.send.push({ sessionId, input }); return sendImpl(sessionId, input); },
+      async cancelTurn() { calls.cancel++; },
+      async releaseRuntime(sessionId) { calls.release.push(sessionId); },
+    };
+
+    const canvas = new SessionCanvas({ provider, storage: sendStorage, canvasId: 'canvas-send' });
+    await canvas.load();
+    const beforeSend = canvas.nodes();
+    const frame = beforeSend.find((node) => node.data.stepKind === 'session-frame');
+    ok('an idle owned frame shows the composer and reserves its footer',
+      frame.data.showComposer === true && frame.data.canSend === true
+      && frame.style.height === FRAME_HEADER_HEIGHT + FRAME_PADDING + SESSION_COMPOSER_HEIGHT,
+      JSON.stringify({ data: frame.data, height: frame.style.height }));
+    ok('the frame surfaces the host runtime fact', frame.data.runtime === 'released' && canvas.frameOf('s1').runtime === 'released', JSON.stringify(frame.data.runtime));
+
+    let resolveSend;
+    sendImpl = () => new Promise((resolve) => { resolveSend = resolve; });
+    const pending = canvas.sendTurn('s1', 'hello');
+    const during = canvas.nodes();
+    const pendingNode = during.find((node) => node.data.stepKind === 'session-turn');
+    const pendingId = pendingNode?.id;
+    ok('send inserts the turn immediately as pending, with its question',
+      pendingNode?.data.status === 'pending' && pendingNode.data.question === 'hello'
+      && pendingNode.data.index === 1,
+      JSON.stringify(pendingNode?.data));
+    ok('send starts the runtime and marks the frame as sending',
+      during.find((node) => node.data.stepKind === 'session-frame').data.runtime === 'starting'
+      && during.find((node) => node.data.stepKind === 'session-frame').data.sending === true,
+      JSON.stringify(during.find((node) => node.data.stepKind === 'session-frame').data));
+    const pendingFrame = during.find((node) => node.data.stepKind === 'session-frame').data;
+    ok('a pending turn offers no cancel target until the host names it',
+      pendingFrame.hasRunningTurn === true && pendingFrame.runningTurnId === undefined,
+      JSON.stringify({ hasRunningTurn: pendingFrame.hasRunningTurn, runningTurnId: pendingFrame.runningTurnId }));
+    ok('the host receives the question and a stable idempotency key',
+      calls.send.length === 1 && calls.send[0].sessionId === 's1'
+      && calls.send[0].input.question === 'hello'
+      && calls.send[0].input.idempotencyKey === pendingId?.slice('session-turn:s1:'.length),
+      JSON.stringify(calls.send));
+
+    resolveSend({ turnId: 'turn-7' });
+    await pending;
+    const after = canvas.nodes();
+    const boundNode = after.find((node) => node.data.stepKind === 'session-turn');
+    const afterFrame = after.find((node) => node.data.stepKind === 'session-frame');
+    ok('the pending node keeps its node id when the host names the turn',
+      boundNode.id === pendingId, JSON.stringify({ before: pendingId, after: boundNode.id }));
+    ok('the node now carries the host turn id and a running status',
+      boundNode.data.turnId === 'turn-7' && boundNode.data.status === 'running' && boundNode.data.question === 'hello',
+      JSON.stringify(boundNode.data));
+    ok('the frame turns live and stops sending', afterFrame.data.runtime === 'live' && afterFrame.data.sending === false, JSON.stringify(afterFrame.data));
+    ok('the running turn is the one the cancel button targets',
+      afterFrame.data.hasRunningTurn === true && afterFrame.data.runningTurnId === 'turn-7', JSON.stringify(afterFrame.data));
+
+    await canvas.persist();
+    const saved = await loadCanvasDocument(sendStorage, 'canvas-send');
+    ok('the document stores the real turn id under the same node id',
+      saved.turns.length === 1 && saved.turns[0].turnId === 'turn-7' && saved.turns[0].nodeId === pendingId,
+      JSON.stringify(saved.turns));
+
+    let resolveSecond;
+    sendImpl = () => new Promise((resolve) => { resolveSecond = resolve; });
+    const secondPending = canvas.sendTurn('s1', 'follow-up');
+    const secondFrame = canvas.nodes().find((node) => node.data.stepKind === 'session-frame').data;
+    ok('a send on an already-live runtime does not flash resuming',
+      secondFrame.runtime === 'live' && secondFrame.sending === true,
+      JSON.stringify({ runtime: secondFrame.runtime, sending: secondFrame.sending }));
+    resolveSecond({ turnId: 'turn-8' });
+    await secondPending;
+
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    emitEvent({ type: 'text', turnId: 'turn-7', delta: 'streamed', revision: 11 });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const streamed = canvas.nodes().find((node) => node.data.turnId === 'turn-7');
+    ok('streaming text updates the bound node under the same node id',
+      streamed.id === pendingId && streamed.data.transientText === 'streamed',
+      JSON.stringify({ id: streamed.id, text: streamed.data.transientText }));
+
+    emitEvent({ type: 'end', turnId: 'turn-7', outcome: 'completed', revision: 12 });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const ended = canvas.nodes();
+    const endedNode = ended.find((node) => node.data.turnId === 'turn-7');
+    ok('the turn end marks the same node completed and returns the frame to idle',
+      endedNode.data.status === 'completed'
+      && ended.find((node) => node.data.stepKind === 'session-frame').data.status === 'idle',
+      JSON.stringify({ turn: endedNode.data.status, frame: ended.find((node) => node.data.stepKind === 'session-frame').data.status }));
+
+    sendImpl = async () => { throw new SessionError('turn-in-progress', 'a turn is already running'); };
+    await canvas.sendTurn('s1', 'again');
+    const refusedNodes = canvas.nodes();
+    const refusedFrame = refusedNodes.find((node) => node.data.stepKind === 'session-frame');
+    ok('a refused send removes its pending node instead of leaving a ghost',
+      refusedNodes.filter((node) => node.data.stepKind === 'session-turn').length === 2,
+      JSON.stringify(refusedNodes.map((node) => node.data.turnId)));
+    ok('the first send did not restart the runtime for the second turn',
+      calls.send.length === 3 && calls.send[1].input.question === 'follow-up',
+      JSON.stringify(calls.send.map((call) => call.input.question)));
+    ok('a turn-in-progress refusal is exposed by code for the composer',
+      refusedFrame.data.sendError === 'turn-in-progress', JSON.stringify(refusedFrame.data.sendError));
+    ok('a refused send restores the previous runtime fact', refusedFrame.data.runtime === 'live', JSON.stringify(refusedFrame.data.runtime));
+
+    await canvas.cancelTurn('s1', 'turn-7');
+    ok('cancel reaches the host turn', calls.cancel === 1, String(calls.cancel));
+
+    await canvas.releaseRuntime('s1');
+    ok('an explicit release reaches the host and marks the frame released',
+      calls.release[0] === 's1' && canvas.frameOf('s1').runtime === 'released',
+      JSON.stringify({ release: calls.release, runtime: canvas.frameOf('s1').runtime }));
+
+    canvas.dispose();
+    ok('disposing the canvas releases every session runtime',
+      calls.release.length === 2 && calls.release.every((sessionId) => sessionId === 's1'),
+      JSON.stringify(calls.release));
   }
 } finally {
   rmSync(tmp, { recursive: true, force: true });

@@ -1,4 +1,5 @@
-import { ChevronDown, ChevronRight, Settings2, Terminal } from 'lucide-react';
+import { useState } from 'react';
+import { ChevronDown, ChevronRight, Send, Settings2, Square, Terminal } from 'lucide-react';
 import type { NodeProps } from '@xyflow/react';
 import type { ThoughtNode as ThoughtNodeType } from '../types';
 import type { SessionFrameData } from '../lib/unified/session-canvas';
@@ -35,8 +36,26 @@ function baseName(path: string): string {
 export default function SessionFrameNode({ data, selected }: NodeProps<ThoughtNodeType>) {
   const value = data as unknown as SessionFrameData;
   const t = useT();
+  const [draft, setDraft] = useState('');
   const collapsed = value.collapsed;
   const status = STATUS_VIEW[value.status];
+  const runtimeLabel = value.runtime === 'queued'
+    ? t('session.runtime.queued')
+    : value.runtime === 'starting'
+      ? t('session.runtime.resuming')
+      : null;
+  const canSubmit = value.canSend && !value.sending && !value.hasRunningTurn && draft.trim() !== '';
+  const sendErrorText = value.sendError === 'turn-in-progress'
+    ? t('session.runtime.busy')
+    : value.sendError === 'lease-conflict'
+      ? t('session.composer.leaseConflict')
+      : value.sendError;
+
+  const submit = () => {
+    if (!canSubmit) return;
+    value.onSend?.(value.sessionId, draft);
+    setDraft('');
+  };
 
   return (
     <div
@@ -66,6 +85,11 @@ export default function SessionFrameNode({ data, selected }: NodeProps<ThoughtNo
         <span className={`text-2xs px-1.5 py-0.5 rounded border shrink-0 ${status.tone}`}>
           {t(status.key)}
         </span>
+        {runtimeLabel && (
+          <span className="text-2xs px-1.5 py-0.5 rounded border border-line bg-wash text-ink-muted shrink-0">
+            {runtimeLabel}
+          </span>
+        )}
         <span className="flex-1" />
         {!isViewerMode && value.canConfigure && (
           <button
@@ -93,6 +117,66 @@ export default function SessionFrameNode({ data, selected }: NodeProps<ThoughtNo
       {!collapsed && value.status === 'tombstone' && (
         <div className="flex-1 flex items-start justify-center pt-4 text-xs text-ink-faint">
           {t('session.status.tombstoneHint')}
+        </div>
+      )}
+      {!collapsed && value.showComposer && (
+        <div className="mt-auto shrink-0 px-3 pb-2 nodrag">
+          {sendErrorText && (
+            <div className="mb-1 text-2xs text-red-600 dark:text-red-400 truncate" title={sendErrorText}>
+              {sendErrorText}
+            </div>
+          )}
+          {!value.canSend && (
+            <div className="mb-1 text-2xs text-ink-faint">
+              {t('session.composer.notWritable')}
+            </div>
+          )}
+          <div className="flex items-end gap-1.5 rounded-lg border border-line bg-card/95 p-1.5">
+            <textarea
+              rows={1}
+              value={draft}
+              onChange={(event) => setDraft(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter' && !event.shiftKey) {
+                  event.preventDefault();
+                  submit();
+                }
+              }}
+              placeholder={t('session.composer.placeholder')}
+              aria-label={t('session.composer.placeholder')}
+              disabled={!value.canSend || value.sending}
+              className="nodrag nowheel flex-1 min-w-0 resize-none bg-transparent px-1 py-0.5 text-xs text-ink placeholder:text-ink-faint focus:outline-none disabled:opacity-60"
+            />
+            {value.hasRunningTurn && value.runningTurnId ? (
+              <button
+                type="button"
+                className="nodrag shrink-0 h-6 px-2 rounded flex items-center gap-1 text-2xs text-red-600 hover:bg-red-500/10 transition-colors"
+                title={t('session.composer.cancel')}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  if (value.runningTurnId) value.onCancel?.(value.sessionId, value.runningTurnId);
+                }}
+              >
+                <Square size={11} strokeWidth={2.5} />
+                {t('session.composer.cancel')}
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="nodrag shrink-0 h-6 px-2 rounded flex items-center gap-1 text-2xs text-accent hover:bg-accent/10 transition-colors disabled:opacity-40 disabled:hover:bg-transparent"
+                title={t('session.composer.send')}
+                disabled={!canSubmit}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  submit();
+                }}
+              >
+                <Send size={11} strokeWidth={2.25} />
+                {t('session.composer.send')}
+              </button>
+            )}
+          </div>
+          <div className="mt-1 text-2xs text-ink-faint truncate">{t('session.composer.hint')}</div>
         </div>
       )}
     </div>

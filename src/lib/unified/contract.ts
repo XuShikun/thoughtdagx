@@ -24,6 +24,9 @@ export const CAPABILITIES = [
   'permissionSwitch',
   'leaseAdopt',
   'externalSessionDiscovery',
+  // The provider accepts a second send while a turn is running (it queues the
+  // turn) instead of answering `turn-in-progress` (#30).
+  'queueTurns',
 ] as const;
 
 export type Capability = (typeof CAPABILITIES)[number];
@@ -242,6 +245,10 @@ export interface TurnSnapshot {
   revision?: number;
 }
 
+/** The host-owned runtime lifecycle fact (ADR 0011). `starting` is what the
+ *  frame shows as resuming; `queued` is a session waiting for a host slot. */
+export type RuntimeState = 'starting' | 'queued' | 'live' | 'released';
+
 export interface SessionSnapshot {
   sessionId: string;
   provider: string;
@@ -250,6 +257,9 @@ export interface SessionSnapshot {
   lease: Lease;
   link: Link;
   status: 'blank' | 'idle' | 'running' | 'approval' | 'archived' | 'converted' | 'orphaned' | 'unregistered' | 'tombstone' | 'unavailable';
+  /** Present when a runtime exists or is being acquired; absent/released for
+   *  a session that has not started a turn yet. */
+  runtime?: RuntimeState;
   /** Monotonic projection cursor; pass it as `since` to resume events. */
   cursor: number;
   capabilities: SessionCapabilities;
