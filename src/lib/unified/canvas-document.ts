@@ -292,10 +292,6 @@ export async function saveCanvasDocument(
   return normalized;
 }
 
-export async function deleteCanvasDocument(storage: CanvasDocumentStorage, canvasId: string): Promise<void> {
-  await storage.del(canvasDocumentKey(canvasId));
-}
-
 /** The old thoughtdag keys, exposed so the UI can offer cleanup only when
  *  there is something to clean. */
 export async function legacyCanvasStorageKeys(storage: CanvasDocumentStorage): Promise<string[]> {

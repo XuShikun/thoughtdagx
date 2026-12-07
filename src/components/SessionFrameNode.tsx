@@ -11,32 +11,17 @@ import type { MessageKey } from '../i18n';
 // host facts (provider, cwd, run status). Collapsing keeps the header and one
 // summary line, and is persisted in the canvas document.
 
-const statusKey = (status: SessionFrameData['status']): MessageKey => {
-  switch (status) {
-    case 'blank': return 'session.status.blank';
-    case 'idle': return 'session.status.idle';
-    case 'running': return 'session.status.running';
-    case 'approval': return 'session.status.approval';
-    case 'tombstone': return 'session.status.tombstone';
-    case 'unregistered': return 'session.status.unregistered';
-    case 'unavailable': return 'session.status.unavailable';
-    case 'archived': return 'session.status.archived';
-    case 'converted': return 'session.status.converted';
-    case 'orphaned': return 'session.status.orphaned';
-  }
-};
-
-const statusTone = (status: SessionFrameData['status']): string => {
-  switch (status) {
-    case 'running': return 'bg-accent/10 text-accent border-accent/30';
-    case 'approval': return 'bg-amber-500/10 text-amber-600 border-amber-500/30';
-    case 'blank': return 'bg-wash text-ink-muted border-line';
-    case 'tombstone':
-    case 'unregistered':
-    case 'orphaned':
-    case 'unavailable': return 'bg-red-500/10 text-red-600 border-red-500/30';
-    default: return 'bg-emerald-500/10 text-emerald-700 border-emerald-500/30';
-  }
+const STATUS_VIEW: Record<SessionFrameData['status'], { key: MessageKey; tone: string }> = {
+  blank: { key: 'session.status.blank', tone: 'bg-wash text-ink-muted border-line' },
+  idle: { key: 'session.status.idle', tone: 'bg-emerald-500/10 text-emerald-700 border-emerald-500/30' },
+  running: { key: 'session.status.running', tone: 'bg-accent/10 text-accent border-accent/30' },
+  approval: { key: 'session.status.approval', tone: 'bg-amber-500/10 text-amber-600 border-amber-500/30' },
+  tombstone: { key: 'session.status.tombstone', tone: 'bg-red-500/10 text-red-600 border-red-500/30' },
+  unregistered: { key: 'session.status.unregistered', tone: 'bg-red-500/10 text-red-600 border-red-500/30' },
+  unavailable: { key: 'session.status.unavailable', tone: 'bg-red-500/10 text-red-600 border-red-500/30' },
+  archived: { key: 'session.status.archived', tone: 'bg-emerald-500/10 text-emerald-700 border-emerald-500/30' },
+  converted: { key: 'session.status.converted', tone: 'bg-emerald-500/10 text-emerald-700 border-emerald-500/30' },
+  orphaned: { key: 'session.status.orphaned', tone: 'bg-red-500/10 text-red-600 border-red-500/30' },
 };
 
 const runnerLabel = (provider: string): string =>
@@ -51,6 +36,7 @@ export default function SessionFrameNode({ data, selected }: NodeProps<ThoughtNo
   const value = data as unknown as SessionFrameData;
   const t = useT();
   const collapsed = value.collapsed;
+  const status = STATUS_VIEW[value.status];
 
   return (
     <div
@@ -77,8 +63,8 @@ export default function SessionFrameNode({ data, selected }: NodeProps<ThoughtNo
             {baseName(value.cwd)}
           </span>
         )}
-        <span className={`text-2xs px-1.5 py-0.5 rounded border shrink-0 ${statusTone(value.status)}`}>
-          {t(statusKey(value.status))}
+        <span className={`text-2xs px-1.5 py-0.5 rounded border shrink-0 ${status.tone}`}>
+          {t(status.key)}
         </span>
         <span className="flex-1" />
         {!isViewerMode && value.canConfigure && (

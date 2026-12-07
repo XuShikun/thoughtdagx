@@ -50,6 +50,17 @@ export const SESSION_TURN_WIDTH = 420;
 export const SESSION_TURN_HEIGHT = 184;
 export const SESSION_TURN_GAP = 16;
 
+const FRAME_LAYOUT = {
+  padding: FRAME_PADDING,
+  headerHeight: FRAME_HEADER_HEIGHT,
+  minWidth: FRAME_MIN_WIDTH,
+} as const;
+const TURN_STRIDE = SESSION_TURN_HEIGHT + SESSION_TURN_GAP;
+
+/** The position of a turn directly below `position`. */
+const turnBelow = (position: CanvasPosition): CanvasPosition =>
+  ({ x: position.x, y: position.y + TURN_STRIDE });
+
 export interface SessionToolView {
   id: string;
   name: string;
@@ -123,10 +134,6 @@ export function frameNodeId(sessionId: string): string {
   return `session-frame:${sessionId}`;
 }
 
-export function turnNodeId(turn: CanvasTurnRef): string {
-  return turn.nodeId;
-}
-
 export class SessionCanvas {
   readonly canvasId: string;
   private readonly provider: SessionProvider | null;
@@ -148,7 +155,8 @@ export class SessionCanvas {
   private commitTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly streams = new Map<string, { stop: () => void }>();
   private readonly selected = new Set<string>();
-  private readonly live = new Map<string, CanvasPosition>();
+  /** Drag positions not yet committed to the document. */
+  private readonly pendingPositions = new Map<string, CanvasPosition>();
 
   constructor(options: SessionCanvasOptions) {
     this.canvasId = options.canvasId;
@@ -280,14 +288,12 @@ export class SessionCanvas {
       if (!frameRef) continue;
       const layout = this.turnLayout(frame, frameRef);
       const bounds = deriveFrameBounds(layout.map((entry) => this.rectOf(entry)), {
-        padding: FRAME_PADDING,
-        headerHeight: FRAME_HEADER_HEIGHT,
-        minWidth: FRAME_MIN_WIDTH,
+        ...FRAME_LAYOUT,
         collapsed: frame.collapsed,
       });
       const framePosition = layout.length > 0
         ? { x: bounds.x, y: bounds.y }
-        : this.live.get(frameRef.frameId) ?? frameRef.position;
+        : this.pendingPositions.get(frameRef.frameId) ?? frameRef.position;
       out.push({
         id: frameRef.frameId,
         type: 'thought',
@@ -345,29 +351,6 @@ export class SessionCanvas {
       }
     }
     return out;
-  }
-
-  /** Frame bounds in flow coordinates, for a "fit" action. */
-  boundsOf(sessionId: string): Rect | null {
-    const frame = this.projection.frame(sessionId);
-    const frameRef = this.doc.frames.find((candidate) => candidate.sessionId === sessionId);
-    if (!frame || !frameRef) return null;
-    const layout = this.turnLayout(frame, frameRef);
-    if (layout.length === 0) {
-      const position = frameRef.position;
-      return {
-        x: position.x,
-        y: position.y,
-        width: FRAME_MIN_WIDTH,
-        height: FRAME_HEADER_HEIGHT + FRAME_PADDING,
-      };
-    }
-    return deriveFrameBounds(layout.map((entry) => this.rectOf(entry)), {
-      padding: FRAME_PADDING,
-      headerHeight: FRAME_HEADER_HEIGHT,
-      minWidth: FRAME_MIN_WIDTH,
-      collapsed: frame.collapsed,
-    });
   }
 
   // ---- lifecycle actions --------------------------------------------------
@@ -479,7 +462,7 @@ export class SessionCanvas {
         changed = true;
         continue;
       }
-      this.live.set(change.id, { x: change.position.x, y: change.position.y });
+      this.pendingPositions.set(change.id, { x: change.position.x, y: change.position.y });
       changed = true;
     }
     if (changed) {
@@ -504,15 +487,15 @@ export class SessionCanvas {
     for (const frameRef of this.doc.frames) {
       const turns = this.doc.turns.filter((turn) => turn.frameId === frameRef.frameId);
       if (turns.length === 0) {
-        const live = this.live.get(frameRef.frameId);
-        if (live) this.doc = moveFrame(this.doc, frameRef.sessionId, live);
+        const pending = this.pendingPositions.get(frameRef.frameId);
+        if (pending) this.doc = moveFrame(this.doc, frameRef.sessionId, pending);
       }
     }
     for (const turn of this.doc.turns) {
-      const live = this.live.get(turn.nodeId);
-      if (live) this.doc = upsertTurnRef(this.doc, { ...turn, position: live });
+      const pending = this.pendingPositions.get(turn.nodeId);
+      if (pending) this.doc = upsertTurnRef(this.doc, { ...turn, position: pending });
     }
-    this.live.clear();
+    this.pendingPositions.clear();
     this.saveSoon();
     this.notify();
   }
@@ -523,21 +506,19 @@ export class SessionCanvas {
     const frame = this.projection.frame(frameRef.sessionId);
     const turns = this.doc.turns.filter((turn) => turn.frameId === frameRef.frameId);
     if (!frame || turns.length === 0) {
-      this.live.set(frameRef.frameId, { x: next.x, y: next.y });
+      this.pendingPositions.set(frameRef.frameId, { x: next.x, y: next.y });
       return;
     }
     const layout = this.turnLayout(frame, frameRef);
     const current = deriveFrameBounds(layout.map((entry) => this.rectOf(entry)), {
-      padding: FRAME_PADDING,
-      headerHeight: FRAME_HEADER_HEIGHT,
-      minWidth: FRAME_MIN_WIDTH,
+      ...FRAME_LAYOUT,
       collapsed: frame.collapsed,
     });
     const dx = next.x - current.x;
     const dy = next.y - current.y;
     for (const turn of turns) {
       const position = this.positionOf(turn, frame, frameRef);
-      this.live.set(turn.nodeId, { x: position.x + dx, y: position.y + dy });
+      this.pendingPositions.set(turn.nodeId, { x: position.x + dx, y: position.y + dy });
     }
   }
 
@@ -560,8 +541,8 @@ export class SessionCanvas {
   }
 
   private positionOf(turn: CanvasTurnRef, frame: FrameProjection, frameRef: CanvasFrameRef): CanvasPosition {
-    const live = this.live.get(turn.nodeId);
-    if (live) return live;
+    const pending = this.pendingPositions.get(turn.nodeId);
+    if (pending) return pending;
     if (turn.position) return turn.position;
     const ordered = this.doc.turns
       .filter((candidate) => candidate.sessionId === turn.sessionId)
@@ -569,8 +550,7 @@ export class SessionCanvas {
     const order = ordered.findIndex((candidate) => candidate.nodeId === turn.nodeId);
     const previous = order > 0 ? ordered[order - 1] : null;
     if (previous) {
-      const position = this.positionOf(previous, frame, frameRef);
-      return { x: position.x, y: position.y + SESSION_TURN_HEIGHT + SESSION_TURN_GAP };
+      return turnBelow(this.positionOf(previous, frame, frameRef));
     }
     return {
       x: frameRef.position.x + FRAME_PADDING,
@@ -674,14 +654,10 @@ export class SessionCanvas {
       const layout = this.turnLayout(frame, frameRef);
       const last = layout[layout.length - 1];
       const bounds = layout.length > 0
-        ? deriveFrameBounds(layout.map((entry) => this.rectOf(entry)), {
-          padding: FRAME_PADDING,
-          headerHeight: FRAME_HEADER_HEIGHT,
-          minWidth: FRAME_MIN_WIDTH,
-        })
+        ? deriveFrameBounds(layout.map((entry) => this.rectOf(entry)), FRAME_LAYOUT)
         : null;
       const position: CanvasPosition = last
-        ? { x: last.position.x, y: last.position.y + SESSION_TURN_HEIGHT + SESSION_TURN_GAP }
+        ? turnBelow(last.position)
         : {
           x: (bounds?.x ?? frameRef.position.x) + FRAME_PADDING,
           y: (bounds?.y ?? frameRef.position.y) + FRAME_HEADER_HEIGHT + FRAME_PADDING,

@@ -13,7 +13,7 @@
 import { asSessionError, SessionError } from './contract';
 import type { BlankReconfigureInput, BlankReconfigureResult, NewSessionInput, SessionProvider } from './contract';
 import { addFrame, rebindSession, removeSession } from './canvas-document';
-import type { CanvasDocument, CanvasPosition } from './canvas-document';
+import type { CanvasDocument, CanvasFrameInput } from './canvas-document';
 
 export interface RunnerOption {
   id: string;
@@ -174,22 +174,10 @@ export async function submitNewSession(
   }
 }
 
-export interface FrameForSessionInput {
-  frameId: string;
-  sessionId: string;
-  position: CanvasPosition;
-  collapsed?: boolean;
-}
-
 /** Confirm puts exactly one frame on the canvas. Session facts are not passed
  *  into the document: the projection fills them from the host. */
-export function createFrameForSession(doc: CanvasDocument, input: FrameForSessionInput): CanvasDocument {
-  return addFrame(doc, {
-    frameId: input.frameId,
-    sessionId: input.sessionId,
-    position: input.position,
-    collapsed: input.collapsed,
-  });
+export function createFrameForSession(doc: CanvasDocument, input: CanvasFrameInput): CanvasDocument {
+  return addFrame(doc, input);
 }
 
 export interface ReconfigureFrameResult {

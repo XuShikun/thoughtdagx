@@ -85,6 +85,22 @@ function resultFailed(data) {
   ))
 }
 
+/** One tool record, whether opened by a call or a nested dispatch. */
+function newTool(callId, name, input) {
+  const tool = { id: callId, name: textOr(name, 'tool'), status: 'running' }
+  if (input !== undefined) tool.input = input
+  return tool
+}
+
+/** Finish a tool in place: result status, error marker and payload. */
+function finishTool(tool, failed, result, input) {
+  tool.status = failed ? 'failed' : 'completed'
+  if (failed) tool.isError = true
+  if (input !== undefined) tool.input = input
+  if (result) tool.result = result
+  return tool
+}
+
 function parseArguments(argumentsJson) {
   if (typeof argumentsJson !== 'string' || argumentsJson === '') return undefined
   try { return JSON.parse(argumentsJson) } catch { return undefined }
@@ -200,13 +216,7 @@ export function projectDshEvents(events, facts = {}) {
         const turn = index === null ? null : ensureTurn(index)
         const callId = data.callId
         if (!turn || typeof callId !== 'string') break
-        const tool = {
-          id: callId,
-          name: textOr(data.name, 'tool'),
-          status: 'running',
-        }
-        const input = parseArguments(data.arguments)
-        if (input !== undefined) tool.input = input
+        const tool = newTool(callId, data.name, parseArguments(data.arguments))
         turn.tools.push(tool)
         tools.set(callId, tool)
         break
@@ -216,10 +226,7 @@ export function projectDshEvents(events, facts = {}) {
         const callId = data.message?.source?.callId ?? data.callId
         const tool = typeof callId === 'string' ? tools.get(callId) : undefined
         if (!tool) break
-        tool.status = resultFailed(data) ? 'failed' : 'completed'
-        if (tool.status === 'failed') tool.isError = true
-        const result = partsText(data.message?.content)
-        if (result) tool.result = result
+        finishTool(tool, resultFailed(data), partsText(data.message?.content))
         break
       }
 
@@ -230,15 +237,11 @@ export function projectDshEvents(events, facts = {}) {
         if (!turn || typeof data.subCallId !== 'string') break
         let tool = tools.get(data.subCallId)
         if (!tool) {
-          tool = { id: data.subCallId, name: textOr(data.name, 'tool'), status: 'running' }
+          tool = newTool(data.subCallId, data.name, data.arguments)
           turn.tools.push(tool)
           tools.set(data.subCallId, tool)
         }
-        tool.status = data.isError === true ? 'failed' : 'completed'
-        if (data.isError === true) tool.isError = true
-        if (data.arguments !== undefined) tool.input = data.arguments
-        const result = partsText(data.content)
-        if (result) tool.result = result
+        finishTool(tool, data.isError === true, partsText(data.content), data.arguments)
         break
       }
 
@@ -248,8 +251,7 @@ export function projectDshEvents(events, facts = {}) {
         const turn = index === null ? null : ensureTurn(index)
         if (!turn || typeof data.subCallId !== 'string') break
         if (tools.has(data.subCallId)) break
-        const tool = { id: data.subCallId, name: textOr(data.name, 'tool'), status: 'running' }
-        if (data.arguments !== undefined) tool.input = data.arguments
+        const tool = newTool(data.subCallId, data.name, data.arguments)
         turn.tools.push(tool)
         tools.set(data.subCallId, tool)
         break
@@ -372,9 +374,7 @@ export class DshEventNormalizer {
       case 'tool/call': {
         const index = numberOr(data.turn, this.currentTurn)
         if (index === null || typeof data.callId !== 'string') return []
-        const call = { id: data.callId, name: textOr(data.name, 'tool'), status: 'running' }
-        const input = parseArguments(data.arguments)
-        if (input !== undefined) call.input = input
+        const call = newTool(data.callId, data.name, parseArguments(data.arguments))
         this.tools.set(data.callId, call)
         return [withRevision({ type: 'tool', turnId: turnIdOf(index), call })]
       }
@@ -384,15 +384,11 @@ export class DshEventNormalizer {
         const callId = data.message?.source?.callId ?? data.callId
         if (index === null || typeof callId !== 'string') return []
         const known = this.tools.get(callId)
-        const failed = resultFailed(data)
-        const call = {
-          id: callId,
-          name: textOr(known?.name, 'tool'),
-          status: failed ? 'failed' : 'completed',
-        }
-        if (failed) call.isError = true
-        const result = partsText(data.message?.content)
-        if (result) call.result = result
+        const call = finishTool(
+          newTool(callId, known?.name, undefined),
+          resultFailed(data),
+          partsText(data.message?.content),
+        )
         this.tools.set(callId, call)
         return [withRevision({ type: 'tool', turnId: turnIdOf(index), call })]
       }
@@ -401,16 +397,11 @@ export class DshEventNormalizer {
       case 'tool/ptc-dispatch': {
         const index = numberOr(data.turn, this.currentTurn)
         if (index === null || typeof data.subCallId !== 'string') return []
-        const failed = data.isError === true
-        const call = {
-          id: data.subCallId,
-          name: textOr(data.name, 'tool'),
-          status: failed ? 'failed' : 'completed',
-        }
-        if (failed) call.isError = true
-        if (data.arguments !== undefined) call.input = data.arguments
-        const result = partsText(data.content)
-        if (result) call.result = result
+        const call = finishTool(
+          newTool(data.subCallId, data.name, data.arguments),
+          data.isError === true,
+          partsText(data.content),
+        )
         this.tools.set(data.subCallId, call)
         return [withRevision({ type: 'tool', turnId: turnIdOf(index), call })]
       }
@@ -419,8 +410,7 @@ export class DshEventNormalizer {
       case 'tool/ptc-dispatch-start': {
         const index = numberOr(data.turn, this.currentTurn)
         if (index === null || typeof data.subCallId !== 'string') return []
-        const call = { id: data.subCallId, name: textOr(data.name, 'tool'), status: 'running' }
-        if (data.arguments !== undefined) call.input = data.arguments
+        const call = newTool(data.subCallId, data.name, data.arguments)
         this.tools.set(data.subCallId, call)
         return [withRevision({ type: 'tool', turnId: turnIdOf(index), call })]
       }
