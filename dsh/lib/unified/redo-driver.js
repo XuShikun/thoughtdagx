@@ -27,6 +27,12 @@ import { cutSeqOf } from './fork-driver.js'
 
 const keepTask = (_sessionId, task) => task()
 
+/** The lifecycle statuses the canvas renders without write actions (#38). A
+ *  direct bridge call must see the same refusal the client's gate enforces. */
+const NON_LIVE_STATUS = new Set([
+  'tombstone', 'unregistered', 'unavailable', 'archived', 'converted', 'orphaned',
+])
+
 /** `turn-12` → 12, or null when the id is not a DSH turn id. */
 function turnNumberOf(turnId) {
   if (typeof turnId !== 'string') return null
@@ -138,6 +144,32 @@ export function createRedoDriver({
     ) ?? null
   }
 
+  /** The non-live fact for a session, from the projection, the registry state
+   *  or the record's own flags — whichever knows it (#38). */
+  function lifecycleOf(sessionId, facts) {
+    if (typeof facts?.status === 'string' && NON_LIVE_STATUS.has(facts.status)) return facts.status
+    const state = typeof registry?.stateOf === 'function' ? registry.stateOf(sessionId) : null
+    if (state && NON_LIVE_STATUS.has(state)) return state
+    const record = registry && typeof registry.get === 'function' ? registry.get(sessionId) : null
+    if (record?.converted) return 'converted'
+    if (record?.tombstone) return 'tombstone'
+    if (record?.orphaned) return 'orphaned'
+    return null
+  }
+
+  /** Converted, tombstoned, orphaned, archived or a set-aside registry: no
+   *  live conversation to fork or rewind. Both file actions refuse before any
+   *  write, so the bridge cannot be used to bypass the canvas gate. */
+  function assertLive(sessionId, facts) {
+    const lifecycle = lifecycleOf(sessionId, facts)
+    if (!lifecycle) return
+    throw new SessionError('invalid-state', `session ${sessionId} is no longer a live conversation`, {
+      reason: 'not-live',
+      sessionId,
+      lifecycle,
+    })
+  }
+
   /**
    * The ordered preflight. `preview` keeps the writer check advisory (ADR
    * 0004: a preview is always allowed) and never forks; every other caller
@@ -149,6 +181,7 @@ export function createRedoDriver({
     if (lease !== 'owned') {
       throw new SessionError('lease-conflict', `session ${sessionId} is ${lease}`, { sessionId, lease })
     }
+    assertLive(sessionId, facts)
 
     const events = await readEvents(sessionId)
     if (events === null) {
@@ -269,15 +302,8 @@ export function createRedoDriver({
     if (lease !== 'owned') {
       throw new SessionError('lease-conflict', `session ${sessionId} is ${lease}`, { sessionId, lease })
     }
+    assertLive(sessionId, facts)
     const record = registry && typeof registry.get === 'function' ? registry.get(sessionId) : null
-    const lifecycle = record?.converted ? 'converted' : record?.tombstone ? 'tombstone' : record?.orphaned ? 'orphaned' : null
-    if (lifecycle) {
-      throw new SessionError('invalid-state', `session ${sessionId} is no longer a live conversation`, {
-        reason: 'not-live',
-        sessionId,
-        lifecycle,
-      })
-    }
 
     const events = await readEvents(sessionId)
     if (events === null) {

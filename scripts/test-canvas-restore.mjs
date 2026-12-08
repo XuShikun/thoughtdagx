@@ -292,6 +292,25 @@ try {
       error && `${error.code}: ${JSON.stringify(error.detail)}`);
     ok('the converted session never reached the primitive',
       converted.rewind.calls.length === 0, JSON.stringify(converted.rewind.calls));
+
+    const archived = await makeWorld({ facts: { status: 'archived' } });
+    error = await errorOf(archived.driver.previewRewind('source', 'turn-2'));
+    ok('an archived session is not-live even on a direct route call',
+      error?.code === 'invalid-state' && error?.detail?.reason === 'not-live'
+      && error?.detail?.lifecycle === 'archived',
+      error && `${error.code}: ${JSON.stringify(error.detail)}`);
+    ok('the archived session never reached the primitive',
+      archived.rewind.calls.length === 0, JSON.stringify(archived.rewind.calls));
+
+    const unregistered = await makeWorld();
+    unregistered.registry.stateOf = () => 'unregistered';
+    error = await errorOf(unregistered.driver.applyRewind('source', 'turn-2', { token: 'restore-x' }));
+    ok('a set-aside registry refuses the restore as not-live',
+      error?.code === 'invalid-state' && error?.detail?.reason === 'not-live'
+      && error?.detail?.lifecycle === 'unregistered',
+      error && `${error.code}: ${JSON.stringify(error.detail)}`);
+    ok('the unregistered restore never reached the primitive',
+      unregistered.rewind.calls.length === 0, JSON.stringify(unregistered.rewind.calls));
   }
 
   console.log('\nThe dry-run is binding: a missing or stale token never reaches the primitive');

@@ -1655,7 +1655,7 @@ export const en = {
   'session.redo.reload': 'Try again',
   'session.redo.keep': 'Keep the current files',
   'session.redo.retry': 'Retry the file rewind',
-  'session.redo.staleBanner': 'A redo restored files from turn {n}. This conversation may no longer match its files.',
+  'session.redo.staleBanner': 'Files from turn {n} were restored. This conversation may no longer match its files.',
   'session.redo.staleUnbind': 'Unbind',
   'session.redo.partialBanner': 'A redo of turn {n} left files unrestored.',
   'session.redo.gateBanner': 'This session came from a redo that did not restore every file. Keep the current files or retry the rewind before continuing.',

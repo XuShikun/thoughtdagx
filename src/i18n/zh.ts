@@ -1652,7 +1652,7 @@ export const zh: Record<keyof typeof en, string> = {
   'session.redo.reload': '重试',
   'session.redo.keep': '保留当前文件',
   'session.redo.retry': '重试文件回退',
-  'session.redo.staleBanner': '重做已恢复第 {n} 轮的文件，本对话可能已与其文件不一致。',
+  'session.redo.staleBanner': '已恢复第 {n} 轮的文件，本对话可能已与其文件不一致。',
   'session.redo.staleUnbind': '解绑',
   'session.redo.partialBanner': '第 {n} 轮的重做仍有文件未恢复。',
   'session.redo.gateBanner': '本会话来自一次未完全恢复文件的重做。请先保留当前文件或重试文件回退，再继续对话。',

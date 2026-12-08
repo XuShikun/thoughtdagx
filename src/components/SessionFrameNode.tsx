@@ -449,9 +449,10 @@ export default function SessionFrameNode({ data, selected }: NodeProps<ThoughtNo
           </div>,
           document.body,
         )}
-      {/* A redo restored files from an earlier turn: this conversation no
-          longer describes its working tree. The banner names it; only the
-          frame's existing unbind action clears it (ADR 0004, #37). */}
+      {/* A redo or a standalone file restore moved files back before an
+          earlier turn: this conversation no longer describes its working
+          tree. The banner names the turn, not the action; only the frame's
+          existing unbind action clears it (ADR 0004, #37/#38). */}
       {!collapsed && value.fileStateStaleFromTurnId && (
         <div
           className="shrink-0 mx-3 mt-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 text-2xs text-amber-700 flex items-start gap-1.5"
