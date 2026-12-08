@@ -58,8 +58,10 @@ export function partsText(content, depth = 0) {
   return parts.join('\n')
 }
 
-/** The harness's token counts, in the canvas vocabulary. `raw` is kept for
- *  the detail panel (#45); the frame cards never render it. */
+/** The harness's token counts for one model attempt, in the canvas vocabulary.
+ *  Only reported fields are copied; `totalTokens` is the adapter's exact total,
+ *  never a sum this module invents. The route is read from the assistant
+ *  message's source, and `raw` is kept for the detail panel (#45). */
 function usageOf(data) {
   const usage = data?.usage
   if (!usage || typeof usage !== 'object') return undefined
@@ -69,12 +71,73 @@ function usageOf(data) {
   if (typeof usage.cacheWriteTokens === 'number') mapped.cacheWriteTokens = usage.cacheWriteTokens
   if (typeof usage.outputTokens === 'number') mapped.outputTokens = usage.outputTokens
   if (typeof usage.reasoningTokens === 'number') mapped.reasoningTokens = usage.reasoningTokens
-  const total = ['inputTokens', 'cacheReadTokens', 'cacheWriteTokens', 'outputTokens']
-    .reduce((sum, key) => sum + (typeof usage[key] === 'number' ? usage[key] : 0), 0)
-  if (total > 0) mapped.totalTokens = total
+  if (typeof usage.totalTokens === 'number') mapped.totalTokens = usage.totalTokens
+  const source = data?.message?.source
+  if (source?.kind === 'model' && typeof source.provider === 'string' && typeof source.model === 'string') {
+    mapped.routes = [{ provider: source.provider, model: source.model }]
+  }
   if (Object.keys(mapped).length === 0) return undefined
   mapped.raw = usage
   return mapped
+}
+
+/** One turn can bill several model attempts. A bucket is a turn fact only when
+ *  every attempt reported it; summing a partial bucket would fill the missing
+ *  attempts with an implicit zero, which is an estimate. A missing attempt
+ *  therefore makes the whole count unavailable, and an aggregate with no exact
+ *  count at all is unreported rather than a record of raw payloads. The rule
+ *  mirrors DSH's own `TurnTokenUsage`. */
+function aggregateUsage(attempts) {
+  if (attempts.length === 0) return undefined
+  if (attempts.length === 1) return attempts[0] === undefined ? undefined : { ...attempts[0] }
+  const every = (key) => attempts.every((attempt) => attempt !== undefined && typeof attempt[key] === 'number')
+  const aggregate = {}
+  for (const key of ['uncachedInputTokens', 'cacheReadTokens', 'cacheWriteTokens', 'outputTokens', 'reasoningTokens']) {
+    if (every(key)) aggregate[key] = attempts.reduce((sum, attempt) => sum + attempt[key], 0)
+  }
+  if (every('totalTokens')) {
+    aggregate.totalTokens = attempts.reduce((sum, attempt) => sum + attempt.totalTokens, 0)
+  }
+  if (attempts.every((attempt) => Array.isArray(attempt?.routes) && attempt.routes.length > 0)) {
+    const routes = []
+    const seen = new Set()
+    for (const route of attempts.flatMap((attempt) => attempt.routes)) {
+      const key = `${route.provider}\u0000${route.model}`
+      if (seen.has(key)) continue
+      seen.add(key)
+      routes.push(route)
+    }
+    aggregate.routes = routes
+  }
+  if (Object.keys(aggregate).length === 0) return undefined
+  aggregate.raw = attempts.map((attempt) => attempt?.raw)
+  return aggregate
+}
+
+/** The turn that owns a compaction. `turn: null` is a standalone transaction
+ *  between turns; absent falls back to the open turn, if any. */
+function compactionOwner(data, fallback) {
+  if (data.turn === null) return null
+  const index = numberOr(data.turn, fallback)
+  return index === null ? null : turnIdOf(index)
+}
+
+/** The display record assembled when the lifecycle closes. DSH reports no
+ *  provider-exact before/after/dropped counts, so absence stays absence;
+ *  `shadowedTokenCount` is a host-side estimate and is never copied. */
+function compactionRecord(compactionId, state, end, seq) {
+  const record = {
+    compactionId,
+    turnId: compactionOwner(end ?? {}, state?.turnIndex ?? null),
+    trigger: state?.command || end?.sourceCommandId ? 'manual' : 'auto',
+    outcome: typeof end?.error === 'string' ? 'failed' : 'completed',
+    seq,
+  }
+  for (const key of ['beforeTokens', 'afterTokens', 'droppedTokens']) {
+    if (typeof end?.[key] === 'number') record[key] = end[key]
+  }
+  if (typeof end?.error === 'string') record.error = end.error
+  return record
 }
 
 function resultFailed(data) {
@@ -118,24 +181,6 @@ function lastIndex(turns) {
   return max
 }
 
-function compactionOf(event, turnIndex, seq) {
-  const data = event.data ?? {}
-  const record = {
-    compactionId: textOr(data.compactionId, textOr(data.id, `compaction-${seq}`)),
-    turnId: turnIndex === null ? null : turnIdOf(turnIndex),
-    trigger: textOr(data.trigger, 'auto'),
-    outcome: data.outcome === 'failed' ? 'failed' : data.outcome === 'cancelled' ? 'cancelled' : 'completed',
-  }
-  const before = numberOr(data.beforeTokens, numberOr(data.tokensBefore, undefined))
-  const after = numberOr(data.afterTokens, numberOr(data.tokensAfter, undefined))
-  const dropped = numberOr(data.droppedTokens, numberOr(data.tokensDropped, undefined))
-  if (before !== undefined) record.beforeTokens = before
-  if (after !== undefined) record.afterTokens = after
-  if (dropped !== undefined) record.droppedTokens = dropped
-  if (typeof data.error === 'string') record.error = data.error
-  return record
-}
-
 /**
  * Project a durable event list into a `SessionSnapshot`-shaped value.
  *
@@ -147,6 +192,10 @@ function compactionOf(event, turnIndex, seq) {
 export function projectDshEvents(events, facts = {}) {
   const turns = new Map()
   const tools = new Map()
+  // Compactions are durable only once their lifecycle closes; an open
+  // start/summary is not a fact yet (ADR 0009).
+  const compactionStates = new Map()
+  const compactions = new Map()
   let currentTurn = null
   let title = textOr(facts.title, null)
   let cwd = textOr(facts.cwd, null)
@@ -184,6 +233,13 @@ export function projectDshEvents(events, facts = {}) {
         if (index === null) break
         currentTurn = index
         ensureTurn(index)
+        // A between-turn compaction belongs to the detail of the turn that
+        // follows it. This is display placement; `turnId` stays null.
+        for (const record of compactions.values()) {
+          if (record.turnId === null && record.nextTurnId === undefined) {
+            record.nextTurnId = turnIdOf(index)
+          }
+        }
         break
       }
 
@@ -206,8 +262,12 @@ export function projectDshEvents(events, facts = {}) {
         if (!turn) break
         const answer = partsText(data.message?.content).trim()
         if (answer) turn.answer = turn.answer ? `${turn.answer}\n\n${answer}` : answer
-        const usage = usageOf(data)
-        if (usage) turn.usage = usage
+        // Every assistant message is one billed model attempt. An attempt that
+        // reported no usage is kept as a gap so the turn total cannot silently
+        // sum only the attempts that did report.
+        turn.usageAttempts = [...(turn.usageAttempts ?? []), usageOf(data)]
+        turn.usage = aggregateUsage(turn.usageAttempts)
+        if (turn.usage === undefined) delete turn.usage
         break
       }
 
@@ -265,11 +325,37 @@ export function projectDshEvents(events, facts = {}) {
         break
       }
 
+      case 'compaction/start': {
+        const compactionId = textOr(data.compactionId, `compaction-${seq}`)
+        compactionStates.set(compactionId, {
+          command: textOr(data.sourceCommandId, null),
+          turnIndex: compactionOwner(data, currentTurn) === null
+            ? null
+            : numberOr(data.turn, currentTurn),
+        })
+        break
+      }
+
       case 'compaction/summary': {
-        const index = numberOr(data.turn, currentTurn)
-        const record = compactionOf(event, index, seq)
-        const turn = index === null ? null : ensureTurn(index)
-        if (turn) turn.compaction = record
+        const compactionId = textOr(data.compactionId, `compaction-${seq}`)
+        const state = compactionStates.get(compactionId) ?? { command: null, turnIndex: null }
+        if (typeof data.sourceCommandId === 'string') state.command = data.sourceCommandId
+        // The summary's inputs are host diagnostics: `shadowedTokenCount` is an
+        // estimate and is deliberately not mapped to `droppedTokens`.
+        compactionStates.set(compactionId, state)
+        break
+      }
+
+      case 'compaction/end': {
+        const compactionId = textOr(data.compactionId, `compaction-${seq}`)
+        const state = compactionStates.get(compactionId)
+        const record = compactionRecord(compactionId, state, data, seq)
+        compactions.set(compactionId, record)
+        compactionStates.delete(compactionId)
+        if (record.turnId) {
+          const turn = turns.get(Number(record.turnId.slice('turn-'.length)))
+          if (turn) turn.compaction = record
+        }
         break
       }
 
@@ -282,7 +368,12 @@ export function projectDshEvents(events, facts = {}) {
 
   const projectedTurns = [...turns.values()]
     .sort((left, right) => left.index - right.index)
-    .map((turn) => ({ ...turn, tools: turn.tools.map((tool) => ({ ...tool })) }))
+    .map((turn) => {
+      const { usageAttempts, ...rest } = turn
+      return { ...rest, tools: turn.tools.map((tool) => ({ ...tool })) }
+    })
+  const projectedCompactions = [...compactions.values()]
+    .sort((left, right) => numberOr(left.seq, 0) - numberOr(right.seq, 0))
   const running = projectedTurns.some((turn) => turn.status === 'running')
 
   const lifecycle = facts.status
@@ -308,6 +399,7 @@ export function projectDshEvents(events, facts = {}) {
       cursor,
       capabilities: facts.capabilities ?? {},
       turns: projectedTurns,
+      ...(projectedCompactions.length > 0 ? { compactions: projectedCompactions } : {}),
     },
     cursor,
   }
@@ -322,6 +414,7 @@ export class DshEventNormalizer {
   constructor() {
     this.currentTurn = null
     this.tools = new Map()
+    this.compactionStates = new Map()
   }
 
   normalize(event) {
@@ -426,9 +519,31 @@ export class DshEventNormalizer {
         return [withRevision({ type: 'end', turnId: turnIdOf(index), outcome })]
       }
 
+      case 'compaction/start': {
+        const compactionId = textOr(data.compactionId, `compaction-${revision ?? 0}`)
+        this.compactionStates.set(compactionId, {
+          command: textOr(data.sourceCommandId, null),
+          turnIndex: data.turn === null ? null : numberOr(data.turn, this.currentTurn),
+        })
+        return []
+      }
+
       case 'compaction/summary': {
-        const index = numberOr(data.turn, this.currentTurn)
-        return [withRevision({ type: 'compaction', compaction: compactionOf(event, index, revision ?? 0) })]
+        // The summary closes no lifecycle. It is retained for trigger inference
+        // only; `shadowedTokenCount` is never copied into an event.
+        const compactionId = textOr(data.compactionId, `compaction-${revision ?? 0}`)
+        const state = this.compactionStates.get(compactionId) ?? { command: null, turnIndex: null }
+        if (typeof data.sourceCommandId === 'string') state.command = data.sourceCommandId
+        this.compactionStates.set(compactionId, state)
+        return []
+      }
+
+      case 'compaction/end': {
+        const compactionId = textOr(data.compactionId, `compaction-${revision ?? 0}`)
+        const state = this.compactionStates.get(compactionId)
+        const compaction = compactionRecord(compactionId, state, data, revision ?? 0)
+        this.compactionStates.delete(compactionId)
+        return [withRevision({ type: 'compaction', compaction })]
       }
 
       default:

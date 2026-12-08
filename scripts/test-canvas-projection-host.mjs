@@ -33,13 +33,28 @@ const events = [
   { type: 'tool/call', seq: 5, data: { turn: 1, callId: 'c1', name: 'read', arguments: '{"file_path":"a.ts"}' } },
   { type: 'tool/code-dispatch', seq: 6, data: { subCallId: 'c1:code:1', name: 'edit', arguments: { file_path: 'b.ts' }, isError: false, content: [{ type: 'text', text: 'edited' }] } },
   { type: 'tool/result', seq: 7, data: { turn: 1, message: { source: { callId: 'c1' }, content: [{ type: 'text', text: 'contents' }] } } },
-  { type: 'assistant/message', seq: 8, data: { turn: 1, message: { content: [{ type: 'reasoning', text: 'thinking' }, { type: 'text', text: 'Because.' }] }, usage: { inputTokens: 10, outputTokens: 5 } } },
+  { type: 'assistant/message', seq: 8, data: { turn: 1, message: { content: [{ type: 'reasoning', text: 'thinking' }, { type: 'text', text: 'Because.' }] }, usage: { inputTokens: 10, outputTokens: 5, totalTokens: 15 } } },
   { type: 'turn/end', seq: 9, data: { turn: 1, reason: 'completed' } },
   // a second turn cut off mid-flight (host crash): running, not completed
   { type: 'turn/start', seq: 10, data: { turn: 2 } },
   { type: 'user/message', seq: 11, data: { content: [{ type: 'text', text: 'And?' }], source: { kind: 'user' } } },
   { type: 'assistant/message', seq: 12, data: { turn: 2, message: { content: [{ type: 'text', text: 'Half' }] } } },
-  { type: 'compaction/summary', seq: 13, data: { turn: 2, trigger: 'auto', beforeTokens: 100, afterTokens: 40, outcome: 'completed' } },
+  // DSH's compaction lifecycle: start, the summary inputs, then end.
+  { type: 'compaction/start', seq: 13, data: { compactionId: 'cmp-1', turn: 2 } },
+  {
+    type: 'compaction/summary',
+    seq: 14,
+    data: {
+      compactionId: 'cmp-1',
+      summary: [{ type: 'text', text: 'Earlier conversation' }],
+      shadowedRange: { start: 5, end: 8 },
+      shadowedSeqs: [5, 8],
+      shadowedTokenCount: 777,
+      provider: 'deepseek',
+      model: 'chat',
+    },
+  },
+  { type: 'compaction/end', seq: 15, data: { compactionId: 'cmp-1', turn: 2 } },
 ];
 
 console.log('A durable DSH log projects ordered turn snapshots');
@@ -57,9 +72,145 @@ console.log('A durable DSH log projects ordered turn snapshots');
   ok('a turn with a durable end is completed', first.status === 'completed', first.status);
   const second = snapshot.turns[1];
   ok('a log cut mid-turn stays running, not completed', second.status === 'running', second.status);
-  ok('a compaction is attached to its turn', second.compaction && second.compaction.beforeTokens === 100 && second.compaction.afterTokens === 40, JSON.stringify(second.compaction));
+  const compaction = second.compaction;
+  ok('the completed lifecycle attaches a compaction to its turn', compaction?.compactionId === 'cmp-1' && compaction.turnId === 'turn-2', JSON.stringify(compaction));
+  ok('the trigger is inferred: no command means automatic', compaction.trigger === 'auto', compaction.trigger);
+  ok('compaction has no fabricated before/after/dropped counts', compaction.beforeTokens === undefined && compaction.afterTokens === undefined && compaction.droppedTokens === undefined, JSON.stringify(compaction));
+  ok('shadowedTokenCount never becomes droppedTokens', compaction.droppedTokens === undefined && !('shadowedTokenCount' in compaction), JSON.stringify(compaction));
+  ok('the frame carries the compaction list too', snapshot.compactions.length === 1 && snapshot.compactions[0].compactionId === 'cmp-1', JSON.stringify(snapshot.compactions));
   ok('the frame status reflects the open turn', snapshot.status === 'running', snapshot.status);
-  ok('the cursor is the largest durable seq', cursor === 13, String(cursor));
+  ok('the cursor is the largest durable seq', cursor === 15, String(cursor));
+}
+
+console.log('\nUsage keeps only what the provider reported');
+{
+  const projected = projectDshEvents([
+    { type: 'turn/start', seq: 1, data: { turn: 1 } },
+    {
+      type: 'assistant/message',
+      seq: 2,
+      data: {
+        turn: 1,
+        message: { content: [{ type: 'text', text: 'a' }], source: { kind: 'model', provider: 'deepseek', model: 'chat' } },
+        usage: { inputTokens: 10, outputTokens: 5, cacheReadTokens: 3, totalTokens: 18 },
+      },
+    },
+    {
+      type: 'assistant/message',
+      seq: 3,
+      data: {
+        turn: 1,
+        message: { content: [{ type: 'text', text: 'b' }], source: { kind: 'model', provider: 'deepseek', model: 'chat' } },
+        usage: { inputTokens: 2, outputTokens: 1, cacheReadTokens: 4, totalTokens: 3 },
+      },
+    },
+    { type: 'turn/end', seq: 4, data: { turn: 1, reason: 'completed' } },
+  ], { sessionId: 'usage' });
+  const usage = projected.snapshot.turns[0].usage;
+  ok('attempts in one turn aggregate exactly', usage.uncachedInputTokens === 12 && usage.cacheReadTokens === 7 && usage.outputTokens === 6 && usage.totalTokens === 21, JSON.stringify(usage));
+  ok('routes are kept when every attempt named provider and model', same(usage.routes, [{ provider: 'deepseek', model: 'chat' }]), JSON.stringify(usage.routes));
+  ok('the raw provider reports are retained for the detail panel', Array.isArray(usage.raw) && usage.raw[0].inputTokens === 10 && usage.raw[1].inputTokens === 2, JSON.stringify(usage.raw));
+
+  const missingTotal = projectDshEvents([
+    { type: 'turn/start', seq: 1, data: { turn: 1 } },
+    {
+      type: 'assistant/message',
+      seq: 2,
+      data: {
+        turn: 1,
+        message: { content: [{ type: 'text', text: 'a' }], source: { kind: 'model', provider: 'deepseek' } },
+        usage: { inputTokens: 2, outputTokens: 1 },
+      },
+    },
+  ], { sessionId: 'usage-missing' }).snapshot.turns[0].usage;
+  ok('a missing total is not summed into existence', missingTotal.totalTokens === undefined && missingTotal.uncachedInputTokens === 2 && missingTotal.outputTokens === 1, JSON.stringify(missingTotal));
+  ok('a partial route is not guessed', missingTotal.routes === undefined, JSON.stringify(missingTotal.routes));
+
+  // One attempt reported a cache bucket, the other did not: the turn cannot
+  // claim an exact cache total, so the bucket is unreported rather than the
+  // reported attempt's number with an implicit zero beside it.
+  const partialBucket = projectDshEvents([
+    { type: 'turn/start', seq: 1, data: { turn: 1 } },
+    {
+      type: 'assistant/message',
+      seq: 2,
+      data: {
+        turn: 1,
+        message: { content: [{ type: 'text', text: 'a' }] },
+        usage: { inputTokens: 10, outputTokens: 5, cacheReadTokens: 3, totalTokens: 18 },
+      },
+    },
+    {
+      type: 'assistant/message',
+      seq: 3,
+      data: {
+        turn: 1,
+        message: { content: [{ type: 'text', text: 'b' }] },
+        usage: { inputTokens: 2, outputTokens: 1, totalTokens: 3 },
+      },
+    },
+  ], { sessionId: 'usage-partial-bucket' }).snapshot.turns[0].usage;
+  ok('a bucket only one attempt reported is unreported, not partly summed',
+    partialBucket.cacheReadTokens === undefined
+    && partialBucket.uncachedInputTokens === 12
+    && partialBucket.totalTokens === 21,
+    JSON.stringify(partialBucket));
+
+  // An attempt with no usage at all leaves the turn total unprovable.
+  const missingAttempt = projectDshEvents([
+    { type: 'turn/start', seq: 1, data: { turn: 1 } },
+    {
+      type: 'assistant/message',
+      seq: 2,
+      data: { turn: 1, message: { content: [{ type: 'text', text: 'a' }] }, usage: { inputTokens: 10, outputTokens: 5 } },
+    },
+    { type: 'assistant/message', seq: 3, data: { turn: 1, message: { content: [{ type: 'text', text: 'b' }] } } },
+  ], { sessionId: 'usage-missing-attempt' }).snapshot;
+  ok('a turn with one unreported attempt has no usage, not a partial sum',
+    missingAttempt.turns[0].usage === undefined && missingAttempt.turns[0].answer === 'a\n\nb',
+    JSON.stringify(missingAttempt.turns[0]));
+}
+
+console.log('\nCompaction is a lifecycle, and between-turn records wait for the next turn');
+{
+  const projected = projectDshEvents([
+    { type: 'turn/start', seq: 1, data: { turn: 1 } },
+    { type: 'user/message', seq: 2, data: { content: [{ type: 'text', text: 'Q' }], source: { kind: 'user' } } },
+    { type: 'turn/end', seq: 3, data: { turn: 1, reason: 'completed' } },
+    { type: 'compaction/start', seq: 4, data: { compactionId: 'cmp-between', sourceCommandId: 'cmd-1', turn: null } },
+    {
+      type: 'compaction/summary',
+      seq: 5,
+      data: {
+        compactionId: 'cmp-between',
+        summary: [{ type: 'text', text: 'summary' }],
+        shadowedRange: { start: 1, end: 2 },
+        shadowedSeqs: [1, 2],
+        shadowedTokenCount: 500,
+        provider: 'deepseek',
+        model: 'chat',
+      },
+    },
+    { type: 'compaction/end', seq: 6, data: { compactionId: 'cmp-between', sourceCommandId: 'cmd-1', turn: null } },
+    { type: 'turn/start', seq: 7, data: { turn: 2 } },
+    { type: 'compaction/start', seq: 8, data: { compactionId: 'cmp-failed', turn: 2 } },
+    { type: 'compaction/end', seq: 9, data: { compactionId: 'cmp-failed', turn: 2, error: 'summary call failed' } },
+  ], { sessionId: 'compaction' });
+  const [between, failed] = projected.snapshot.compactions;
+  ok('a between-turn compaction keeps turnId null', between.compactionId === 'cmp-between' && between.turnId === null, JSON.stringify(between));
+  ok('it is anchored to the next turn for display', between.nextTurnId === 'turn-2', JSON.stringify(between));
+  ok('a command makes the trigger manual', between.trigger === 'manual', between.trigger);
+  ok('the durable end seq orders the record', between.seq === 6, String(between.seq));
+  ok('a between-turn compaction is never mirrored onto a turn', projected.snapshot.turns[0].compaction === undefined && projected.snapshot.turns[1].compaction?.compactionId === 'cmp-failed', JSON.stringify(projected.snapshot.turns.map((turn) => turn.compaction?.compactionId)));
+  ok('an end error is a failed outcome with its message', failed.outcome === 'failed' && failed.error === 'summary call failed', JSON.stringify(failed));
+  ok('the failed compaction still belongs to its turn', failed.turnId === 'turn-2', JSON.stringify(failed));
+
+  const incomplete = projectDshEvents([
+    { type: 'turn/start', seq: 1, data: { turn: 1 } },
+    { type: 'compaction/start', seq: 2, data: { compactionId: 'cmp-open', turn: 1 } },
+    { type: 'compaction/summary', seq: 3, data: { compactionId: 'cmp-open', summary: [], shadowedRange: { start: 1, end: 1 }, shadowedSeqs: [1], shadowedTokenCount: 1, provider: 'deepseek', model: 'chat' } },
+  ], { sessionId: 'compaction-open' });
+  ok('a compaction without an end is not a durable fact', (incomplete.snapshot.compactions ?? []).length === 0 && incomplete.snapshot.turns[0].compaction === undefined, JSON.stringify(incomplete.snapshot.compactions));
 }
 
 console.log('\nFacts and failure modes are not guessed');
@@ -93,6 +244,30 @@ console.log('\nThe normalizer emits at most one client event per durable row');
   ok('an assistant message is one text event, not text plus usage on one revision', text.length === 1 && text[0].type === 'text' && text[0].delta === 'A', JSON.stringify(text));
   const end = normalizer.normalize({ type: 'turn/end', seq: 7, data: { turn: 1, reason: 'interrupted' } });
   ok('an interrupted turn keeps that outcome', end.length === 1 && end[0].type === 'end' && end[0].outcome === 'interrupted', JSON.stringify(end));
+
+  const compactions = new DshEventNormalizer();
+  const start = compactions.normalize({ type: 'compaction/start', seq: 10, data: { compactionId: 'cmp-live', sourceCommandId: 'cmd-9', turn: 1 } });
+  ok('compaction/start is not a completed fact', start.length === 0, JSON.stringify(start));
+  const summary = compactions.normalize({
+    type: 'compaction/summary',
+    seq: 11,
+    data: {
+      compactionId: 'cmp-live',
+      summary: [],
+      shadowedRange: { start: 1, end: 2 },
+      shadowedSeqs: [1, 2],
+      shadowedTokenCount: 500,
+      provider: 'deepseek',
+      model: 'chat',
+    },
+  });
+  ok('compaction/summary is not an event of its own', summary.length === 0, JSON.stringify(summary));
+  const done = compactions.normalize({ type: 'compaction/end', seq: 12, data: { compactionId: 'cmp-live', turn: 1 } });
+  ok('compaction/end is one first-class compaction event', done.length === 1 && done[0].type === 'compaction' && done[0].revision === 12, JSON.stringify(done));
+  ok('the normalizer infers manual from the remembered start', done[0].compaction.trigger === 'manual' && done[0].compaction.turnId === 'turn-1', JSON.stringify(done[0].compaction));
+  ok('the normalizer never maps shadowedTokenCount', !('shadowedTokenCount' in done[0].compaction) && done[0].compaction.droppedTokens === undefined, JSON.stringify(done[0].compaction));
+  const failed = compactions.normalize({ type: 'compaction/end', seq: 13, data: { compactionId: 'cmp-live-2', turn: null, error: 'boom' } });
+  ok('an end error is failed and between turns', failed[0].compaction.outcome === 'failed' && failed[0].compaction.turnId === null && failed[0].compaction.error === 'boom', JSON.stringify(failed));
 }
 
 console.log('\nThe driver reads snapshots, lifecycle states and event pages');
@@ -109,15 +284,16 @@ console.log('\nThe driver reads snapshots, lifecycle states and event pages');
   const states = { gone: 'tombstone' };
   const makeDriver = (registry = 'ok') => createProjectionDriver({
     host,
-    capabilities: { blankReconfigure: true, blankDiscard: true },
+    capabilities: { blankReconfigure: true, blankDiscard: true, turnUsage: true, compaction: true },
     stateOf: (id) => states[id] ?? null,
     registryStatus: () => registry,
   });
 
   const driver = makeDriver();
   const snapshot = await driver.read('s1');
-  ok('read projects the durable log', snapshot.turns.length === 2 && snapshot.cursor === 13, JSON.stringify(snapshot));
+  ok('read projects the durable log', snapshot.turns.length === 2 && snapshot.cursor === 15, JSON.stringify(snapshot));
   ok('read keeps the declared blank capabilities', snapshot.capabilities.blankReconfigure === true, JSON.stringify(snapshot.capabilities));
+  ok('read declares usage and compaction support', snapshot.capabilities.turnUsage === true && snapshot.capabilities.compaction === true, JSON.stringify(snapshot.capabilities));
   const blank = await driver.read('blank');
   ok('a blank session reads blank', blank.status === 'blank', blank.status);
   const tomb = await driver.read('gone');

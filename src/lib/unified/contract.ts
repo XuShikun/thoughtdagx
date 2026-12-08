@@ -27,6 +27,11 @@ export const CAPABILITIES = [
   // The provider accepts a second send while a turn is running (it queues the
   // turn) instead of answering `turn-in-progress` (#30).
   'queueTurns',
+  // The provider reports per-turn token usage. When declared, a turn without
+  // usage is "unreported"; when absent, the usage block stays absent (#45).
+  'turnUsage',
+  // The provider reports compaction lifecycle events (#45).
+  'compaction',
 ] as const;
 
 export type Capability = (typeof CAPABILITIES)[number];
@@ -172,6 +177,11 @@ export type TurnCut =
   | { kind: 'keep'; turnId: string } // branch: keep the cut turn
   | { kind: 'before'; turnId: string }; // redo: drop the cut turn and later
 
+export interface TurnUsageRoute {
+  provider: string;
+  model: string;
+}
+
 export interface TurnTokenUsage {
   uncachedInputTokens?: number;
   outputTokens?: number;
@@ -179,12 +189,17 @@ export interface TurnTokenUsage {
   cacheReadTokens?: number;
   cacheWriteTokens?: number;
   reasoningTokens?: number;
+  /** Present only when every billed attempt named its provider and model. */
+  routes?: readonly TurnUsageRoute[];
+  /** Only when the host has reliable pricing; the canvas never estimates it. */
   costUsd?: number;
   raw?: unknown;
 }
 
 export interface CompactionRecord {
   compactionId: string;
+  /** The turn that owned the compaction; `null` means between turns, in which
+   *  case it is shown in the next turn's detail, never as a node. */
   turnId: string | null;
   trigger: string;
   beforeTokens?: number;
@@ -192,6 +207,11 @@ export interface CompactionRecord {
   droppedTokens?: number;
   outcome: 'completed' | 'failed' | 'cancelled';
   error?: string;
+  /** Durable host ordering for "latest completed" and between-turn anchors. */
+  seq?: number;
+  /** Host-derived anchor: the next turn a between-turn compaction belongs to.
+   *  It is display placement, not a change of ownership (`turnId` stays null). */
+  nextTurnId?: string;
 }
 
 export interface ToolRecord {
@@ -264,6 +284,9 @@ export interface SessionSnapshot {
   cursor: number;
   capabilities: SessionCapabilities;
   turns: TurnSnapshot[];
+  /** Compactions in durable order. A turn's own compaction is also mirrored on
+   *  `TurnSnapshot.compaction`; between-turn records only live here. */
+  compactions?: CompactionRecord[];
 }
 
 export interface RewindPreview {

@@ -1,4 +1,4 @@
-import { Circle, CircleCheck, CircleX, Loader2, Wrench } from 'lucide-react';
+import { Circle, CircleCheck, CircleX, Info, Loader2, Minimize2, Wrench } from 'lucide-react';
 import type { NodeProps } from '@xyflow/react';
 import type { ThoughtNode as ThoughtNodeType } from '../types';
 import type { SessionTurnData } from '../lib/unified/session-canvas';
@@ -42,6 +42,15 @@ export default function SessionTurnNode({ data, selected }: NodeProps<ThoughtNod
     >
       <div className="h-9 shrink-0 px-3 flex items-center gap-2 border-b border-line/70 bg-surface/60">
         <span className="text-2xs font-mono text-ink-faint">#{value.index}</span>
+        {value.detail.compactedBefore && (
+          <span
+            className="text-amber-600 flex items-center"
+            title={t('session.turn.compactedBefore')}
+            data-session-compaction-tick
+          >
+            <Minimize2 size={11} strokeWidth={2} />
+          </span>
+        )}
         <span className="text-2xs text-ink-muted flex items-center gap-1">
           {running && <Loader2 size={12} strokeWidth={2} className="animate-spin" />}
           {value.status === 'completed' && <CircleCheck size={12} strokeWidth={2} className="text-emerald-600" />}
@@ -57,6 +66,19 @@ export default function SessionTurnNode({ data, selected }: NodeProps<ThoughtNod
             <Wrench size={11} strokeWidth={1.75} /> {value.tools.length}
           </span>
         )}
+        <button
+          type="button"
+          className="nodrag text-ink-faint hover:text-accent w-5 h-5 rounded flex items-center justify-center hover:bg-wash transition-colors"
+          title={t('session.turn.detail')}
+          aria-label={t('session.turn.detail')}
+          data-session-detail
+          onClick={(event) => {
+            event.stopPropagation();
+            value.onOpenDetail?.(value.sessionId, value.turnId);
+          }}
+        >
+          <Info size={12} strokeWidth={1.75} />
+        </button>
       </div>
 
       {value.question && (

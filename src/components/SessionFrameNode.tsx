@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ChevronDown, ChevronRight, Send, Settings2, Square, Terminal, Unplug } from 'lucide-react';
+import { ChevronDown, ChevronRight, Gauge, Minimize2, Send, Settings2, Square, Terminal, Unplug } from 'lucide-react';
 import type { NodeProps } from '@xyflow/react';
 import type { ThoughtNode as ThoughtNodeType } from '../types';
 import type { SendDisabledReason, SessionFrameData } from '../lib/unified/session-canvas';
@@ -94,7 +94,7 @@ export default function SessionFrameNode({ data, selected }: NodeProps<ThoughtNo
       <div className="h-11 shrink-0 flex items-center gap-2 px-3 bg-card/85 border-b border-line cursor-grab active:cursor-grabbing">
         <Terminal size={14} strokeWidth={1.75} className="text-accent shrink-0" />
         <span
-          className="text-xs font-semibold text-ink truncate max-w-[42%]"
+          className="text-xs font-semibold text-ink truncate min-w-0 flex-1"
           title={value.title || t('session.untitled')}
         >
           {collapsed
@@ -105,7 +105,7 @@ export default function SessionFrameNode({ data, selected }: NodeProps<ThoughtNo
           {runnerLabel(value.provider)}
         </span>
         {value.cwd && (
-          <span className="text-2xs text-ink-muted font-mono truncate min-w-0" title={value.cwd}>
+          <span className="text-2xs text-ink-muted font-mono truncate max-w-[120px]" title={value.cwd}>
             {baseName(value.cwd)}
           </span>
         )}
@@ -117,7 +117,35 @@ export default function SessionFrameNode({ data, selected }: NodeProps<ThoughtNo
             {runtimeLabel}
           </span>
         )}
-        <span className="flex-1" />
+        {value.usage.supported && value.usage.hasCompletedTurn && (
+          <span
+            className="text-2xs px-1.5 py-0.5 rounded border border-line bg-wash text-ink-muted shrink-0 flex items-center gap-1"
+            title={t('session.header.context')}
+            data-session-context
+          >
+            <Gauge size={11} strokeWidth={1.75} />
+            {t('session.header.context')}
+            <span className="font-mono">
+              {value.usage.footprint !== undefined
+                ? value.usage.footprint.toLocaleString()
+                : t('session.usage.unreported')}
+            </span>
+          </span>
+        )}
+        {value.compaction.supported && value.compaction.latest && (
+          <span
+            className="text-2xs px-1.5 py-0.5 rounded border border-amber-500/30 bg-amber-500/10 text-amber-700 shrink-0 flex items-center gap-1"
+            title={`${t(`session.compaction.trigger.${value.compaction.latest.trigger === 'manual' ? 'manual' : 'auto'}`)} · ${t(`session.compaction.outcome.${value.compaction.latest.outcome}`)}`}
+            data-session-compaction
+          >
+            <Minimize2 size={11} strokeWidth={1.75} />
+            <span className="font-mono">
+              {value.compaction.latest.beforeTokens !== undefined
+                ? value.compaction.latest.beforeTokens.toLocaleString()
+                : t('session.header.compacted')}
+            </span>
+          </span>
+        )}
         {!isViewerMode && value.canUnbind && (
           <button
             className="nodrag text-ink-faint hover:text-red-500 w-6 h-6 rounded flex items-center justify-center hover:bg-wash transition-colors"

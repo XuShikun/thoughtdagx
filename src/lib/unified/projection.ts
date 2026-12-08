@@ -68,6 +68,9 @@ export interface FrameProjection {
   capabilities: SessionCapabilities;
   collapsed: boolean;
   turns: TurnProjection[];
+  /** Every compaction the host has reported, in durable order. A turn's own
+   *  compaction is mirrored on the turn; between-turn records live here only. */
+  compactions: CompactionRecord[];
 }
 
 /** An optimistic turn the canvas created on send, before the host has named
@@ -78,6 +81,14 @@ export const isPendingTurn = (turnId: string): boolean => turnId.startsWith(PEND
 
 const byIndex = (left: TurnProjection, right: TurnProjection): number =>
   left.index - right.index || left.turnId.localeCompare(right.turnId);
+
+/** Durable order when the host knows both seqs; otherwise insertion order is
+ *  already log order, and a stable sort leaves it untouched. */
+const sortCompactions = (records: CompactionRecord[]): CompactionRecord[] =>
+  records.sort((left, right) => {
+    if (typeof left.seq !== 'number' || typeof right.seq !== 'number') return 0;
+    return left.seq - right.seq;
+  });
 
 const isTerminal = (status: TurnSnapshot['status']): boolean =>
   status === 'completed'
@@ -117,6 +128,7 @@ export class SessionProjection {
       capabilities: snapshot.capabilities ?? {},
       collapsed: false,
       turns: [],
+      compactions: [],
     };
 
     frame.provider = snapshot.provider || frame.provider;
@@ -160,6 +172,18 @@ export class SessionProjection {
       });
     }
     frame.turns = turns.sort(byIndex);
+    // Compactions reconcile by id like turns: a record the host stops naming
+    // is history, not something to delete. `snapshot.compactions` is
+    // authoritative; a turn-mirrored record is the fallback for hosts that
+    // predate the frame-level list.
+    const compactions = new Map(frame.compactions.map((record) => [record.compactionId, record]));
+    for (const turn of snapshot.turns) {
+      if (turn.compaction) compactions.set(turn.compaction.compactionId, { ...turn.compaction });
+    }
+    for (const record of snapshot.compactions ?? []) {
+      compactions.set(record.compactionId, { ...record });
+    }
+    frame.compactions = sortCompactions([...compactions.values()]);
     this.bySession.set(snapshot.sessionId, frame);
     return frame;
   }
@@ -178,7 +202,9 @@ export class SessionProjection {
 
     switch (event.type) {
       case 'turn': {
+        const created = !frame.turns.some((candidate) => candidate.turnId === event.turnId);
         const turn = this.upsertTurn(frame, event.turnId, event.index);
+        if (created) this.anchorBetweenCompactions(frame, turn.turnId);
         if (!isTerminal(turn.status)) {
           turn.status = 'running';
           frame.status = 'running';
@@ -219,10 +245,20 @@ export class SessionProjection {
         break;
       }
       case 'compaction': {
-        const turn = event.compaction.turnId
-          ? this.upsertTurn(frame, event.compaction.turnId, this.nextIndex(frame))
-          : frame.turns[frame.turns.length - 1];
-        if (turn) turn.compaction = event.compaction;
+        const record = { ...event.compaction };
+        const index = frame.compactions.findIndex(
+          (candidate) => candidate.compactionId === record.compactionId,
+        );
+        if (index === -1) frame.compactions.push(record);
+        else frame.compactions[index] = record;
+        frame.compactions = sortCompactions(frame.compactions);
+        // Only an existing turn can own a compaction: naming a turn the host
+        // has not reported must not fabricate a node. A between-turn record
+        // waits for the next `turn` event, which anchors it for display.
+        const turn = record.turnId
+          ? frame.turns.find((candidate) => candidate.turnId === record.turnId)
+          : undefined;
+        if (turn) turn.compaction = record;
         break;
       }
       case 'end': {
@@ -322,6 +358,17 @@ export class SessionProjection {
     const frame = this.bySession.get(sessionId);
     if (frame) frame.status = status;
     return frame;
+  }
+
+  /** A change that happened between the previous turn and this new one belongs
+   *  to this turn's detail. The record keeps `turnId: null`; this is placement,
+   *  not a change of provider ownership. */
+  private anchorBetweenCompactions(frame: FrameProjection, turnId: string): void {
+    for (const record of frame.compactions) {
+      if (record.turnId === null && record.nextTurnId === undefined) {
+        record.nextTurnId = turnId;
+      }
+    }
   }
 
   private upsertTurn(frame: FrameProjection, turnId: string, index: number): TurnProjection {

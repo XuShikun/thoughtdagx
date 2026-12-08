@@ -17,6 +17,11 @@ export const CAPABILITIES = Object.freeze([
   // The provider accepts a second send while a turn is running (it queues the
   // turn) instead of answering `turn-in-progress` (#30).
   'queueTurns',
+  // The provider reports per-turn token usage. When declared, a turn without
+  // usage is "unreported"; when absent, the usage block stays absent (#45).
+  'turnUsage',
+  // The provider reports compaction lifecycle events (#45).
+  'compaction',
 ])
 
 export const SESSION_ACTIONS = Object.freeze([

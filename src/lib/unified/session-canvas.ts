@@ -52,6 +52,20 @@ import {
   type CanvasTurnRef,
 } from './canvas-document';
 import { reconfigureBlankFrame, type NewSessionDraft } from './new-session';
+import {
+  compactionsForTurn,
+  frameCompactionHeader,
+  frameUsageHeader,
+  turnUsageDisplay,
+  usageDensityOf,
+  usageRows,
+  type CompactionEntry,
+  type FrameCompactionHeader,
+  type FrameUsageHeader,
+  type TurnUsageDisplay,
+  type UsageDensity,
+  type UsageRow,
+} from './usage';
 
 export const SESSION_TURN_WIDTH = 420;
 export const SESSION_TURN_HEIGHT = 184;
@@ -121,11 +135,26 @@ export interface SessionFrameData {
   /** Unsent turns a frame removal would discard (the confirm names the count). */
   pendingCount: number;
   canUnbind: boolean;
+  /** Latest completed turn's context footprint, or the unreported fact. */
+  usage: FrameUsageHeader;
+  /** Latest completed compaction, if the provider reports compaction. */
+  compaction: FrameCompactionHeader;
   onToggleCollapse?: (sessionId: string) => void;
   onConfigure?: (sessionId: string) => void;
   onSend?: (sessionId: string, question: string) => void;
   onCancel?: (sessionId: string, turnId: string) => void;
   onUnbind?: (sessionId: string) => void;
+}
+
+/** The turn-detail block this ticket owns (#45). Timeline, approval and status
+ *  blocks belong to #46; the card itself renders none of this. */
+export interface SessionTurnDetailData {
+  usage: TurnUsageDisplay;
+  /** Rows for the current density; an absent `tokens` is unreported. */
+  usageRows: UsageRow[];
+  compactions: CompactionEntry[];
+  /** A between-turn compaction is attached here; the card shows a tick. */
+  compactedBefore: boolean;
 }
 
 export interface SessionTurnData {
@@ -139,6 +168,9 @@ export interface SessionTurnData {
   tools: SessionToolView[];
   transientText?: string;
   transientThinking?: string;
+  /** Read by the detail panel, never by the turn card's Q&A body. */
+  detail: SessionTurnDetailData;
+  onOpenDetail?: (sessionId: string, turnId: string) => void;
 }
 
 export type SessionNodeData = SessionFrameData | SessionTurnData;
@@ -167,6 +199,8 @@ export interface SessionCanvasOptions {
    *  its staged context. The app freezes them: a sent source is read-only
    *  until explicitly unfrozen (#32). */
   onFreezeSources?: (nodeIds: string[], at: string) => void;
+  /** Open the read-only turn detail (usage/compaction, #45). */
+  onOpenDetail?: (sessionId: string, turnId: string) => void;
 }
 
 /** Either half of a frame's members: a host turn the canvas has seen, or a
@@ -194,6 +228,8 @@ export class SessionCanvas {
   private onToggleCollapse: ((sessionId: string) => void) | undefined;
   private onConfigure: ((sessionId: string) => void) | undefined;
   private onFreezeSources: ((nodeIds: string[], at: string) => void) | undefined;
+  private onOpenDetail: ((sessionId: string, turnId: string) => void) | undefined;
+  private usageDensity: UsageDensity;
 
   private projection = new SessionProjection();
   private doc: CanvasDocument;
@@ -222,6 +258,10 @@ export class SessionCanvas {
     this.onToggleCollapse = options.onToggleCollapse;
     this.onConfigure = options.onConfigure;
     this.onFreezeSources = options.onFreezeSources;
+    this.onOpenDetail = options.onOpenDetail;
+    // Density is DSH's preference, advertised on the boot global; the canvas
+    // never grows a setting of its own (ADR 0009).
+    this.usageDensity = injectedUsageDensity();
     this.doc = emptyCanvasDocument(options.canvasId);
   }
 
@@ -241,11 +281,13 @@ export class SessionCanvas {
     onToggleCollapse?: (sessionId: string) => void;
     onConfigure?: (sessionId: string) => void;
     onFreezeSources?: (nodeIds: string[], at: string) => void;
+    onOpenDetail?: (sessionId: string, turnId: string) => void;
   }): void {
     if (callbacks.placement) this.placement = callbacks.placement;
     this.onToggleCollapse = callbacks.onToggleCollapse;
     this.onConfigure = callbacks.onConfigure;
     this.onFreezeSources = callbacks.onFreezeSources;
+    this.onOpenDetail = callbacks.onOpenDetail;
   }
 
   subscribe = (listener: () => void): (() => void) => {
@@ -403,6 +445,8 @@ export class SessionCanvas {
           runningTurnId: runningTurn?.status === 'running' ? runningTurn.turnId : undefined,
           pendingCount: this.pendingCount(frame.sessionId),
           canUnbind: this.writable,
+          usage: frameUsageHeader(frame.turns, frame.capabilities),
+          compaction: frameCompactionHeader(frame.compactions, frame.capabilities),
           onToggleCollapse: this.onToggleCollapse,
           onConfigure: this.onConfigure,
           onSend: this.handleSend,
@@ -415,6 +459,7 @@ export class SessionCanvas {
       });
       if (frame.collapsed) continue;
       for (const entry of layout) {
+        const compactions = compactionsForTurn(entry.turn.turnId, frame.compactions);
         out.push({
           id: entry.ref.nodeId,
           type: 'thought',
@@ -436,6 +481,16 @@ export class SessionCanvas {
             })),
             transientText: entry.turn.transientText,
             transientThinking: entry.turn.transientThinking,
+            detail: (() => {
+              const usage = turnUsageDisplay(entry.turn.usage, frame.capabilities);
+              return {
+                usage,
+                usageRows: usage.usage ? usageRows(usage.usage, this.usageDensity) : [],
+                compactions,
+                compactedBefore: compactions.some((compaction) => compaction.betweenTurns),
+              };
+            })(),
+            onOpenDetail: this.onOpenDetail,
           },
           selected: this.selected.has(entry.ref.nodeId),
           draggable: true,
@@ -1128,6 +1183,13 @@ export class SessionCanvas {
           this.projection.applyEvent(sessionId, event);
           this.ensureTurnRefs(sessionId);
           this.notify();
+          // Usage is snapshot content, not a client event (one durable row is
+          // one revision). A completed turn therefore refreshes once so the
+          // detail footer has the provider's numbers without a reload (#45).
+          if (event.type === 'end') {
+            await this.refresh(sessionId);
+            if (stopped() || this.disposed) return;
+          }
         }
         ended = true;
       } catch (error) {
@@ -1211,6 +1273,15 @@ function uniqueId(): string {
   if (typeof crypto?.randomUUID === 'function') return crypto.randomUUID();
   pendingCounter++;
   return `${Date.now().toString(36)}-${pendingCounter}`;
+}
+
+/** The host advertises DSH's `performanceUsage` on the same boot global as the
+ *  mount prefix. A plain web build has no host, so the DSH default applies. */
+function injectedUsageDensity(): UsageDensity {
+  const advertisement = (globalThis as {
+    __DSH_UNIFIED_CANVAS__?: { performanceUsage?: unknown };
+  }).__DSH_UNIFIED_CANVAS__;
+  return usageDensityOf(advertisement?.performanceUsage);
 }
 
 /** The collapsed frame's one line: its title, else the first question. */

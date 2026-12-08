@@ -25,6 +25,7 @@ import ContentNode from './components/ContentNode';
 import FrameNode from './components/FrameNode';
 import SessionFrameNode from './components/SessionFrameNode';
 import SessionTurnNode from './components/SessionTurnNode';
+import SessionTurnDetailPanel from './components/SessionTurnDetailPanel';
 import ThoughtEdgeView from './components/ThoughtEdgeView';
 import FocusPanel from './components/focus-panel';
 import SelectionToolbar from './components/SelectionToolbar';
@@ -101,7 +102,7 @@ import { TimelineBar } from './components/ui/TimelineBar';
 import TimelineOverviewModal from './components/ui/TimelineOverviewModal';
 import { useStore as useRfStore, useReactFlow } from '@xyflow/react';
 import { useSessionCanvas } from './lib/unified/use-session-canvas';
-import type { SessionCanvas, SessionFlowNode } from './lib/unified/session-canvas';
+import type { SessionCanvas, SessionFlowNode, SessionTurnData } from './lib/unified/session-canvas';
 import { cleanupLegacyCanvasStorage, legacyCanvasStorageKeys } from './lib/unified/canvas-document';
 import { canvasDocumentStorage } from './lib/unified/idb-storage';
 
@@ -311,6 +312,9 @@ function Canvas() {
   const activeCanvasId = useProjects((s) => s.activeId);
   const [newSessionOpen, setNewSessionOpen] = useState(false);
   const [reconfigureTarget, setReconfigureTarget] = useState<EditableBlankSession | null>(null);
+  // Read-only turn detail (#45). It follows the live projection by id; when
+  // the turn leaves the projection the panel closes instead of going stale.
+  const [sessionDetail, setSessionDetail] = useState<{ sessionId: string; turnId: string } | null>(null);
   const [legacyStorageKeys, setLegacyStorageKeys] = useState<string[]>([]);
   const sessionNodesRef = useRef<SessionFlowNode[]>([]);
   const sessionCanvasRef = useRef<SessionCanvas | null>(null);
@@ -348,12 +352,16 @@ function Canvas() {
   const freezeSessionSources = useCallback((nodeIds: string[], at: string) => {
     useStore.getState().freezeSources(nodeIds, at);
   }, []);
+  const openSessionDetail = useCallback((sessionId: string, turnId: string) => {
+    setSessionDetail({ sessionId, turnId });
+  }, []);
   const session = useSessionCanvas({
     canvasId: activeCanvasId,
     placement: sessionPlacement,
     onToggleCollapse: toggleSessionCollapsed,
     onConfigure: configureSession,
     onFreezeSources: freezeSessionSources,
+    onOpenDetail: openSessionDetail,
   });
   useEffect(() => { sessionCanvasRef.current = session.canvas; }, [session.canvas]);
   useEffect(() => {
@@ -365,6 +373,21 @@ function Canvas() {
   }, []);
   sessionNodesRef.current = session.nodes;
   const sessionCanvas = session.canvas;
+  // The panel reads the current projection each render, so usage that lands
+  // after the panel opened updates in place.
+  const sessionDetailNode = useMemo((): SessionTurnData | null => {
+    if (!sessionDetail) return null;
+    for (const candidate of session.nodes) {
+      if (candidate.data.stepKind !== 'session-turn') continue;
+      if (candidate.data.sessionId !== sessionDetail.sessionId) continue;
+      if (candidate.data.turnId !== sessionDetail.turnId) continue;
+      return candidate.data;
+    }
+    return null;
+  }, [sessionDetail, session.nodes]);
+  useEffect(() => {
+    if (sessionDetail && !sessionDetailNode) setSessionDetail(null);
+  }, [sessionDetail, sessionDetailNode]);
   const sessionTitles = sessionCanvas?.frames().map((frame) => frame.title ?? '').filter(Boolean) ?? [];
   // A canvas that holds only session frames is not empty: the landing hero
   // must not cover a session the dialog just placed.
@@ -2255,6 +2278,15 @@ function Canvas() {
         const node = nodes.find(n => n.id === id);
         if (node) centerNode(node, { duration: 300 });
       }} />}
+
+      {/* Session turn detail: usage and compaction are read-only (#45). */}
+      {sessionDetailNode && (
+        <SessionTurnDetailPanel
+          turnIndex={sessionDetailNode.index}
+          detail={sessionDetailNode.detail}
+          onClose={() => setSessionDetail(null)}
+        />
+      )}
 
       {/* Material reading overlay: select a passage, ask, the node lands on
           the canvas immediately (a view onto the material, not a container) */}

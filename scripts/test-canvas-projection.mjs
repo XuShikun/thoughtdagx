@@ -32,6 +32,7 @@ try {
       contents: `
         export * from './lib/unified/contract';
         export * from './lib/unified/projection';
+        export * from './lib/unified/usage';
         export * from './lib/unified/canvas-document';
         export * from './lib/unified/new-session';
         export * from './lib/unified/session-canvas';`,
@@ -51,6 +52,7 @@ try {
     createFrameForSession, reconfigureBlankFrame, cancelEmptyFrame,
     SessionCanvas, FRAME_MIN_WIDTH, SESSION_TURN_WIDTH, SESSION_TURN_HEIGHT,
     SESSION_COMPOSER_HEIGHT, SessionError,
+    frameUsageHeader, compactionsForTurn,
   } = mod;
 
   const snapshot = (over = {}) => ({
@@ -164,6 +166,69 @@ try {
     ok('a half stream survives a restart as running, not completed', frame.turns[1].status === 'running', JSON.stringify(frame.turns[1]));
   }
 
+  console.log('\nCompaction is a frame fact and never invents a turn');
+  {
+    const p = new SessionProjection();
+    p.applySnapshot(snapshot({
+      cursor: 10,
+      capabilities: { turnUsage: true, compaction: true },
+      turns: [turn(1)],
+    }));
+    p.applyEvent('s1', {
+      type: 'compaction',
+      compaction: {
+        compactionId: 'cmp-between', turnId: null, trigger: 'manual',
+        outcome: 'completed', seq: 11,
+      },
+      revision: 11,
+    });
+    let frame = p.frame('s1');
+    ok('a between-turn compaction lives on the frame, not on a turn',
+      frame.compactions?.length === 1 && frame.compactions[0].compactionId === 'cmp-between'
+      && frame.turns.length === 1 && frame.turns[0].compaction === undefined,
+      JSON.stringify({ turns: frame.turns, compactions: frame.compactions }));
+
+    p.applyEvent('s1', { type: 'turn', turnId: 'turn-2', index: 2, revision: 12 });
+    frame = p.frame('s1');
+    ok('the next turn becomes the display anchor of that compaction',
+      frame.compactions[0].turnId === null && frame.compactions[0].nextTurnId === 'turn-2',
+      JSON.stringify(frame.compactions));
+    ok('the carried entry is shown in the next turn detail',
+      same(compactionsForTurn('turn-2', frame.compactions).map((entry) => [entry.compactionId, entry.betweenTurns]),
+        [['cmp-between', true]]),
+      JSON.stringify(compactionsForTurn('turn-2', frame.compactions)));
+
+    p.applyEvent('s1', {
+      type: 'compaction',
+      compaction: {
+        compactionId: 'cmp-own', turnId: 'turn-1', trigger: 'auto',
+        outcome: 'completed', beforeTokens: 9, afterTokens: 4, seq: 13,
+      },
+      revision: 13,
+    });
+    frame = p.frame('s1');
+    ok('a turn-owned compaction stays attached to that turn',
+      frame.turns.find((candidate) => candidate.turnId === 'turn-1')?.compaction?.compactionId === 'cmp-own',
+      JSON.stringify(frame.turns));
+
+    p.applyEvent('s1', {
+      type: 'compaction',
+      compaction: {
+        compactionId: 'cmp-unknown', turnId: 'turn-99', trigger: 'auto',
+        outcome: 'completed', seq: 14,
+      },
+      revision: 14,
+    });
+    frame = p.frame('s1');
+    ok('a compaction naming an unknown turn creates no turn node',
+      frame.turns.length === 2, JSON.stringify(frame.turns.map((turn) => turn.turnId)));
+
+    const header = frameUsageHeader(frame.turns, frame.capabilities);
+    ok('the frame header skips turns without usage instead of estimating',
+      header.turnId === 'turn-1' && header.unreported === true && header.footprint === undefined,
+      JSON.stringify(header));
+  }
+
   console.log('\nTombstone and unregistered keep the last projection');
   {
     const p = new SessionProjection();
@@ -271,9 +336,16 @@ try {
     const hostSnapshot = {
       sessionId: 's1', provider: 'claude', cwd: '/work', title: 'Question',
       lease: 'owned', link: 'linked', status: 'idle', cursor: 12,
-      capabilities: { blankReconfigure: true },
+      capabilities: { blankReconfigure: true, turnUsage: true, compaction: true },
       turns: [
-        { turnId: 'turn-1', index: 1, status: 'completed', question: 'Q1', answer: 'A1', usage: { outputTokens: 3 }, compaction: { turnId: 'turn-1', beforeTokens: 9, afterTokens: 4 } },
+        {
+          turnId: 'turn-1', index: 1, status: 'completed', question: 'Q1', answer: 'A1',
+          usage: { uncachedInputTokens: 100, cacheReadTokens: 20, cacheWriteTokens: 5, outputTokens: 7, totalTokens: 132 },
+          compaction: {
+            compactionId: 'cmp-1', turnId: 'turn-1', trigger: 'auto',
+            outcome: 'completed', beforeTokens: 9, afterTokens: 4,
+          },
+        },
         { turnId: 'turn-2', index: 2, status: 'running', question: 'Q2' },
       ],
     };
@@ -311,6 +383,24 @@ try {
     ok('the frame header carries provider, cwd and run status',
       frameNode.data.provider === 'claude' && frameNode.data.cwd === '/work' && frameNode.data.status === 'idle',
       JSON.stringify(frameNode.data));
+    ok('the frame header reads the latest completed turn\'s context footprint',
+      frameNode.data.usage.supported === true && frameNode.data.usage.footprint === 125
+      && frameNode.data.usage.unreported === false,
+      JSON.stringify(frameNode.data.usage));
+    ok('the frame header chip is the latest completed compaction',
+      frameNode.data.compaction.supported === true
+      && frameNode.data.compaction.latest?.compactionId === 'cmp-1',
+      JSON.stringify(frameNode.data.compaction));
+    ok('the turn detail carries this turn\'s usage and compaction',
+      turnNodes[0].data.detail.usage.reported === true
+      && turnNodes[0].data.detail.usage.usage.totalTokens === 132
+      && turnNodes[0].data.detail.compactions[0]?.compactionId === 'cmp-1'
+      && turnNodes[0].data.detail.compactions[0]?.betweenTurns === false,
+      JSON.stringify(turnNodes[0].data.detail));
+    ok('a supported turn without usage is present but unreported',
+      turnNodes[1].data.detail.usage.supported === true
+      && turnNodes[1].data.detail.usage.reported === false,
+      JSON.stringify(turnNodes[1].data.detail));
     ok('a frame that already has turns cannot be reconfigured', canvas.canConfigure('s1') === false, String(canvas.canConfigure('s1')));
 
     canvas.setCollapsed('s1', true);

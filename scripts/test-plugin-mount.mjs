@@ -79,6 +79,7 @@ try {
   ok('the advertisement names the configured mount prefix', ad.mountPrefix === prefix, JSON.stringify(ad));
   ok('the advertisement names the package', ad.package === 'dsh-unified-canvas', JSON.stringify(ad));
   ok('the advertisement carries the package version', ad.version === DSH_PACKAGE.version, JSON.stringify(ad));
+  ok('the advertisement keeps DSH\'s detailed density by default', ad.performanceUsage === 'detailed', JSON.stringify(ad));
   ok('the plugin starts a 0.6.0 version line', /^0\.6\./.test(DSH_PACKAGE.version), DSH_PACKAGE.version);
 
   const api = routes.get(`prefix ${prefix}/api`);
@@ -122,6 +123,15 @@ try {
   ok('the default API stays /thoughtdag/api', fallback.routes.has('prefix /thoughtdag/api'));
   const fallbackAd = bootRows(fallback.listeners).find((row) => row.kind === 'global' && row.name === '__DSH_UNIFIED_CANVAS__');
   ok('the fallback advertisement names /thoughtdag', fallbackAd?.value?.mountPrefix === '/thoughtdag', JSON.stringify(fallbackAd?.value));
+
+  console.log('\nDensity follows the chat preference, with no canvas setting of its own');
+  const compact = standInHost();
+  compact.ctx.settings = {
+    describe: () => [{ ns: 'ui-chat', value: { performanceUsage: 'compact' } }],
+  };
+  await plugin.apply(compact.ctx, { whyTools: false, whyPrompt: false });
+  const compactAd = bootRows(compact.listeners).find((row) => row.kind === 'global' && row.name === '__DSH_UNIFIED_CANVAS__');
+  ok('a compact chat preference rides the same advertisement', compactAd?.value?.performanceUsage === 'compact', JSON.stringify(compactAd?.value));
 } finally {
   // nothing to clean up: every server above is closed in its own finally
 }

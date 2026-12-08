@@ -14,6 +14,7 @@ export interface UseSessionCanvasOptions {
   onToggleCollapse?: (sessionId: string) => void;
   onConfigure?: (sessionId: string) => void;
   onFreezeSources?: (nodeIds: string[], at: string) => void;
+  onOpenDetail?: (sessionId: string, turnId: string) => void;
 }
 
 export interface SessionCanvasHandle {
@@ -28,6 +29,7 @@ export function useSessionCanvas({
   onToggleCollapse,
   onConfigure,
   onFreezeSources,
+  onOpenDetail,
 }: UseSessionCanvasOptions): SessionCanvasHandle {
   // Build-time capability: the plugin sets VITE_DSH_BRIDGE; a plain web build
   // has no session host, so the feature is simply absent.
@@ -48,8 +50,14 @@ export function useSessionCanvas({
   // Callbacks may change identity every render (App's placement reads the live
   // canvas); hand the latest set to the long-lived controller after render.
   useEffect(() => {
-    canvas?.setCallbacks({ placement, onToggleCollapse, onConfigure, onFreezeSources });
-  }, [canvas, placement, onToggleCollapse, onConfigure, onFreezeSources]);
+    canvas?.setCallbacks({
+      placement,
+      onToggleCollapse,
+      onConfigure,
+      onFreezeSources,
+      onOpenDetail,
+    });
+  }, [canvas, placement, onToggleCollapse, onConfigure, onFreezeSources, onOpenDetail]);
 
   const subscribe = useCallback(
     (listener: () => void) => (canvas ? canvas.subscribe(listener) : () => {}),

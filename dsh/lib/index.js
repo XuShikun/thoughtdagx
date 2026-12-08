@@ -206,6 +206,18 @@ function allEvents(session) {
   return session.events ?? []
 }
 
+/** DSH's chat density preference, read for the canvas boot row. A missing or
+ *  unreadable settings service keeps the harness default instead of failing
+ *  the host. */
+function chatPerformanceUsage(ctx) {
+  try {
+    const descriptor = ctx.settings?.describe?.().find((row) => row.ns === 'ui-chat')
+    return descriptor?.value?.performanceUsage === 'compact' ? 'compact' : 'detailed'
+  } catch {
+    return 'detailed'
+  }
+}
+
 /** Session list the bridge exposes: identity + a cheap title, never the log. */
 function sessionSummary(session) {
   const header = session.header ?? {}
@@ -1455,7 +1467,9 @@ export async function apply(ctx, config) {
       readEvents: (sessionId) => eventsOfSession(ctx, sessionId),
     }),
     provider: 'claude',
-    capabilities: claudeBlankDriver.capabilities(),
+    // The DSH log carries assistant usage and the full compaction lifecycle,
+    // so the read half declares both (#45).
+    capabilities: { ...claudeBlankDriver.capabilities(), turnUsage: true, compaction: true },
     stateOf: (sessionId) => registry?.stateOf?.(sessionId) ?? null,
     registryStatus: () => registry?.status ?? 'ok',
     leaseOf: (sessionId) => registry?.get?.(sessionId)?.lease ?? null,
@@ -1490,10 +1504,21 @@ export async function apply(ctx, config) {
   // The host page is rendered by the harness; the browser half runs later and
   // needs the ONE runtime fact the build cannot know: where this profile
   // mounts the canvas. A structured boot row hands it over without a request,
-  // the same way the harness advertises its directory backend.
-  const advertisement = Object.freeze({ mountPrefix: prefix, version: PLUGIN_VERSION, package: PLUGIN_PACKAGE })
+  // the same way the harness advertises its directory backend. The chat
+  // density preference rides along so the canvas follows DSH's own setting
+  // instead of growing a toggle of its own (ADR 0009).
   ctx.on('webserver/index-inject', (table) => {
-    if (Array.isArray(table)) table.push({ kind: 'global', name: '__DSH_UNIFIED_CANVAS__', value: advertisement })
+    if (!Array.isArray(table)) return
+    table.push({
+      kind: 'global',
+      name: '__DSH_UNIFIED_CANVAS__',
+      value: Object.freeze({
+        mountPrefix: prefix,
+        version: PLUGIN_VERSION,
+        package: PLUGIN_PACKAGE,
+        performanceUsage: chatPerformanceUsage(ctx),
+      }),
+    })
   })
 
   // the interfaces the canvas registered (memory only: a restart forgets them, the canvas registers again at boot)
