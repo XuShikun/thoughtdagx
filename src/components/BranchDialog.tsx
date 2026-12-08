@@ -49,14 +49,19 @@ export default function BranchDialog({ target, onClose, onConfirm, onRepair }: B
   const [warning, setWarning] = useState<string | null>(null);
   const [failedChildId, setFailedChildId] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (!target) return;
+  // Opening the dialog for another turn starts from a clean slate. Reset
+  // during render rather than in an effect: the first paint is already
+  // correct and no cascading render is scheduled.
+  const targetKey = target ? `${target.sessionId}:${target.turnId}` : null;
+  const [lastTargetKey, setLastTargetKey] = useState(targetKey);
+  if (targetKey !== lastTargetKey) {
+    setLastTargetKey(targetKey);
     setSeed(false);
     setBusy(false);
     setError(null);
     setWarning(null);
     setFailedChildId(null);
-  }, [target?.sessionId, target?.turnId]);
+  }
 
   useEffect(() => {
     if (!target) return;
