@@ -169,6 +169,8 @@ export interface SessionFrameData {
   /** The composer's first keystroke creates the pending turn an injection can
    *  target before the question is sent (#33). */
   onCompose?: (sessionId: string) => void;
+  /** The composer was emptied before send: drop the unused pending node. */
+  onDiscardDraft?: (sessionId: string) => void;
   onSend?: (sessionId: string, question: string) => void;
   onCancel?: (sessionId: string, turnId: string) => void;
   onUnbind?: (sessionId: string) => void;
@@ -524,6 +526,7 @@ export class SessionCanvas {
           onToggleCollapse: this.onToggleCollapse,
           onConfigure: this.onConfigure,
           onCompose: this.handleCompose,
+          onDiscardDraft: this.handleDiscardDraft,
           onSend: this.handleSend,
           onCancel: this.handleCancel,
           onUnbind: this.handleUnbind,
@@ -1003,6 +1006,10 @@ export class SessionCanvas {
     this.composeTurn(sessionId);
   };
 
+  private readonly handleDiscardDraft = (sessionId: string): void => {
+    this.discardDraft(sessionId);
+  };
+
   private readonly handleSend = (sessionId: string, question: string): void => {
     void this.sendTurn(sessionId, question);
   };
@@ -1051,6 +1058,25 @@ export class SessionCanvas {
     this.saveSoon();
     this.notify();
     return { nodeId };
+  }
+
+  /** An emptied composer no longer has a question to send. Drop the draft
+   *  node so an abandoned attempt does not persist as an empty pending turn.
+   *  If the person already drew an injection into it, keep the node: the
+   *  drawn context is real work and must not disappear silently. */
+  discardDraft(sessionId: string): void {
+    const draft = this.doc.pendingTurns.find(
+      (turn) => turn.sessionId === sessionId && turn.submittedAt === undefined,
+    );
+    if (!draft) return;
+    const carriesEdge = this.doc.edges.some(
+      (edge) => edge.source === draft.nodeId || edge.target === draft.nodeId,
+    );
+    if (carriesEdge) return;
+    this.doc = removePendingTurnRef(this.doc, draft.nodeId);
+    this.projection.removePendingTurn(sessionId, draft.turnId);
+    this.saveSoon();
+    this.notify();
   }
 
   /** Send one question. The canvas owns the optimistic pending node: it is

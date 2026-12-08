@@ -353,8 +353,10 @@ export default function SessionFrameNode({ data, selected }: NodeProps<ThoughtNo
               onChange={(event) => {
                 const next = event.target.value;
                 // The first keystroke creates the pending turn an injection
-                // can target before the question is sent (#33).
+                // can target before the question is sent (#33). Emptying the
+                // composer drops that draft again unless it carries an edge.
                 if (draft === '' && next !== '') value.onCompose?.(value.sessionId);
+                if (draft !== '' && next === '') value.onDiscardDraft?.(value.sessionId);
                 setDraft(next);
               }}
               onKeyDown={(event) => {

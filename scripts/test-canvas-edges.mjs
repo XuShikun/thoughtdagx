@@ -241,6 +241,41 @@ try {
     canvas.dispose();
   }
 
+  console.log('\nAn emptied composer drops its unused draft');
+  {
+    const storage = memoryStorage();
+    const canvasId = 'canvas-draft';
+    await seedCanvas(storage, canvasId, canvasDocumentKey);
+    const canvas = new SessionCanvas({
+      provider: completedProvider(), storage, canvasId, nodeKind,
+    });
+    await canvas.load();
+
+    const first = canvas.composeTurn('s1');
+    canvas.discardDraft('s1');
+    ok('a draft with no drawn context is removed from the document',
+      !canvas.nodes().some((node) => node.id === first.nodeId),
+      JSON.stringify(canvas.nodes().map((node) => node.id)));
+
+    const second = canvas.composeTurn('s1');
+    ok('composing again starts a fresh draft', Boolean(second) && second.nodeId !== first.nodeId,
+      JSON.stringify({ first: first.nodeId, second: second?.nodeId }));
+
+    canvas.connectNodes('mat1', second.nodeId);
+    canvas.discardDraft('s1');
+    ok('a draft carrying an injection edge is kept for the person to send',
+      canvas.nodes().some((node) => node.id === second.nodeId),
+      JSON.stringify(canvas.nodes().map((node) => node.id)));
+
+    await canvas.persist();
+    const doc = await loadCanvasDocument(storage, canvasId);
+    ok('only the kept draft remains persisted',
+      doc?.pendingTurns.length === 1 && doc.pendingTurns[0].nodeId === second.nodeId
+      && doc.edges.some((edge) => edge.target === second.nodeId),
+      JSON.stringify({ pending: doc?.pendingTurns, edges: doc?.edges }));
+    canvas.dispose();
+  }
+
   console.log('\nA turn sent from the canvas can still source a reference');
   {
     const storage = memoryStorage();
