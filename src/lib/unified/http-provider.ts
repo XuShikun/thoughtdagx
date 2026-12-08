@@ -134,7 +134,7 @@ export function createHttpCanvasProvider(base: string): HttpCanvasProvider {
     dispatchSubagent: (sessionId: string, input: SubagentDispatchInput) =>
       request<{ runId: string }>('POST', `/sessions/${encode(sessionId)}/subagent`, input),
     importSession: (input: ImportSessionInput) =>
-      request<{ sessionId: string; generation: number }>('POST', '/imports', input),
+      request<{ sessionId: string; generation: number; reused?: boolean }>('POST', '/imports', input),
     releaseRuntime: (sessionId: string) =>
       request<void>('POST', `/sessions/${encode(sessionId)}/runtime/release`),
     // The one home canvas (#39): only an explicit "make home" (or the unbind

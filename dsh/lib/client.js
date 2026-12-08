@@ -114,6 +114,20 @@ window.__ModuleLoader__.load({
       // ── panel mode: the host's sidebar entry and main-column page ──
       const PANEL_ID = 'unified-canvas'
       const NS = 'dsh-unified-canvas'
+      // the host's language for the panel label and the workspace menu entry;
+      // the canvas itself keeps its own dictionaries
+      let t = key => key
+      if (ctx.locale && typeof ctx.effect === 'function') {
+        try {
+          ctx.effect(() => ctx.locale.register(NS, {
+            zh: { panel: 'ThoughtDAG', importExternal: '导入外部会话…' },
+            en: { panel: 'ThoughtDAG', importExternal: 'Import external session…' },
+          }), 'dsh-unified-canvas: dictionaries')
+          t = ctx.locale.bind(NS)
+        } catch (error) {
+          console.warn('[dsh-unified-canvas] locale unavailable:', error)
+        }
+      }
       let panelMode = false
       // the page element while the panel is selected (null otherwise)
       let pageEl = null
@@ -172,8 +186,6 @@ window.__ModuleLoader__.load({
             }, [])
             return h('div', { ref, className: 'dsh-td-page', 'data-td-page': '' })
           }
-          ctx.effect(() => ctx.locale.register(NS, { zh: { panel: 'ThoughtDAG' }, en: { panel: 'ThoughtDAG' } }), 'dsh-unified-canvas: dictionaries')
-          const t = ctx.locale.bind(NS)
           ctx.slots.inject('main', () => ctx.slots.register({ name: 'main', key: PANEL_ID, locale: NS, inject: () => ({}) }, PanelPage))
           ctx.slots.inject('sidebar.panellist', () => { const dispose = ctx.slots.register({ name: 'sidebar.panellist', id: PANEL_ID, order: 30, locale: NS, label: () => t('panel') }, PanelIcon); registered = true; return dispose })
           panelMode = true
@@ -231,6 +243,50 @@ window.__ModuleLoader__.load({
       // back to the conversation: the host's own navigation in panel mode, the overlay's close otherwise
       const close = () => { if (panelMode) { try { ctx.layout.selectPanel(null) } catch { closePanel() } } else closeFallback() }
 
+      // ── external-session import (ADR 0003) ──
+      // The entry sits on the harness's own workspace group menu; the canvas
+      // owns the three-step dialog. A cold start has no SPA listener yet, so
+      // the request is queued and flushed on the boot handshake.
+      let pendingImport = null
+      const openCanvas = () => {
+        if (panelMode) {
+          try { ctx.layout.selectPanel(PANEL_ID) } catch { ensureSrc(); overlay.hidden = false }
+        } else openFallback()
+      }
+      const flushPendingImport = () => {
+        if (!pendingImport) return
+        const payload = pendingImport
+        pendingImport = null
+        send('td:open-import', payload)
+      }
+      const requestImport = target => {
+        pendingImport = target
+        openCanvas()
+        if (spaReady) flushPendingImport()
+      }
+      const registerWorkspaceImport = scope => {
+        try {
+          scope.effect(() => scope.contextMenus.register({
+            id: 'unified-canvas.import-external',
+            target: 'workspace',
+            order: 350,
+            resolve: ({ workspaceId, path, displayTitle }) => [{
+              id: 'import-external',
+              label: t('importExternal'),
+              run: () => requestImport({ workspaceId, cwd: path, title: displayTitle }),
+            }],
+          }), 'dsh-unified-canvas: workspace import menu')
+        } catch (error) {
+          console.warn('[dsh-unified-canvas] workspace import menu unavailable:', error)
+        }
+      }
+      try {
+        if (ctx.contextMenus) registerWorkspaceImport(ctx)
+        else if (typeof ctx.inject === 'function') ctx.inject(['contextMenus'], registerWorkspaceImport)
+      } catch (error) {
+        console.warn('[dsh-unified-canvas] workspace import menu unavailable:', error)
+      }
+
       window.addEventListener('message', event => {
         if (event.origin !== location.origin || event.data?.source !== 'dsh-unified-canvas') return
         if (event.data.type === 'td:close') return close()
@@ -254,7 +310,8 @@ window.__ModuleLoader__.load({
           spaReady = true
           if (!panelMode && !overlay.hidden) { switchEl.hidden = true; showBand() }
           if (panelMode && pageEl) send('td:view', { shown: true, bar: false, desktop: desktop(), panel: true })
-          return syncCurrent()
+          syncCurrent()
+          return flushPendingImport()
         }
         // the canvas names its project: the band shows it (fallback mode only)
         if (event.data.type === 'td:title') { barTitle.textContent = typeof event.data.name === 'string' ? event.data.name : ''; return }

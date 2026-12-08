@@ -49,7 +49,7 @@ export interface CanvasSessionClient {
   reconfigureBlankSession(sessionId: string, input: BlankReconfigureInput): Promise<BlankReconfigureResult>;
   discardBlankSession(sessionId: string): Promise<void>;
   dispatchSubagent(sessionId: string, input: SubagentDispatchInput): Promise<{ runId: string }>;
-  importSession(input: ImportSessionInput): Promise<{ sessionId: string; generation: number }>;
+  importSession(input: ImportSessionInput): Promise<{ sessionId: string; generation: number; reused?: boolean }>;
   releaseRuntime(sessionId: string): Promise<void>;
 
   setModel(sessionId: string, model: string): Promise<void>;

@@ -1,0 +1,279 @@
+// The import core (#40, ADR 0003): one-time takeover of an external provider
+// session.
+//
+// An import is not a mirror. The host creates a new DSH session under a
+// deterministic id, seeds the provider transcript into it once at creation,
+// links the provider session, and makes the DSH session the sole writer from
+// then on. Nothing here ever writes back to, or deletes, the provider session.
+//
+// The driver is pure orchestration over four injected collaborators:
+//
+//   source    reads a provider transcript by session id (or answers
+//             `source-unreadable` before anything is created);
+//   host      resolves a registered workspace, creates the seeded DSH session
+//             under the id it is given, and attaches it to that workspace;
+//   registry  persists the import record: source facts, generation, lease,
+//             the `reserved → created → attached → ready` step, and anchors;
+//   liveness  the writer check from #27 (live / unknown / none).
+//
+// Steps are persisted as they complete. A failed or interrupted import
+// resumes from its last completed step on the next call with the same
+// generation: the deterministic id makes creation idempotent, and no step is
+// ever rolled back.
+
+import { createHash } from 'node:crypto'
+import { SessionError, asSessionError, createSessionQueue } from './contract.js'
+
+/** User-role rows the provider injects for an interruption; they are
+ *  harness bookkeeping, not conversation, and never enter the seed. */
+const SYNTHETIC_USER_LINES = Object.freeze([
+  /^\[Request interrupted by user\]$/,
+  /^\[Request interrupted by user for tool use\]$/,
+])
+
+/** True for a provider user row that is a synthetic interruption marker. */
+export function isSyntheticUserLine(text) {
+  if (typeof text !== 'string') return false
+  const trimmed = text.trim()
+  return SYNTHETIC_USER_LINES.some((pattern) => pattern.test(trimmed))
+}
+
+/** The deterministic DSH session id for one import generation. */
+export function importSessionId(provider, providerSessionId, generation = 0) {
+  const digest = createHash('sha256')
+    .update(`${provider}\0${providerSessionId}\0${generation}`)
+    .digest('hex')
+  return `session-import-${digest.slice(0, 32)}`
+}
+
+/**
+ * The seed turns of a provider transcript: synthetic user rows dropped, DSH
+ * turn ids assigned by position after filtering (`turn-1`, `turn-2`, …), so
+ * the same transcript always seeds the same ids.
+ */
+export function filterSeedTurns(turns) {
+  const kept = (Array.isArray(turns) ? turns : []).filter(
+    (turn) => turn && typeof turn === 'object' && !isSyntheticUserLine(turn.question),
+  )
+  return kept.map((turn, position) => ({
+    turnId: `turn-${position + 1}`,
+    question: typeof turn.question === 'string' ? turn.question : '',
+    answer: typeof turn.answer === 'string' ? turn.answer : '',
+    providerTurnId: turn.providerTurnId ?? null,
+    providerIndex: Number.isInteger(turn.providerIndex) ? turn.providerIndex : position,
+    rewind: turn.rewind ?? null,
+    fork: turn.fork ?? null,
+  }))
+}
+
+const SOURCE_KEY = (provider, providerSessionId) => `${provider}\0${providerSessionId}`
+
+function generationOf(input) {
+  const generation = input.generation ?? 0
+  if (!Number.isInteger(generation) || generation < 0) {
+    throw new SessionError('bad-request', 'generation must be a non-negative integer', { generation })
+  }
+  return generation
+}
+
+/**
+ * Create the import driver.
+ *
+ * @param {object} options
+ * @param {{ read: (request: object) => Promise<object> }} options.source
+ * @param {object} options.host - `resolveWorkspace`, `createImportedSession`,
+ *   `attachWorkspace`, and optionally `importedSessionExists`.
+ * @param {object} options.registry - the session registry.
+ * @param {{ checkSource: (input: object) => Promise<object> }} options.liveness
+ * @param {string} [options.provider] - the default provider id.
+ * @param {object} [options.logger]
+ */
+export function createImportDriver({
+  source,
+  host,
+  registry,
+  liveness,
+  provider: defaultProvider = 'claude',
+  logger = console,
+} = {}) {
+  if (!source || typeof source.read !== 'function') throw new TypeError('import driver needs a source')
+  if (!host || typeof host.createImportedSession !== 'function') throw new TypeError('import driver needs a host')
+  if (!registry) throw new TypeError('import driver needs a registry')
+  if (!liveness || typeof liveness.checkSource !== 'function') throw new TypeError('import driver needs a liveness detector')
+
+  // Same-source imports are single-flight; different sources run concurrently.
+  // Keyed by the provider session, not the id of a generation, because the
+  // writer check and the source read are the same fact for all generations.
+  const serializeSource = createSessionQueue()
+
+  function assertInput(input) {
+    const provider = input?.provider ?? defaultProvider
+    const providerSessionId = input?.providerSessionId
+    if (typeof providerSessionId !== 'string' || providerSessionId === '') {
+      throw new SessionError('bad-request', 'importSession needs a providerSessionId', { provider })
+    }
+    if (typeof provider !== 'string' || provider === '') {
+      throw new SessionError('bad-request', 'importSession needs a provider', { providerSessionId })
+    }
+    return { provider, providerSessionId }
+  }
+
+  async function readSource({ provider, providerSessionId, cwd }) {
+    let transcript
+    try {
+      transcript = await source.read({ provider, providerSessionId, cwd })
+    } catch (error) {
+      throw asSessionError(error)
+    }
+    if (!transcript || typeof transcript !== 'object') {
+      throw new SessionError('source-unreadable', `the provider session ${providerSessionId} has no transcript`, {
+        provider,
+        providerSessionId,
+      })
+    }
+    return transcript
+  }
+
+  async function resolveWorkspace(cwd) {
+    if (typeof cwd !== 'string' || cwd === '') {
+      throw new SessionError('workspace-unregistered', 'the imported session has no working directory', { cwd })
+    }
+    const workspace = await host.resolveWorkspace(cwd)
+    if (!workspace?.workspaceId) {
+      throw new SessionError('workspace-unregistered', `the working directory ${cwd} is not a registered workspace`, { cwd })
+    }
+    return workspace
+  }
+
+  /** The writer tri-state is a lock decision, not a refusal: a provably live
+   *  source or an unprovable one still imports, as a read-only snapshot. */
+  async function writerFacts({ providerSessionId }) {
+    const result = await liveness.checkSource({ providerSessionId })
+    const lockReason = result?.reason ?? null
+    const lease = result?.state === 'none' ? 'owned' : 'observed'
+    return { lease, lockReason, liveness: result?.state ?? 'unknown' }
+  }
+
+  async function persistAnchors(sessionId, turns) {
+    for (const turn of turns) {
+      await registry.saveTurnAnchor(sessionId, turn.turnId, {
+        providerTurnId: turn.providerTurnId,
+        providerIndex: turn.providerIndex,
+        rewind: turn.rewind,
+        fork: turn.fork,
+      })
+    }
+  }
+
+  async function finish({ sessionId, generation, transcript, turns, workspace, existing, writer }) {
+    const state = registry.get(sessionId)?.importState ?? null
+    // `reused` means this call opened what an earlier one built. A retry that
+    // completes creation is not a reuse even though a reserved record existed.
+    let minted = false
+
+    if (state !== 'created' && state !== 'attached' && state !== 'ready') {
+      const exists = typeof host.importedSessionExists === 'function'
+        ? await host.importedSessionExists(sessionId)
+        : false
+      if (!exists) {
+        await host.createImportedSession({
+          sessionId,
+          provider: transcript.provider ?? null,
+          providerSessionId: transcript.providerSessionId,
+          cwd: workspace.cwd,
+          workspaceId: workspace.workspaceId,
+          title: transcript.title ?? null,
+          leaf: transcript.leaf ?? null,
+          turns,
+        })
+        minted = true
+      }
+      // The anchors describe exactly the turns this creation seeded. Writing
+      // them here (not in the attach step) keeps a resumed import from
+      // anchoring turns the provider added after the seed.
+      await persistAnchors(sessionId, turns)
+      await registry.put(sessionId, { importState: 'created' })
+    }
+
+    if (state !== 'attached' && state !== 'ready') {
+      await host.attachWorkspace(sessionId, workspace.workspaceId)
+      await registry.put(sessionId, { importState: 'attached' })
+    }
+
+    await registry.put(sessionId, { importState: 'ready' })
+
+    logger?.info?.(
+      `[dsh-unified-canvas] imported ${transcript.providerSessionId} as ${sessionId} ` +
+        `(generation ${generation}, ${turns.length} turns, ${writer.lease}${writer.lockReason ? `/${writer.lockReason}` : ''})`,
+    )
+    return {
+      sessionId,
+      generation,
+      providerSessionId: transcript.providerSessionId,
+      reused: Boolean(existing) && !minted,
+    }
+  }
+
+  async function run({ provider, providerSessionId, generation, input }) {
+    const sessionId = importSessionId(provider, providerSessionId, generation)
+    const existing = registry.get(sessionId)
+    if (existing?.importState === 'ready') {
+      return { sessionId, generation, providerSessionId, reused: true }
+    }
+
+    // A resumed import keeps the writer facts it already recorded; re-checking
+    // would turn a persisted lock into a different answer mid-takeover.
+    const transcript = await readSource({ provider, providerSessionId, cwd: input.cwd })
+    // The target the user picked in the dialog is authoritative: the file's
+    // recorded cwd can be stale, and importing into it would either fail as
+    // unregistered or land in a workspace the user did not choose.
+    const cwd = input.cwd ?? transcript.cwd
+    const workspace = await resolveWorkspace(cwd)
+    const writer = existing
+      ? { lease: existing.lease, lockReason: existing.lockReason }
+      : await writerFacts({ providerSessionId })
+    const turns = filterSeedTurns(transcript.turns)
+
+    await registry.put(sessionId, {
+      provider,
+      providerSessionId,
+      link: 'linked',
+      importSource: {
+        provider,
+        providerSessionId,
+        title: transcript.title ?? input.title ?? null,
+        cwd,
+        leaf: transcript.leaf ?? null,
+      },
+      generation,
+      importState: existing?.importState ?? 'reserved',
+      lease: writer.lease,
+      lockReason: writer.lockReason,
+    })
+
+    return finish({
+      sessionId,
+      generation,
+      transcript: { ...transcript, cwd },
+      turns,
+      workspace,
+      existing,
+      writer,
+    })
+  }
+
+  return {
+    provider: defaultProvider,
+    importSession(input = {}) {
+      const { provider, providerSessionId } = assertInput(input)
+      const generation = generationOf(input)
+      return serializeSource(SOURCE_KEY(provider, providerSessionId), async () => {
+        try {
+          return await run({ provider, providerSessionId, generation, input })
+        } catch (error) {
+          throw asSessionError(error)
+        }
+      })
+    },
+  }
+}

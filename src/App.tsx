@@ -68,6 +68,7 @@ import { confirmDialog, toast, useUiStore } from './lib/ui-store';
 import ConfirmDialog from './components/ui/ConfirmDialog';
 import Toaster from './components/ui/Toaster';
 import NewSessionDialog, { type EditableBlankSession } from './components/NewSessionDialog';
+import ImportExternalDialog, { type ImportExternalTarget } from './components/ImportExternalDialog';
 import BranchDialog, { type BranchTarget } from './components/BranchDialog';
 import RedoDialog, { type RedoTarget } from './components/RedoDialog';
 import RestoreFilesDialog, { type RestoreTarget } from './components/RestoreFilesDialog';
@@ -329,6 +330,9 @@ function Canvas() {
   const activeCanvasId = useProjects((s) => s.activeId);
   const [newSessionOpen, setNewSessionOpen] = useState(false);
   const [reconfigureTarget, setReconfigureTarget] = useState<EditableBlankSession | null>(null);
+  // External-session import (#40): opened from the harness's workspace menu,
+  // which sends the workspace's cwd along with the request.
+  const [importTarget, setImportTarget] = useState<ImportExternalTarget | null>(null);
   // Read-only turn detail (#45). It follows the live projection by id; when
   // the turn leaves the projection the panel closes instead of going stale.
   const [sessionDetail, setSessionDetail] = useState<{ sessionId: string; turnId: string } | null>(null);
@@ -544,6 +548,16 @@ function Canvas() {
     void session.canvas?.takeOver();
   }, [session.canvas]);
   useEffect(() => { sessionCanvasRef.current = session.canvas; }, [session.canvas]);
+  // The harness's workspace menu opens the external import here; the dialog
+  // is shell-only for #40, while the host enforces every takeover rule.
+  useEffect(() => {
+    const onImport = (event: Event) => {
+      const detail = (event as CustomEvent<ImportExternalTarget | null>).detail;
+      setImportTarget(detail ?? {});
+    };
+    window.addEventListener('td:dsh-import', onImport);
+    return () => window.removeEventListener('td:dsh-import', onImport);
+  }, []);
   // Cross-context references live in the unified canvas document while a
   // bypass conversation is assembled by the project store's prompt builder.
   // This installs the one reader between them (#35).
@@ -2609,6 +2623,17 @@ function Canvas() {
           centerNode(n, { zoom: 1 });
         }
       }} />
+
+      <ImportExternalDialog
+        open={importTarget !== null}
+        target={importTarget}
+        provider={session.provider}
+        canvasId={activeCanvasId}
+        onClose={() => setImportTarget(null)}
+        onImported={async (created, draft) => {
+          await sessionCanvasRef.current?.attachCreated(created, draft);
+        }}
+      />
 
       <NewSessionDialog
         open={newSessionOpen || reconfigureTarget !== null}

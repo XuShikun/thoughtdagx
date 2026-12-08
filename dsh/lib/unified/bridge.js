@@ -153,8 +153,17 @@ export function createCanvasBridge({
       await registry.put(sessionId, { provider: provider ?? null, ...facts })
     }
     // Initial placement is conditional: never overwrite another canvas's home.
+    // A lost conditional write (`conflict`, two canvases placing at once) is
+    // retried once; the registry's write rereads under its metadata lock, and
+    // a real competing home answers `home-conflict` instead.
     if (homeCanvasId && typeof registry?.setHomeCanvas === 'function') {
-      await registry.setHomeCanvas(sessionId, homeCanvasId)
+      try {
+        await registry.setHomeCanvas(sessionId, homeCanvasId)
+      } catch (error) {
+        const normalized = asSessionError(error)
+        if (normalized.code !== 'conflict') throw normalized
+        await registry.setHomeCanvas(sessionId, homeCanvasId)
+      }
     }
   }
 

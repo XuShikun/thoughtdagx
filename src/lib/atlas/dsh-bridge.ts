@@ -307,11 +307,29 @@ export function installDshSessionsBridge(apiBase: string): void {
   // the client half tells us which session the chat shows; keep it for the
   // canvas to offer "mirror this one" and to name a fork's parent
   window.addEventListener('message', (ev: MessageEvent) => {
-    const d = ev.data as { source?: string; type?: string; session?: { id: string; title: string | null; cwd: string | null } | null } | null;
+    const d = ev.data as {
+      source?: string;
+      type?: string;
+      session?: { id: string; title: string | null; cwd: string | null } | null;
+      workspaceId?: string;
+      cwd?: string;
+      title?: string;
+    } | null;
     if (ev.origin !== window.location.origin || d?.source !== 'dsh-unified-canvas') return;
     if (d.type === 'td:current-session') {
       currentSession = d.session ?? null;
       window.dispatchEvent(new CustomEvent('td:dsh-current', { detail: currentSession }));
+    }
+    // the host's workspace menu asks for the import dialog; the dialog's own
+    // props are plain data so the canvas stays the only owner of the flow
+    if (d.type === 'td:open-import') {
+      window.dispatchEvent(new CustomEvent('td:dsh-import', {
+        detail: {
+          workspaceId: typeof d.workspaceId === 'string' ? d.workspaceId : null,
+          cwd: typeof d.cwd === 'string' ? d.cwd : null,
+          title: typeof d.title === 'string' ? d.title : null,
+        },
+      }));
     }
     if (d.type === 'td:view') {
       const was = shown;

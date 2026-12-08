@@ -80,6 +80,7 @@ export const ERROR_CODES = Object.freeze([
   'cwd-changed',
   'already-imported',
   'home-conflict',
+  'conflict',
   'source-unreadable',
   'source-busy',
   'unverified',
@@ -191,7 +192,7 @@ export const ACTION_CAPABILITY = Object.freeze({
  * @property {(sessionId: string, input: object) => Promise<{ sessionId: string, warning?: string }>} reconfigureBlankSession
  * @property {(sessionId: string) => Promise<void>} discardBlankSession
  * @property {(sessionId: string, input: object) => Promise<{ runId: string }>} dispatchSubagent
- * @property {(input: object) => Promise<{ sessionId: string, generation: number }>} importSession
+ * @property {(input: object) => Promise<{ sessionId: string, generation: number, providerSessionId: string, reused: boolean }>} importSession
  * @property {(sessionId: string) => Promise<void>} releaseRuntime
  * @property {(sessionId: string, model: string) => Promise<void>} [setModel]
  * @property {(sessionId: string, mode: string) => Promise<void>} [setPermissionMode]
@@ -251,6 +252,7 @@ const STATUS_BY_CODE = Object.freeze({
   'invalid-state': 409,
   'unlinked-session': 409,
   'home-conflict': 409,
+  'conflict': 409,
   'divergence': 409,
   'already-imported': 409,
   'cwd-busy': 409,

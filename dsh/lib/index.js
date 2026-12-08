@@ -88,6 +88,9 @@ import { createRuntimeManager, DEFAULT_CAPACITY, DEFAULT_IDLE_MS } from './unifi
 import { createTurnDriver } from './unified/turn-driver.js'
 import { createStorageRegistry } from './unified/session-registry.js'
 import { createSourceLiveness } from './unified/source-liveness.js'
+import { createImportDriver } from './unified/import-driver.js'
+import { createClaudeSource } from './unified/claude-source.js'
+import { createDshImportHost } from './unified/dsh-import-host.js'
 import { createModelCatalog, ensureModelRoute } from './unified/model-catalog.js'
 
 export const inject = ['webServer', 'sessions', 'sessionController', 'agents', 'llm', 'attachments', 'web', 'tools', 'commands', 'systemPrompt', 'approval', 'storageDomain']
@@ -1404,6 +1407,15 @@ export async function apply(ctx, config) {
   if (config?.canvasRegistry == null) {
     ctx.effect(() => () => registry.close())
   }
+  // The shared writer detector (#27): import, divergence and the redo/repair
+  // preflight all call this one instance. It reads the provider CLI's live
+  // session registry only when a caller asks; there is no polling. The host
+  // ledger supplies the own-runtime binding when the runtime manager lands.
+  const liveness = config?.sourceLiveness ?? createSourceLiveness({
+    ownPid: process.pid,
+    isOwnRuntime: config?.isOwnRuntime,
+    logger: ctx.logger,
+  })
   // The production Claude driver owns the blank-session actions (#28): the
   // dialog's confirm creates the DSH session, provider re-select reuses it,
   // cwd replacement mints and archives, cancel archives. Tests and hosts that
@@ -1422,6 +1434,24 @@ export async function apply(ctx, config) {
     provider: 'claude',
     serialize: claudeQueue,
     isCanvasCreated: (sessionId) => registry?.get?.(sessionId)?.canvasCreated === true,
+  })
+  // The import half (#40, ADR 0003): one deterministic DSH session, the
+  // provider transcript seeded at creation, the provider session linked once.
+  // The source and host are injectable so S2 can hold the transaction against
+  // fakes; production reads ~/.claude/projects and creates the seeded session
+  // through the harness.
+  const claudeImport = createImportDriver({
+    source: config?.importSource ?? createClaudeSource({ logger: ctx.logger }),
+    host: config?.importHost ?? createDshImportHost({
+      ctx,
+      resolveWorkspace: dshBlankHost.resolveWorkspace,
+      workspaceRegistry: () => workspaceRegistry,
+      logger: ctx.logger,
+    }),
+    registry,
+    liveness,
+    provider: 'claude',
+    logger: ctx.logger,
   })
   // The runtime lifecycle (#30, ADR 0011): lazily started, ten idle minutes,
   // host cap four with LRU-idle eviction and queueing. The factory is the DSH
@@ -1562,6 +1592,7 @@ export async function apply(ctx, config) {
       ...claudeTurns,
       ...claudeFork,
       ...claudeRedo,
+      ...claudeImport,
       // The merge of the halves: the read half's usage/compaction facts plus
       // the blank, fork and redo halves' switches (the later spread would
       // otherwise drop the read half's declarations).
@@ -1573,15 +1604,6 @@ export async function apply(ctx, config) {
       }),
     },
   }
-  // The shared writer detector (#27): import, divergence and the redo/repair
-  // preflight all call this one instance. It reads the provider CLI's live
-  // session registry only when a caller asks; there is no polling. The host
-  // ledger supplies the own-runtime binding when the runtime manager lands.
-  const liveness = config?.sourceLiveness ?? createSourceLiveness({
-    ownPid: process.pid,
-    isOwnRuntime: config?.isOwnRuntime,
-    logger: ctx.logger,
-  })
   const canvasBridge = createCanvasBridge({
     drivers,
     registry,

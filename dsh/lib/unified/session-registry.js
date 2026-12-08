@@ -52,6 +52,9 @@ const importSource = z.object({
   providerSessionId: z.string(),
   title: z.string().nullable().default(null),
   cwd: z.string().nullable().default(null),
+  /** The provider's last main-chain entry at import time. Divergence (#42)
+   *  compares the source's current leaf against it. */
+  leaf: nullableString,
 })
 
 const lineage = z.object({
