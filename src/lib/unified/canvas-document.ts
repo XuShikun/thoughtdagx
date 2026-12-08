@@ -29,6 +29,30 @@ export interface CanvasFrameRef {
   collapsed: boolean;
 }
 
+/** The three strokes are the whole cross-context grammar: solid is the same
+ *  managed context, dashed a single-turn reference, dotted a full reference or
+ *  an injection (ADR 0006). A stroke never changes after the edge is drawn. */
+export type CanvasEdgeStroke = 'solid' | 'dashed' | 'dotted';
+
+/** Direction and target decide reference vs injection; the stroke only says
+ *  how much context travels. */
+export type CanvasEdgeKind = 'reference' | 'injection' | 'continuation';
+
+/** One cross-context edge. Endpoints are node ids, never frame ids: the node
+ *  carries its session/frame identity, so a rebind or a moved node does not
+ *  rewrite the edge. `contextDepth` is present for a full reference or an
+ *  injection (both dotted); an absent depth is a single-turn (dashed)
+ *  reference or a continuation (solid). */
+export interface CanvasEdgeRef {
+  edgeId: string;
+  source: string;
+  target: string;
+  stroke: CanvasEdgeStroke;
+  kind: CanvasEdgeKind;
+  contextDepth?: 'full';
+  createdAt: string;
+}
+
 /** A turn's node identity, never its content. `position`/`collapsed` are
  *  display state; everything else is re-derived from the host. */
 export interface CanvasTurnRef {
@@ -65,6 +89,9 @@ export interface CanvasDocument {
   frames: CanvasFrameRef[];
   turns: CanvasTurnRef[];
   pendingTurns: CanvasPendingTurnRef[];
+  /** Cross-context edges are the only record of a reference or injection:
+   *  no canvas node stores a reference list (ADR 0006). */
+  edges: CanvasEdgeRef[];
 }
 
 export interface CanvasFrameInput {
@@ -102,6 +129,7 @@ export function emptyCanvasDocument(canvasId: string): CanvasDocument {
     frames: [],
     turns: [],
     pendingTurns: [],
+    edges: [],
   };
 }
 
@@ -120,6 +148,7 @@ export function parseCanvasDocument(raw: unknown): CanvasDocument | null {
   if (value.frames !== undefined && !Array.isArray(value.frames)) return null;
   if (value.turns !== undefined && !Array.isArray(value.turns)) return null;
   if (value.pendingTurns !== undefined && !Array.isArray(value.pendingTurns)) return null;
+  if (value.edges !== undefined && !Array.isArray(value.edges)) return null;
 
   const frames: CanvasFrameRef[] = [];
   for (const frame of (value.frames as unknown[] | undefined) ?? []) {
@@ -136,6 +165,11 @@ export function parseCanvasDocument(raw: unknown): CanvasDocument | null {
     const ref = parsePendingTurnRef(turn);
     if (ref) pendingTurns.push(ref);
   }
+  const edges: CanvasEdgeRef[] = [];
+  for (const edge of (value.edges as unknown[] | undefined) ?? []) {
+    const ref = parseEdgeRef(edge);
+    if (ref) edges.push(ref);
+  }
 
   return {
     schemaVersion: CANVAS_DOCUMENT_SCHEMA_VERSION,
@@ -143,6 +177,7 @@ export function parseCanvasDocument(raw: unknown): CanvasDocument | null {
     frames,
     turns,
     pendingTurns,
+    edges,
   };
 }
 
@@ -212,6 +247,37 @@ function parsePendingTurnRef(raw: unknown): CanvasPendingTurnRef | null {
   return ref;
 }
 
+const EDGE_STROKES = new Set<CanvasEdgeStroke>(['solid', 'dashed', 'dotted']);
+const EDGE_KINDS = new Set<CanvasEdgeKind>(['reference', 'injection', 'continuation']);
+
+/** An edge is rebuilt from its allowed keys like every other ref: a foreign
+ *  field (an anchor, a cached payload) cannot survive a save/load round trip. */
+function parseEdgeRef(raw: unknown): CanvasEdgeRef | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const value = raw as Record<string, unknown>;
+  if (
+    typeof value.edgeId !== 'string'
+    || typeof value.source !== 'string'
+    || typeof value.target !== 'string'
+    || typeof value.stroke !== 'string'
+    || !EDGE_STROKES.has(value.stroke as CanvasEdgeStroke)
+    || typeof value.kind !== 'string'
+    || !EDGE_KINDS.has(value.kind as CanvasEdgeKind)
+  ) {
+    return null;
+  }
+  const ref: CanvasEdgeRef = {
+    edgeId: value.edgeId,
+    source: value.source,
+    target: value.target,
+    stroke: value.stroke as CanvasEdgeStroke,
+    kind: value.kind as CanvasEdgeKind,
+    createdAt: typeof value.createdAt === 'string' ? value.createdAt : '',
+  };
+  if (value.contextDepth === 'full') ref.contextDepth = 'full';
+  return ref;
+}
+
 function parsePosition(raw: unknown): CanvasPosition | null {
   if (!raw || typeof raw !== 'object') return null;
   const value = raw as Record<string, unknown>;
@@ -275,17 +341,36 @@ export function rebindSession(doc: CanvasDocument, oldSessionId: string, newSess
     pendingTurns: doc.pendingTurns.map((turn) => (
       turn.sessionId === oldSessionId ? { ...turn, sessionId: newSessionId } : turn
     )),
+    // Turn node ids embed the session id, so an endpoint must follow a rebind
+    // or a blank's pending edge would dangle after a cwd change.
+    edges: doc.edges.map((edge) => ({
+      ...edge,
+      source: rebindNodeId(edge.source, oldSessionId, newSessionId),
+      target: rebindNodeId(edge.target, oldSessionId, newSessionId),
+    })),
   };
 }
 
+function rebindNodeId(nodeId: string, oldSessionId: string, newSessionId: string): string {
+  const turnPrefix = `session-turn:${oldSessionId}:`;
+  if (nodeId.startsWith(turnPrefix)) return `session-turn:${newSessionId}:${nodeId.slice(turnPrefix.length)}`;
+  if (nodeId === `session-frame:${oldSessionId}`) return `session-frame:${newSessionId}`;
+  return nodeId;
+}
+
 /** Turning a session frame back into canvas-native layout keeps its refs but
- *  unlinks them from the session. */
+ *  unlinks them from the session. Every edge touching that frame's turns goes
+ *  with it: an edge whose endpoint no longer exists would be a dangling line. */
 export function unbindSession(doc: CanvasDocument, sessionId: string): CanvasDocument {
+  const turnPrefix = `session-turn:${sessionId}:`;
+  const frameId = `session-frame:${sessionId}`;
+  const touchesSession = (nodeId: string): boolean => nodeId.startsWith(turnPrefix) || nodeId === frameId;
   return {
     ...doc,
     frames: doc.frames.filter((frame) => frame.sessionId !== sessionId),
     turns: doc.turns.filter((turn) => turn.sessionId !== sessionId),
     pendingTurns: doc.pendingTurns.filter((turn) => turn.sessionId !== sessionId),
+    edges: doc.edges.filter((edge) => !touchesSession(edge.source) && !touchesSession(edge.target)),
   };
 }
 
@@ -333,6 +418,38 @@ export function upsertPendingTurnRef(
 
 export function removePendingTurnRef(doc: CanvasDocument, nodeId: string): CanvasDocument {
   return { ...doc, pendingTurns: doc.pendingTurns.filter((turn) => turn.nodeId !== nodeId) };
+}
+
+/** Add or replace one edge by id. Replacing is only for CRUD bookkeeping;
+ *  depth is never rewritten by a later gesture, so callers remove and redraw
+ *  instead of editing `contextDepth`. */
+export function addCanvasEdge(doc: CanvasDocument, edge: CanvasEdgeRef): CanvasDocument {
+  const edges = doc.edges.slice();
+  const index = edges.findIndex((candidate) => candidate.edgeId === edge.edgeId);
+  if (index === -1) edges.push(edge);
+  else edges[index] = edge;
+  return { ...doc, edges };
+}
+
+export function removeCanvasEdge(doc: CanvasDocument, edgeId: string): CanvasDocument {
+  return { ...doc, edges: doc.edges.filter((edge) => edge.edgeId !== edgeId) };
+}
+
+export function removeCanvasEdges(doc: CanvasDocument, edgeIds: Iterable<string>): CanvasDocument {
+  const doomed = new Set(edgeIds);
+  if (doomed.size === 0) return doc;
+  return { ...doc, edges: doc.edges.filter((edge) => !doomed.has(edge.edgeId)) };
+}
+
+/** Remove every edge whose either endpoint satisfies the predicate. */
+export function removeCanvasEdgesTouching(
+  doc: CanvasDocument,
+  predicate: (nodeId: string) => boolean,
+): CanvasDocument {
+  return {
+    ...doc,
+    edges: doc.edges.filter((edge) => !predicate(edge.source) && !predicate(edge.target)),
+  };
 }
 
 export function turnRefsOf(doc: CanvasDocument): CanvasTurnRef[] {

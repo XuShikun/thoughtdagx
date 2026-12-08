@@ -1,5 +1,5 @@
 import { Circle, CircleCheck, CircleX, Info, Loader2, Minimize2, Wrench } from 'lucide-react';
-import type { NodeProps } from '@xyflow/react';
+import { Handle, Position, type NodeProps } from '@xyflow/react';
 import type { ThoughtNode as ThoughtNodeType } from '../types';
 import type { SessionTurnData } from '../lib/unified/session-canvas';
 import { useT, fmt } from '../i18n';
@@ -117,6 +117,38 @@ export default function SessionTurnNode({ data, selected }: NodeProps<ThoughtNod
           )}
         </div>
       )}
+
+      {/* A completed turn can source a reference; a pending turn accepts
+          injections from canvas nodes. Neither port implies a depth: the
+          gesture picks the stroke once (#33). */}
+      {(value.status === 'completed' || value.status === 'unavailable') && (
+        <Handle
+          type="source"
+          position={Position.Right}
+          id="reference"
+          // An unavailable turn still carries persisted references, but it
+          // cannot source a new one: only completed turns have an answer.
+          isConnectable={value.status === 'completed'}
+          className="!bg-accent !border-2 !border-white tdag-handle !w-3.5 !h-3.5"
+        />
+      )}
+      {value.status === 'pending' && (
+        <Handle
+          type="target"
+          position={Position.Left}
+          id="inject"
+          className="!bg-accent !border-2 !border-white tdag-handle !w-3.5 !h-3.5"
+        />
+      )}
+      {/* Continuation edges enter a turn from the top like the project
+          grammar; no manual gesture makes one, so the port is inert. */}
+      <Handle
+        type="target"
+        position={Position.Top}
+        id="top"
+        isConnectable={false}
+        className="!bg-transparent !w-0 !h-0 !border-0 !pointer-events-none"
+      />
     </div>
   );
 }

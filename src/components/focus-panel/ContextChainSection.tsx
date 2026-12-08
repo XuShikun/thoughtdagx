@@ -63,7 +63,6 @@ export default function ContextChainSection({
   onFocusNode?: (id: string) => void;
 }) {
   const setSelectedNodeId = useStore((s) => s.setSelectedNodeId);
-  const setEdgeStructural = useStore((s) => s.setEdgeStructural);
   const staleAll = useStore((s) => s.staleIds);
   const staleFps = useStore((s) => s.staleFps);
   const staleVerdicts = useStore((s) => s.staleVerdicts);
@@ -136,10 +135,11 @@ export default function ContextChainSection({
                     {ref.source.data.question.slice(0, 60)}{ref.source.data.question.length > 60 ? '…' : ''}
                   </span>
                   {staleDot(ref.source.id)}
+                  {/* The badge states the depth; it is not a control. Depth
+                      is fixed when the edge is drawn (ADR 0006, #33). */}
                   <span
-                    onClick={(e) => { e.stopPropagation(); setEdgeStructural(ref.edge.id, true); }}
-                    title={t('edge.depthToggleTitle')}
-                    className={`text-2xs px-1.5 py-px rounded-full shrink-0 cursor-pointer transition-shadow hover:ring-1 hover:ring-accent/40 ${ref.depth === 'full' ? 'bg-accent/10 text-accent' : 'bg-wash text-ink-faint'}`}
+                    title={t(ref.depth === 'full' ? 'chain.refDepthFull' : 'chain.refDepthQuote')}
+                    className={`text-2xs px-1.5 py-px rounded-full shrink-0 ${ref.depth === 'full' ? 'bg-accent/10 text-accent' : 'bg-wash text-ink-faint'}`}
                   >
                     {t(ref.depth === 'full' ? 'chain.refDepthFull' : 'chain.refDepthQuote')} →—
                   </span>

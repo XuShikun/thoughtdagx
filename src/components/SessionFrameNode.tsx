@@ -350,7 +350,13 @@ export default function SessionFrameNode({ data, selected }: NodeProps<ThoughtNo
             <textarea
               rows={1}
               value={draft}
-              onChange={(event) => setDraft(event.target.value)}
+              onChange={(event) => {
+                const next = event.target.value;
+                // The first keystroke creates the pending turn an injection
+                // can target before the question is sent (#33).
+                if (draft === '' && next !== '') value.onCompose?.(value.sessionId);
+                setDraft(next);
+              }}
               onKeyDown={(event) => {
                 if (event.key === 'Enter' && !event.shiftKey) {
                   event.preventDefault();

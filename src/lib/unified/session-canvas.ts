@@ -11,7 +11,7 @@
 // and never enter the project store, so a reload always re-reads the session
 // instead of trusting a snapshot in canvas data (ADR 0005).
 
-import type { NodeChange } from '@xyflow/react';
+import type { EdgeChange, NodeChange } from '@xyflow/react';
 import type {
   ModelOption,
   PermissionMode,
@@ -34,12 +34,16 @@ import {
   type TurnProjection,
 } from './projection';
 import {
+  addCanvasEdge,
   addFrame,
   canvasDocumentKey,
   emptyCanvasDocument,
   moveFrame,
   parseCanvasDocument,
   readCanvasDocument,
+  removeCanvasEdge,
+  removeCanvasEdges,
+  removeCanvasEdgesTouching,
   removePendingTurnRef,
   saveCanvasDocument,
   setFrameCollapsed,
@@ -48,11 +52,20 @@ import {
   upsertTurnRef,
   type CanvasDocument,
   type CanvasDocumentStorage,
+  type CanvasEdgeRef,
   type CanvasFrameRef,
   type CanvasPendingTurnRef,
   type CanvasPosition,
   type CanvasTurnRef,
 } from './canvas-document';
+import {
+  edgeForGesture,
+  parseSessionTurnNodeId,
+  strokeOfEdge,
+  type CanvasNodeKind,
+  type EdgeEndpoint,
+  type EdgeRejectionReason,
+} from './canvas-edges';
 import { reconfigureBlankFrame, type NewSessionDraft } from './new-session';
 import {
   compactionsForTurn,
@@ -153,6 +166,9 @@ export interface SessionFrameData {
   compaction: FrameCompactionHeader;
   onToggleCollapse?: (sessionId: string) => void;
   onConfigure?: (sessionId: string) => void;
+  /** The composer's first keystroke creates the pending turn an injection can
+   *  target before the question is sent (#33). */
+  onCompose?: (sessionId: string) => void;
   onSend?: (sessionId: string, question: string) => void;
   onCancel?: (sessionId: string, turnId: string) => void;
   onUnbind?: (sessionId: string) => void;
@@ -200,6 +216,26 @@ export interface SessionFlowNode {
   zIndex?: number;
 }
 
+/** The React-Flow edge the unified controller owns. The stroke rides the
+ *  style, the grammar rides `data`; there is deliberately no depth toggle. */
+export interface SessionFlowEdge {
+  id: string;
+  type: 'unified';
+  source: string;
+  target: string;
+  sourceHandle: string;
+  targetHandle: string;
+  style: Record<string, unknown>;
+  markerEnd: { type: 'arrowclosed'; color: string; width: number; height: number };
+  data: {
+    stroke: CanvasEdgeRef['stroke'];
+    kind: CanvasEdgeRef['kind'];
+    contextDepth?: 'full';
+    onDeleteEdge?: (edgeId: string) => void;
+  };
+  selected?: boolean;
+}
+
 export interface SessionCanvasOptions {
   provider: SessionProvider | null;
   storage: CanvasDocumentStorage | null;
@@ -209,6 +245,9 @@ export interface SessionCanvasOptions {
   /** Header affordances; the canvas layer stays free of React state. */
   onToggleCollapse?: (sessionId: string) => void;
   onConfigure?: (sessionId: string) => void;
+  /** Resolve a project canvas node's kind for edge validation. Session ids are
+   *  recognised by prefix without asking. Unknown nodes read as canvas nodes. */
+  nodeKind?: (nodeId: string) => CanvasNodeKind | 'frame' | undefined;
   /** Called once a send is submitted with the canvas nodes that went into
    *  its staged context. The app freezes them: a sent source is read-only
    *  until explicitly unfrozen (#32). */
@@ -243,6 +282,7 @@ export class SessionCanvas {
   private onConfigure: ((sessionId: string) => void) | undefined;
   private onFreezeSources: ((nodeIds: string[], at: string) => void) | undefined;
   private onOpenDetail: ((sessionId: string, turnId: string) => void) | undefined;
+  private nodeKind: ((nodeId: string) => CanvasNodeKind | 'frame' | undefined) | undefined;
   private usageDensity: UsageDensity;
 
   private projection = new SessionProjection();
@@ -258,6 +298,7 @@ export class SessionCanvas {
   private commitTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly streams = new Map<string, { stop: () => void }>();
   private readonly selected = new Set<string>();
+  private readonly selectedEdges = new Set<string>();
   /** Drag positions not yet committed to the document. */
   private readonly pendingPositions = new Map<string, CanvasPosition>();
   /** sessionId -> the pending node a send is waiting on. */
@@ -277,6 +318,7 @@ export class SessionCanvas {
     this.onConfigure = options.onConfigure;
     this.onFreezeSources = options.onFreezeSources;
     this.onOpenDetail = options.onOpenDetail;
+    this.nodeKind = options.nodeKind;
     // Density is DSH's preference, advertised on the boot global; the canvas
     // never grows a setting of its own (ADR 0009).
     this.usageDensity = injectedUsageDensity();
@@ -300,8 +342,10 @@ export class SessionCanvas {
     onConfigure?: (sessionId: string) => void;
     onFreezeSources?: (nodeIds: string[], at: string) => void;
     onOpenDetail?: (sessionId: string, turnId: string) => void;
+    nodeKind?: (nodeId: string) => CanvasNodeKind | 'frame' | undefined;
   }): void {
     if (callbacks.placement) this.placement = callbacks.placement;
+    if (callbacks.nodeKind) this.nodeKind = callbacks.nodeKind;
     this.onToggleCollapse = callbacks.onToggleCollapse;
     this.onConfigure = callbacks.onConfigure;
     this.onFreezeSources = callbacks.onFreezeSources;
@@ -413,6 +457,12 @@ export class SessionCanvas {
     return nodeId.startsWith('session-frame:') || nodeId.startsWith('session-turn:');
   }
 
+  /** Cross-context edges the unified layer owns; split edge changes the same
+   *  way node changes are split. */
+  ownsEdge(edgeId: string): boolean {
+    return edgeId.startsWith('ctx-edge:');
+  }
+
   nodes(): SessionFlowNode[] {
     const out: SessionFlowNode[] = [];
     for (const frame of this.projection.frames()) {
@@ -473,6 +523,7 @@ export class SessionCanvas {
           compaction: frameCompactionHeader(frame.compactions, frame.capabilities),
           onToggleCollapse: this.onToggleCollapse,
           onConfigure: this.onConfigure,
+          onCompose: this.handleCompose,
           onSend: this.handleSend,
           onCancel: this.handleCancel,
           onUnbind: this.handleUnbind,
@@ -525,6 +576,220 @@ export class SessionCanvas {
     }
     return out;
   }
+
+  /** The document's cross-context edges as React Flow edges. Edges into a
+   *  collapsed frame's turns are skipped: their endpoint is not rendered. */
+  edges(): SessionFlowEdge[] {
+    const visible = new Set<string>();
+    for (const frame of this.projection.frames()) {
+      if (frame.collapsed) continue;
+      for (const ref of this.layoutRefsOf(frame.sessionId)) {
+        if (frame.turns.some((turn) => turn.turnId === ref.turnId)) visible.add(ref.nodeId);
+      }
+    }
+    const out: SessionFlowEdge[] = [];
+    for (const edge of this.doc.edges) {
+      const source = this.resolveEndpoint(edge.source);
+      const target = this.resolveEndpoint(edge.target);
+      if (!source || !target) continue;
+      if (source.kind === 'frame' || target.kind === 'frame') continue;
+      if (source.kind === 'session-turn' && !visible.has(edge.source)) continue;
+      if (target.kind === 'session-turn' && !visible.has(edge.target)) continue;
+      const stroke = strokeOfEdge(edge);
+      const style = stroke === 'dotted'
+        ? { stroke: 'var(--color-accent)', strokeWidth: 3, strokeDasharray: '0.5 5', strokeLinecap: 'round' }
+        : stroke === 'dashed'
+          ? { stroke: 'var(--color-accent)', strokeWidth: 2, strokeDasharray: '8 4' }
+          : { stroke: 'var(--color-accent)', strokeWidth: 2 };
+      out.push({
+        id: edge.edgeId,
+        type: 'unified',
+        source: edge.source,
+        target: edge.target,
+        // A reference leaves the turn's right port; an injection leaves a
+        // canvas node's ordinary bottom port.
+        sourceHandle: source.kind === 'session-turn' ? 'reference' : 'continue',
+        // Only a pending turn accepts an injection; a continuation enters a
+        // turn from the top like the within-frame grammar.
+        targetHandle: target.kind === 'session-turn'
+          ? (target.pending ? 'inject' : 'top')
+          : 'top',
+        style,
+        markerEnd: { type: 'arrowclosed' as const, color: 'var(--color-accent)', width: 16, height: 16 },
+        data: {
+          stroke,
+          kind: edge.kind,
+          ...(edge.contextDepth ? { contextDepth: edge.contextDepth } : {}),
+          onDeleteEdge: this.handleDeleteEdge,
+        },
+        selected: this.selectedEdges.has(edge.edgeId),
+      });
+    }
+    return out;
+  }
+
+  // ---- cross-context edges ------------------------------------------------
+
+  /** Resolve one drag/click gesture into an edge, or refuse it with a reason
+   *  the UI can localize. Depth is chosen here and never changed afterwards. */
+  connectNodes(
+    sourceId: string,
+    targetId: string,
+    options?: { alt?: boolean; stroke?: 'solid' },
+  ): { ok: true; edge: CanvasEdgeRef } | { ok: false; reason: EdgeRejectionReason } {
+    if (!this.writable) return { ok: false, reason: 'read-only' };
+    const source = this.resolveEndpoint(sourceId);
+    const target = this.resolveEndpoint(targetId);
+    if (!source || !target) return { ok: false, reason: 'invalid-target' };
+    const result = edgeForGesture(source, target, {
+      alt: options?.alt,
+      stroke: options?.stroke,
+      existing: this.doc.edges,
+      turnIndex: (nodeId) => this.turnIndexOfNode(nodeId),
+    });
+    if (!result.ok) return { ok: false, reason: result.reason };
+    this.doc = addCanvasEdge(this.doc, result.edge);
+    if (result.absorbed.length > 0) {
+      this.doc = removeCanvasEdges(this.doc, result.absorbed);
+      for (const edgeId of result.absorbed) this.selectedEdges.delete(edgeId);
+    }
+    this.saveSoon();
+    this.notify();
+    return { ok: true, edge: result.edge };
+  }
+
+  removeEdge(edgeId: string): void {
+    this.selectedEdges.delete(edgeId);
+    this.doc = removeCanvasEdge(this.doc, edgeId);
+    this.saveSoon();
+    this.notify();
+  }
+
+  /** React Flow reports selection and deletion for the unified edges it was
+   *  handed; only ids this layer owns are accepted. */
+  applyEdgeChanges(changes: EdgeChange[]): void {
+    let changed = false;
+    for (const change of changes) {
+      if (!('id' in change) || !this.ownsEdge(change.id)) continue;
+      if (change.type === 'select') {
+        if (change.selected) this.selectedEdges.add(change.id);
+        else this.selectedEdges.delete(change.id);
+        changed = true;
+        continue;
+      }
+      if (change.type === 'remove') {
+        this.doc = removeCanvasEdge(this.doc, change.id);
+        this.selectedEdges.delete(change.id);
+        changed = true;
+      }
+    }
+    if (!changed) return;
+    this.saveSoon();
+    this.notify();
+  }
+
+  selectedEdgeIds(): string[] {
+    return [...this.selectedEdges];
+  }
+
+  deleteSelectedEdges(): void {
+    if (this.selectedEdges.size === 0) return;
+    this.doc = removeCanvasEdges(this.doc, this.selectedEdges);
+    this.selectedEdges.clear();
+    this.saveSoon();
+    this.notify();
+  }
+
+  /** Drop every edge whose canvas-node endpoint is gone. Session endpoints
+   *  are checked against the projection/document; a collapsed frame keeps its
+   *  edges, an unbound or discarded turn does not. */
+  pruneDangling(liveCanvasNodeIds: Iterable<string>): void {
+    const live = new Set(liveCanvasNodeIds);
+    const doomed: string[] = [];
+    for (const edge of this.doc.edges) {
+      if (this.danglingEndpoint(edge.source, live) || this.danglingEndpoint(edge.target, live)) {
+        doomed.push(edge.edgeId);
+      }
+    }
+    if (doomed.length === 0) return;
+    this.doc = removeCanvasEdges(this.doc, doomed);
+    for (const edgeId of doomed) this.selectedEdges.delete(edgeId);
+    this.saveSoon();
+    this.notify();
+  }
+
+  private danglingEndpoint(nodeId: string, live: Set<string>): boolean {
+    if (nodeId.startsWith('session-frame:')) return true;
+    if (nodeId.startsWith('session-turn:')) return this.resolveEndpoint(nodeId) === undefined;
+    if (this.nodeKind?.(nodeId) === 'frame') return true;
+    return !live.has(nodeId);
+  }
+
+  private turnIndexOfNode(nodeId: string): number | undefined {
+    const endpoint = this.resolveEndpoint(nodeId);
+    return endpoint?.kind === 'session-turn' && !endpoint.pending ? endpoint.index : undefined;
+  }
+
+  /** The endpoint facts the grammar needs. Frames are identified by prefix so
+   *  a frame can never be mistaken for a node; project canvas nodes fall back
+   *  to the injected kind resolver. */
+  private resolveEndpoint(nodeId: string): EdgeEndpoint | undefined {
+    if (nodeId.startsWith('session-frame:')) {
+      return { nodeId, kind: 'frame', sessionId: nodeId.slice('session-frame:'.length) };
+    }
+    const parsed = parseSessionTurnNodeId(nodeId);
+    if (parsed) {
+      const frame = this.projection.frame(parsed.sessionId);
+      const pendingRef = this.doc.pendingTurns.find((turn) => turn.nodeId === nodeId);
+      const turn = frame?.turns.find((candidate) => candidate.turnId === parsed.turnId);
+      if (turn) {
+        return {
+          nodeId,
+          kind: 'session-turn',
+          sessionId: parsed.sessionId,
+          turnId: turn.turnId,
+          index: turn.index,
+          status: turn.status,
+          pending: turn.status === 'pending' && (isPendingTurn(turn.turnId) || pendingRef !== undefined),
+        };
+      }
+      if (pendingRef) {
+        return {
+          nodeId,
+          kind: 'session-turn',
+          sessionId: parsed.sessionId,
+          turnId: pendingRef.turnId,
+          index: pendingRef.index,
+          status: 'pending',
+          pending: true,
+        };
+      }
+      // A turn sent from the composer keeps the pending-prefixed node id the
+      // person drew into. The node id therefore no longer spells the host's
+      // turn id; the document ref is the mapping back to it (#33).
+      const ref = this.doc.turns.find((candidate) => candidate.nodeId === nodeId);
+      if (ref) {
+        const live = frame?.turns.find((candidate) => candidate.turnId === ref.turnId);
+        return {
+          nodeId,
+          kind: 'session-turn',
+          sessionId: parsed.sessionId,
+          turnId: ref.turnId,
+          index: live?.index ?? ref.index,
+          status: live?.status ?? 'unavailable',
+          pending: false,
+        };
+      }
+      return undefined;
+    }
+    const kind = this.nodeKind?.(nodeId) ?? 'canvas-node';
+    if (kind === 'frame') return { nodeId, kind: 'frame', sessionId: '' };
+    return { nodeId, kind };
+  }
+
+  private readonly handleDeleteEdge = (edgeId: string): void => {
+    this.removeEdge(edgeId);
+  };
 
   // ---- lifecycle actions --------------------------------------------------
 
@@ -734,6 +999,10 @@ export class SessionCanvas {
     return this.sendable(frame);
   }
 
+  private readonly handleCompose = (sessionId: string): void => {
+    this.composeTurn(sessionId);
+  };
+
   private readonly handleSend = (sessionId: string, question: string): void => {
     void this.sendTurn(sessionId, question);
   };
@@ -754,10 +1023,41 @@ export class SessionCanvas {
     void this.setPermissionMode(sessionId, mode);
   };
 
+  /** The composer's first keystroke creates the optimistic pending node, so a
+   *  canvas node can be dragged into it before the question is sent (#33).
+   *  Only one unsent draft exists per frame; a submitted pending turn, or one
+   *  already in flight, is not a compose target. */
+  composeTurn(sessionId: string): { nodeId: string } | undefined {
+    const frame = this.projection.frame(sessionId);
+    const frameRef = this.doc.frames.find((candidate) => candidate.sessionId === sessionId);
+    if (!this.provider || !frame || !frameRef || !this.writable || !this.canSend(frame)) return undefined;
+    const existing = this.doc.pendingTurns.find(
+      (turn) => turn.sessionId === sessionId && turn.submittedAt === undefined,
+    );
+    if (existing) return { nodeId: existing.nodeId };
+    if (this.doc.pendingTurns.some((turn) => turn.sessionId === sessionId)) return undefined;
+    const pendingTurnId = `${PENDING_TURN_PREFIX}${uniqueId()}`;
+    const nodeId = `session-turn:${sessionId}:${pendingTurnId}`;
+    const index = this.nextTurnIndex(sessionId);
+    this.doc = upsertPendingTurnRef(this.doc, {
+      nodeId,
+      frameId: frameRef.frameId,
+      sessionId,
+      turnId: pendingTurnId,
+      index,
+      question: '',
+    });
+    this.projection.addPendingTurn(sessionId, { turnId: pendingTurnId, index, question: '' });
+    this.saveSoon();
+    this.notify();
+    return { nodeId };
+  }
+
   /** Send one question. The canvas owns the optimistic pending node: it is
    *  inserted immediately with a stable node id, then renamed to the host's
    *  turn id once the send resolves, so the node the person is looking at is
-   *  the node the stream updates (#30). */
+   *  the node the stream updates (#30). A composed draft is reused rather
+   *  than replaced, so injection edges drawn into it survive the send. */
   async sendTurn(
     sessionId: string,
     question: string,
@@ -784,12 +1084,14 @@ export class SessionCanvas {
     // Only a cold or released session resumes; a live runtime serves the next
     // turn without a spawn, so the frame must not flash "Resuming…".
     const startingRuntime = previousRuntime === undefined || previousRuntime === 'released';
-    const pendingTurnId = `${PENDING_TURN_PREFIX}${uniqueId()}`;
-    const pendingNodeId = `session-turn:${sessionId}:${pendingTurnId}`;
-    const index = this.doc.turns
-      .concat(this.doc.pendingTurns)
-      .filter((turn) => turn.sessionId === sessionId)
-      .reduce((max, turn) => Math.max(max, turn.index), 0) + 1;
+    // Reuse the composed draft so the node (and every injection edge drawn
+    // into it) keeps its identity across the send.
+    const draft = this.doc.pendingTurns.find(
+      (turn) => turn.sessionId === sessionId && turn.submittedAt === undefined,
+    );
+    const pendingTurnId = draft?.turnId ?? `${PENDING_TURN_PREFIX}${uniqueId()}`;
+    const pendingNodeId = draft?.nodeId ?? `session-turn:${sessionId}:${pendingTurnId}`;
+    const index = draft?.index ?? this.nextTurnIndex(sessionId);
     const submittedAt = new Date().toISOString();
     this.doc = upsertPendingTurnRef(this.doc, {
       nodeId: pendingNodeId,
@@ -802,11 +1104,16 @@ export class SessionCanvas {
       submittedAt,
     });
     // Freeze what this turn carries before the host can read it: from here
-    // the sources are read-only until explicitly unfrozen. The frozen
-    // reference itself is #34's to persist.
-    if (options?.sourceIds && options.sourceIds.length > 0) {
-      this.onFreezeSources?.(options.sourceIds, submittedAt);
+    // the sources are read-only until explicitly unfrozen. Everything an
+    // injection edge points from is carried, whether or not the caller also
+    // named it. The frozen reference itself is #34's to persist.
+    const sources = this.injectionSources(pendingNodeId, options?.sourceIds);
+    if (sources.length > 0) {
+      this.onFreezeSources?.(sources, submittedAt);
     }
+    // `addPendingTurn` appends, so replace the composed projection entry
+    // rather than leaving two nodes for one pending turn.
+    if (draft) this.projection.removePendingTurn(sessionId, pendingTurnId);
     this.projection.addPendingTurn(sessionId, { turnId: pendingTurnId, index, question: text });
     if (startingRuntime) this.projection.setRuntime(sessionId, 'starting');
     this.sending.set(sessionId, { pendingTurnId });
@@ -828,6 +1135,8 @@ export class SessionCanvas {
       this.projection.removePendingTurn(sessionId, pendingTurnId);
       this.projection.setRuntime(sessionId, previousRuntime);
       this.doc = removePendingTurnRef(this.doc, pendingNodeId);
+      // The node the person drew into is gone; its edges must go with it.
+      this.doc = removeCanvasEdgesTouching(this.doc, (nodeId) => nodeId === pendingNodeId);
       // The composer maps known codes to localized copy, so a refused send
       // stores the code itself; anything else keeps the host's message.
       const failure = asSessionError(error);
@@ -899,6 +1208,23 @@ export class SessionCanvas {
     return this.doc.pendingTurns.filter((turn) => turn.sessionId === sessionId).length;
   }
 
+  private nextTurnIndex(sessionId: string): number {
+    return this.doc.turns
+      .concat(this.doc.pendingTurns)
+      .filter((turn) => turn.sessionId === sessionId)
+      .reduce((max, turn) => Math.max(max, turn.index), 0) + 1;
+  }
+
+  /** Everything a pending turn carries: the injection edges drawn into it
+   *  plus any sources the caller named. */
+  private injectionSources(pendingNodeId: string, explicit?: readonly string[]): string[] {
+    const sources = new Set(explicit ?? []);
+    for (const edge of this.doc.edges) {
+      if (edge.kind === 'injection' && edge.target === pendingNodeId) sources.add(edge.source);
+    }
+    return [...sources];
+  }
+
   /** Unbind a session frame: remove the frame, its turn refs and its pending
    *  turns from this canvas, then release the runtime immediately (ADR 0011).
    *  The DSH session is not touched: it stays in the registry and sidebar,
@@ -909,6 +1235,12 @@ export class SessionCanvas {
     this.stopFollowing(sessionId);
     this.projection.remove(sessionId);
     this.doc = unbindSession(this.doc, sessionId);
+    // Unbinding removes the session's edges from the document; a stale
+    // selection would otherwise survive to delete an unrelated edge.
+    const liveEdges = new Set(this.doc.edges.map((edge) => edge.edgeId));
+    for (const edgeId of [...this.selectedEdges]) {
+      if (!liveEdges.has(edgeId)) this.selectedEdges.delete(edgeId);
+    }
     this.sending.delete(sessionId);
     this.sendErrors.delete(sessionId);
     this.selected.delete(frameRef.frameId);

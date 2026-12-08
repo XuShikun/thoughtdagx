@@ -6,7 +6,8 @@ import { useCallback, useEffect, useMemo, useSyncExternalStore } from 'react';
 import type { CanvasPosition } from './canvas-document';
 import { canvasDocumentStorage } from './idb-storage';
 import { createHttpCanvasProvider, resolveCanvasBridgeBase, type HttpCanvasProvider } from './http-provider';
-import { SessionCanvas, type SessionFlowNode } from './session-canvas';
+import { SessionCanvas, type SessionFlowEdge, type SessionFlowNode } from './session-canvas';
+import type { CanvasNodeKind } from './canvas-edges';
 
 export interface UseSessionCanvasOptions {
   canvasId: string | null;
@@ -15,12 +16,16 @@ export interface UseSessionCanvasOptions {
   onConfigure?: (sessionId: string) => void;
   onFreezeSources?: (nodeIds: string[], at: string) => void;
   onOpenDetail?: (sessionId: string, turnId: string) => void;
+  /** Resolve a project canvas node's kind, so a drag can tell a material from
+   *  a thought node. Session ids are recognised by prefix. */
+  nodeKind?: (nodeId: string) => CanvasNodeKind | 'frame' | undefined;
 }
 
 export interface SessionCanvasHandle {
   canvas: SessionCanvas | null;
   provider: HttpCanvasProvider | null;
   nodes: SessionFlowNode[];
+  edges: SessionFlowEdge[];
 }
 
 export function useSessionCanvas({
@@ -30,6 +35,7 @@ export function useSessionCanvas({
   onConfigure,
   onFreezeSources,
   onOpenDetail,
+  nodeKind,
 }: UseSessionCanvasOptions): SessionCanvasHandle {
   // Build-time capability: the plugin sets VITE_DSH_BRIDGE; a plain web build
   // has no session host, so the feature is simply absent.
@@ -44,7 +50,11 @@ export function useSessionCanvas({
       provider,
       storage: canvasDocumentStorage,
       canvasId,
+      nodeKind,
     });
+    // `nodeKind` is refreshed through setCallbacks below; it must not rebuild
+    // the controller, which would drop its streams and document lock.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [canvasId, provider]);
 
   // Callbacks may change identity every render (App's placement reads the live
@@ -56,8 +66,9 @@ export function useSessionCanvas({
       onConfigure,
       onFreezeSources,
       onOpenDetail,
+      nodeKind,
     });
-  }, [canvas, placement, onToggleCollapse, onConfigure, onFreezeSources, onOpenDetail]);
+  }, [canvas, placement, onToggleCollapse, onConfigure, onFreezeSources, onOpenDetail, nodeKind]);
 
   const subscribe = useCallback(
     (listener: () => void) => (canvas ? canvas.subscribe(listener) : () => {}),
@@ -79,6 +90,7 @@ export function useSessionCanvas({
   // rather than memoizing on identities that never change.
   void revision;
   const nodes = canvas?.nodes() ?? [];
+  const edges = canvas?.edges() ?? [];
 
-  return { canvas, provider, nodes };
+  return { canvas, provider, nodes, edges };
 }

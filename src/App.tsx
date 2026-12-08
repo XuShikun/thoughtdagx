@@ -27,6 +27,7 @@ import SessionFrameNode from './components/SessionFrameNode';
 import SessionTurnNode from './components/SessionTurnNode';
 import SessionTurnDetailPanel from './components/SessionTurnDetailPanel';
 import ThoughtEdgeView from './components/ThoughtEdgeView';
+import UnifiedEdgeView from './components/UnifiedEdgeView';
 import FocusPanel from './components/focus-panel';
 import SelectionToolbar from './components/SelectionToolbar';
 import NodeContextMenu from './components/NodeContextMenu';
@@ -93,7 +94,7 @@ import AgentCwdChip from './components/ui/AgentCwdChip';
 import AgentPermissionChip from './components/ui/AgentPermissionChip';
 import WaitingPill from './components/ui/WaitingPill';
 import { pluginUpdateCommand } from './lib/plugin-update';
-import { useT, t as ti, fmt, useI18n } from './i18n';
+import { useT, t as ti, fmt, useI18n, type MessageKey } from './i18n';
 import { useHostWritable } from './lib/host-status';
 import { isViewerMode, buildViewerLink } from './lib/viewer';
 import { useModels } from './lib/use-models';
@@ -103,6 +104,7 @@ import TimelineOverviewModal from './components/ui/TimelineOverviewModal';
 import { useStore as useRfStore, useReactFlow } from '@xyflow/react';
 import { useSessionCanvas } from './lib/unified/use-session-canvas';
 import type { SessionCanvas, SessionFlowNode, SessionTurnData } from './lib/unified/session-canvas';
+import type { CanvasNodeKind, EdgeRejectionReason } from './lib/unified/canvas-edges';
 import { cleanupLegacyCanvasStorage, legacyCanvasStorageKeys } from './lib/unified/canvas-document';
 import { canvasDocumentStorage } from './lib/unified/idb-storage';
 
@@ -123,8 +125,12 @@ const NodeDispatch = memo(function NodeDispatch(props: Parameters<typeof Thought
   return isParadigm ? <ParadigmNode {...props} /> : <ThoughtNode {...props} />;
 });
 const nodeTypes = { thought: NodeDispatch };
-// Overrides the built-in smoothstep so persisted edges need no migration
-const edgeTypes = { smoothstep: memo(ThoughtEdgeView) };
+// Overrides the built-in smoothstep so persisted edges need no migration.
+// `unified` draws the three cross-context strokes (#33).
+const edgeTypes = {
+  smoothstep: memo(ThoughtEdgeView),
+  unified: memo(UnifiedEdgeView),
+};
 
 // Gate on rehydration: the store loads asynchronously from IndexedDB, and
 // mounting the canvas only after hydration lets ReactFlow's fitView see the
@@ -355,6 +361,14 @@ function Canvas() {
   const openSessionDetail = useCallback((sessionId: string, turnId: string) => {
     setSessionDetail({ sessionId, turnId });
   }, []);
+  // Edge validation needs to tell a material from a thought node; session
+  // ids are recognised by prefix and never reach the project store.
+  const sessionNodeKind = useCallback((nodeId: string): CanvasNodeKind | 'frame' | undefined => {
+    const node = useStore.getState().nodes.find((candidate) => candidate.id === nodeId);
+    if (!node) return undefined;
+    if (node.data.stepKind === 'frame') return 'frame';
+    return isContentKind(node.data.stepKind) ? 'material' : 'canvas-node';
+  }, []);
   const session = useSessionCanvas({
     canvasId: activeCanvasId,
     placement: sessionPlacement,
@@ -362,6 +376,7 @@ function Canvas() {
     onConfigure: configureSession,
     onFreezeSources: freezeSessionSources,
     onOpenDetail: openSessionDetail,
+    nodeKind: sessionNodeKind,
   });
   useEffect(() => { sessionCanvasRef.current = session.canvas; }, [session.canvas]);
   useEffect(() => {
@@ -373,6 +388,25 @@ function Canvas() {
   }, []);
   sessionNodesRef.current = session.nodes;
   const sessionCanvas = session.canvas;
+  // A deleted project node must not leave a unified edge hanging. Track the
+  // previous node set so a project switch (which resets it) is not mistaken
+  // for a deletion.
+  const knownProjectNodes = useRef<{ canvasId: string | null; ids: Set<string> }>({
+    canvasId: activeCanvasId,
+    ids: new Set(),
+  });
+  useEffect(() => {
+    if (!sessionCanvas) return;
+    const current = new Set(nodes.map((node) => node.id));
+    const known = knownProjectNodes.current;
+    if (known.canvasId !== activeCanvasId) {
+      knownProjectNodes.current = { canvasId: activeCanvasId, ids: current };
+      return;
+    }
+    const removed = [...known.ids].some((id) => !current.has(id));
+    known.ids = current;
+    if (removed) sessionCanvas.pruneDangling(current);
+  }, [nodes, activeCanvasId, sessionCanvas]);
   // The panel reads the current projection each render, so usage that lands
   // after the panel opened updates in place.
   const sessionDetailNode = useMemo((): SessionTurnData | null => {
@@ -676,8 +710,20 @@ function Canvas() {
   );
 
   const onEdgesChange: OnEdgesChange = useCallback(
-    (changes) => setEdges(applyEdgeChanges(changes, useStore.getState().edges)),
-    [setEdges]
+    (changes) => {
+      // Unified edges are view-only in the project store; their selection and
+      // removal live in the canvas document (#33).
+      const sessionChanges = [];
+      const canvasChanges = [];
+      for (const change of changes) {
+        if ('id' in change && sessionCanvas?.ownsEdge(change.id)) sessionChanges.push(change);
+        else canvasChanges.push(change);
+      }
+      if (sessionChanges.length > 0) sessionCanvas?.applyEdgeChanges(sessionChanges);
+      if (canvasChanges.length === 0) return;
+      setEdges(applyEdgeChanges(canvasChanges, useStore.getState().edges));
+    },
+    [setEdges, sessionCanvas]
   );
 
   // Frame drag carries its contents: a frame is a region, so moving the
@@ -760,23 +806,59 @@ function Canvas() {
 
   const deleteEdge = useCallback(
     (edgeId: string) => {
-      deleteEdges([edgeId]);
+      if (sessionCanvas?.ownsEdge(edgeId)) sessionCanvas.removeEdge(edgeId);
+      else deleteEdges([edgeId]);
       setEdgeMenu(null);
     },
-    [deleteEdges]
+    [deleteEdges, sessionCanvas]
   );
+
+  // Alt selects the single-turn reference stroke; React Flow's connection
+  // callbacks carry no modifier state, so it is tracked across the drag.
+  const altHeld = useRef(false);
+  useEffect(() => {
+    const down = (event: KeyboardEvent) => { if (event.key === 'Alt') altHeld.current = true; };
+    const up = (event: KeyboardEvent) => { if (event.key === 'Alt') altHeld.current = false; };
+    const blur = () => { altHeld.current = false; };
+    window.addEventListener('keydown', down);
+    window.addEventListener('keyup', up);
+    window.addEventListener('blur', blur);
+    return () => {
+      window.removeEventListener('keydown', down);
+      window.removeEventListener('keyup', up);
+      window.removeEventListener('blur', blur);
+    };
+  }, []);
+  const rejectEdge = useCallback((reason: EdgeRejectionReason) => {
+    toast('error', t(`edge.reject.${reason}` as MessageKey));
+  }, [t]);
+  // One place resolves a cross-context drag: the grammar decides the stroke
+  // and the reason a connection cannot exist (#33).
+  const drawSessionEdge = useCallback((source: string, target: string): void => {
+    if (!sessionCanvas) return;
+    const result = sessionCanvas.connectNodes(source, target, { alt: altHeld.current });
+    if (!result.ok) rejectEdge(result.reason);
+  }, [sessionCanvas, rejectEdge]);
 
   const onConnect: OnConnect = useCallback(
     (connection) => {
-      if (connection.source && connection.target) {
-        addCrossLink(connection.source, connection.target);
+      if (!connection.source || !connection.target) return;
+      const source = connection.source;
+      const target = connection.target;
+      // A drag that touches a session node is cross-context; anything else
+      // stays the project canvas's own grammar.
+      if (sessionCanvas && (sessionCanvas.owns(source) || sessionCanvas.owns(target))) {
+        drawSessionEdge(source, target);
+        return;
       }
+      addCrossLink(source, target);
     },
-    [addCrossLink]
+    [addCrossLink, sessionCanvas, drawSessionEdge]
   );
 
   // Wire-drag must never start a text selection in the cards it crosses
-  const onConnectStart = useCallback(() => {
+  const onConnectStart = useCallback<NonNullable<React.ComponentProps<typeof ReactFlow>['onConnectStart']>>((event) => {
+    if ('altKey' in event) altHeld.current = event.altKey;
     window.getSelection()?.removeAllRanges();
     document.body.classList.add('tdag-connecting');
   }, []);
@@ -790,11 +872,41 @@ function Canvas() {
     if (connectionState.isValid) return; // landed on a handle — onConnect owns it
     if (connectionState.fromHandle?.type !== 'source' || !connectionState.fromNode) return;
     const parentId = connectionState.fromNode.id;
+    const overNode = (event.target as HTMLElement)?.closest?.('.react-flow__node');
+    const overId = overNode?.getAttribute('data-id') ?? null;
+
+    // A session turn's reference port is cross-context. Dropping on a card
+    // aims at it; dropping on blank spawns the bypass node the reference
+    // feeds (spec §8, user story 55).
+    if (sessionCanvas?.owns(parentId) && connectionState.fromHandle.id === 'reference') {
+      // Aiming back at the source card is a `same-node` refusal, not a new
+      // blank-space node.
+      if (overId) {
+        drawSessionEdge(parentId, overId);
+        return;
+      }
+      const { clientX, clientY } = 'changedTouches' in event ? event.changedTouches[0] : event;
+      const pos = flowPosAt({ x: clientX, y: clientY });
+      const st = useStore.getState();
+      // the node and the wire into it are one step
+      st.pushHistory();
+      const newId = spawnAskNode(pos, false);
+      drawSessionEdge(parentId, newId);
+      st.pushHistory();
+      return;
+    }
+
+    // A canvas node dropped on a session turn is an injection (or a refused
+    // continuation); the grammar decides which, and why not.
+    if (overId && sessionCanvas?.owns(overId)) {
+      drawSessionEdge(parentId, overId);
+      return;
+    }
+
     // Dropped on a card (not a handle): connect as a reference — aiming at
     // the card is enough. Materials and frames accept nothing (One Rule).
-    const overNode = (event.target as HTMLElement)?.closest?.('.react-flow__node');
     if (overNode) {
-      const targetId = overNode.getAttribute('data-id');
+      const targetId = overId;
       if (targetId && targetId !== parentId) {
         const tgt = useStore.getState().nodes.find((n) => n.id === targetId);
         const kind = tgt?.data.stepKind ?? '';
@@ -824,7 +936,7 @@ function Canvas() {
       data: {},
     }]);
     useStore.getState().pushHistory();
-  }, [isParadigm, flowPosAt, spawnAskNode]);
+  }, [isParadigm, flowPosAt, spawnAskNode, sessionCanvas, drawSessionEdge]);
 
   const selectedNodeId = useStore((s) => s.selectedNodeId);
   const selectedNodeIds = useStore((s) => s.selectedNodeIds);
@@ -943,16 +1055,18 @@ function Canvas() {
           }).then((ok) => { if (ok) batchDelete(selectedNodeIds); });
         } else {
           const selectedEdgeIds = edges.filter((ed) => ed.selected).map((ed) => ed.id);
-          if (selectedEdgeIds.length > 0) {
+          const unifiedEdgeIds = sessionCanvas?.selectedEdgeIds() ?? [];
+          if (selectedEdgeIds.length > 0 || unifiedEdgeIds.length > 0) {
             e.preventDefault();
-            deleteEdges(selectedEdgeIds);
+            if (selectedEdgeIds.length > 0) deleteEdges(selectedEdgeIds);
+            if (unifiedEdgeIds.length > 0) sessionCanvas?.deleteSelectedEdges();
           }
         }
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [undo, redo, selectedNodeId, selectedNodeIds, setSelectedNodeId, setSelectedNodeIds, batchDelete, edges, deleteEdges, isParadigm, centerNode, hostWritable]);
+  }, [undo, redo, selectedNodeId, selectedNodeIds, setSelectedNodeId, setSelectedNodeIds, batchDelete, edges, deleteEdges, isParadigm, centerNode, hostWritable, sessionCanvas]);
 
   const handleSubmit = () => {
     if (!hostWritable || !inputValue.trim()) return;
@@ -1178,6 +1292,12 @@ function Canvas() {
     });
   }, [nodes, edges, selectedNodeIds, themePalette, focusSets]);
 
+  // Cross-context edges are owned by the session canvas document, not the
+  // project store; the view gets both, and onEdgesChange splits them back.
+  const displayEdges = useMemo((): typeof highlightedEdges => (
+    [...highlightedEdges, ...(session.edges as unknown as ThoughtEdge[])]
+  ), [highlightedEdges, session.edges]);
+
   // The panel is an overlay — the canvas never resizes. When it opens (or
   // the selection moves while it is open) and the selected node would be
   // hidden underneath it, the node re-centers in the space LEFT of the
@@ -1310,7 +1430,7 @@ function Canvas() {
           }
         }}
         nodes={displayNodes}
-        edges={highlightedEdges}
+        edges={displayEdges}
         onNodesChange={onNodesChange}
         onEdgesChange={onEdgesChange}
         onNodeDragStart={onNodeDragStart}

@@ -3,8 +3,8 @@ import type { ThoughtNode, ThoughtEdge } from '../../types';
 import { generateId, countTokens } from '../../utils';
 import { COLORS } from '../../lib/constants';
 import { healLegacyNoteEdges, autoLayout, placeNewNodes, estimateNodeHeight, nodeHeight } from '../../lib/layout';
-import { getDescendantIds, walkUpAncestors } from '../../lib/graph';
-import { referenceBlockContent, upstreamFingerprint, buildContext } from '../context-builder';
+import { getDescendantIds } from '../../lib/graph';
+import { upstreamFingerprint, buildContext } from '../context-builder';
 import { pruneHighlights } from '../../lib/highlight-match';
 import { toast } from '../../lib/ui-store';
 import { t, fmt } from '../../i18n';
@@ -187,11 +187,11 @@ export const createNodeSlice: StateCreator<StoreState, [], [], NodeSlice> = (set
     // (context walks are visited-guarded, and auto-chains are budgeted).
     const exists = edges.some((e) => e.source === sourceId && e.target === targetId);
     if (exists) return;
-    // MATERIAL sources wire SOLID by default. A dashed reference carries a
+    // MATERIAL sources wire SOLID at draw time. A dashed reference carries a
     // node's Q/A transcript — a material has none, so a dashed wire from a
     // material is a nearly-empty gesture that LOOKS like "file connected"
-    // (the exact misreading a real canvas produced). Solid is the only
-    // honest default; the toast offers the way back down.
+    // (the exact misreading a real canvas produced). The stroke is the
+    // depth; it is never converted after the fact (#33, ADR 0006).
     const srcNode = nodes.find((x) => x.id === sourceId);
     if (srcNode && ['note', 'file', 'link'].includes(srcNode.data.stepKind ?? '')) {
       get().pushHistory();
@@ -200,24 +200,16 @@ export const createNodeSlice: StateCreator<StoreState, [], [], NodeSlice> = (set
         source: sourceId, sourceHandle: 'continue',
         target: targetId, targetHandle: 'top',
         type: 'smoothstep',
-        style: { stroke: COLORS.accent, strokeDasharray: '8 4', strokeWidth: 2 },
-        animated: true,
-        data: { isCrossLink: true, createdAt: new Date().toISOString() },
+        style: { stroke: COLORS.accent, strokeWidth: 2 },
+        markerEnd: { type: 'arrowclosed' as const, color: COLORS.accent, width: 18, height: 18 },
+        animated: false,
+        data: { createdAt: new Date().toISOString() },
       };
       set((state) => ({ edges: [...state.edges, matEdge] }));
       get().logEvent('connect', matEdge.id);
-      // structural conversion reuses the cycle guard, styling, layout and
-      // staleness reaction in one place; on refusal the edge stays dashed.
-      get().setEdgeStructural(matEdge.id, true);
-      const converted = get().edges.find((e) => e.id === matEdge.id);
-      if (converted && !converted.data?.isCrossLink) {
-        const ctx = buildContext(sourceId, get().nodes, get().edges);
-        const tok = ctx.messages.reduce((s2, m) => s2 + countTokens(m.content), 0);
-        toast('success', fmt(t('edge.materialWiredFull'), { n: tok.toLocaleString() }), 8000, {
-          label: t('edge.materialMakeQuote'),
-          run: () => get().setEdgeStructural(matEdge.id, false),
-        });
-      }
+      const ctx = buildContext(sourceId, get().nodes, get().edges);
+      const tok = ctx.messages.reduce((s2, m) => s2 + countTokens(m.content), 0);
+      toast('success', fmt(t('edge.materialWiredFull'), { n: tok.toLocaleString() }), 8000);
       return;
     }
     get().pushHistory();
@@ -245,25 +237,8 @@ export const createNodeSlice: StateCreator<StoreState, [], [], NodeSlice> = (set
     set((state) => ({ edges: [...state.edges, newEdge] }));
     get().logEvent('connect', newEdge.id);
     get().pushHistory();
-    // Price tag at the moment of connection — BOTH prices, so it's a
-    // decision, not a nudge. When the source has no upstream chain the two
-    // depths are the same thing; asking would be noise, so we don't.
-    if (src && !['note', 'file', 'link'].includes(src.data.stepKind ?? '')) {
-      const { ordered } = walkUpAncestors(sourceId, nodes, edges.filter((e) => !e.data?.isCrossLink));
-      const chain = ordered.filter((n) => n.id !== sourceId && !['note', 'file', 'link'].includes(n.data.stepKind ?? ''));
-      if (chain.length > 0) {
-        const quoteTok = countTokens(referenceBlockContent({ source: src, edge: newEdge, depth: 'quote', chain }));
-        // Full tier = SOLID wiring: the target reads the source's whole
-        // upstream, files included — price the real thing, not a transcript.
-        const ctx = buildContext(sourceId, nodes, edges);
-        const fullTok = ctx.messages.reduce((sum, m) => sum + countTokens(m.content), 0)
-          + countTokens(src.data.question + src.data.response);
-        toast('info', fmt(t('edge.linkedQuote'), { n: quoteTok }), 8000, {
-          label: fmt(t('edge.makeFull'), { m: fullTok }),
-          run: () => get().setEdgeStructural(newEdge.id, true),
-        });
-      }
-    }
+    // The stroke drawn here is the reference depth; there is no conversion
+    // action afterwards — redraw the edge to choose another depth (#33).
   },
 
   staleIds: [],
@@ -294,66 +269,6 @@ export const createNodeSlice: StateCreator<StoreState, [], [], NodeSlice> = (set
     set({ staleIds: stale, staleFps: fps });
     // with a judge, each newly stale node is asked about: does the change matter?
     if (stale.length) void import('../../lib/stale-judge').then((m) => m.judgeStaleness()).catch(() => undefined);
-  },
-
-  setEdgeStructural: (edgeId: string, structural: boolean) => {
-    const { nodes, edges } = get();
-    const edge = edges.find((e) => e.id === edgeId);
-    if (!edge) return;
-    if (structural) {
-      // Dashed → solid: the target will read the source's whole upstream.
-      // Guard the DAG: if the source already sits downstream of the target
-      // along structural edges, going solid would close a cycle.
-      const structuralEdges = edges.filter((e) => !e.data?.isCrossLink);
-      const { ordered } = walkUpAncestors(edge.source, nodes, structuralEdges);
-      if (ordered.some((n) => n.id === edge.target)) {
-        toast('error', t('edge.cycleBlocked'));
-        return;
-      }
-    }
-    get().pushHistory();
-    get().logEvent(structural ? 'connect' : 'disconnect', edgeId, { convert: true });
-    set((state) => ({
-      edges: state.edges.map((e) => {
-        if (e.id !== edgeId) return e;
-        if (structural) {
-          const rest = { ...(e.data ?? {}) };
-          delete rest.isCrossLink; delete rest.contextDepth; delete rest.isWatch;
-          return {
-            ...e,
-            sourceHandle: 'continue', targetHandle: 'top',
-            animated: false,
-            style: { stroke: COLORS.accent, strokeWidth: 2 },
-            markerEnd: { type: 'arrowclosed' as const, color: COLORS.accent, width: 18, height: 18 },
-            data: rest,
-          };
-        }
-        return {
-          ...e,
-          animated: true,
-          style: { stroke: COLORS.accent, strokeDasharray: '8 4', strokeWidth: 2 },
-          markerEnd: { type: 'arrowclosed' as const, color: COLORS.accent, width: 18, height: 18 },
-          data: { ...(e.data ?? {}), isCrossLink: true, contextDepth: undefined },
-        };
-      }),
-    }));
-    get().pushHistory();
-  },
-
-  setCrossLinkDepth: (edgeId: string, depth: 'quote' | 'full') => {
-    get().pushHistory();
-    set((state) => ({
-      edges: state.edges.map((e) => {
-        if (e.id !== edgeId || !e.data?.isCrossLink) return e;
-        return {
-          ...e,
-          // full = denser dash + heavier stroke; the depth is readable off the line
-          style: { ...e.style, strokeDasharray: depth === 'full' ? '12 3' : '8 4', strokeWidth: depth === 'full' ? 3 : 2 },
-          data: { ...e.data, contextDepth: depth === 'full' ? 'full' as const : undefined },
-        };
-      }),
-    }));
-    get().pushHistory();
   },
 
   navigateVersion: (nodeId: string, direction: 'prev' | 'next') => {
