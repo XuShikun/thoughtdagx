@@ -116,6 +116,14 @@ _Avoid_: dirty, out of sync
 The turn boundary where a fork is taken: a branch keeps turn N and cuts after it; a redo cuts before turn N.
 _Avoid_: checkpoint, cursor
 
+**Inherited prefix**:
+The turns a branch child shares with its source through the cut; they exist in the child's DSH log but only the source frame draws them, so the canvas never duplicates the history.
+_Avoid_: copied history, replayed prefix
+
+**Seed**:
+Creating a branch child's provider session from the source's DSH-side history instead of a provider fork; used when the source has no provider link, and as the repair path for an unlinked half-built child.
+_Avoid_: copy, clone
+
 **Provider session**:
 The provider's own session identity (for Claude, its session uuid); never the canvas identity.
 _Avoid_: agent session
