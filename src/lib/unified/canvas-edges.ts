@@ -48,7 +48,9 @@ export type EdgeRejectionReason =
   | 'duplicate'
   | 'already-included'
   | 'semantic-cycle'
-  | 'read-only';
+  | 'read-only'
+  /** The target session is a read-only link: only its home canvas may inject. */
+  | 'read-only-link';
 
 export interface EdgeGestureOptions {
   /** Alt was held when the drag started: a single-turn reference. */

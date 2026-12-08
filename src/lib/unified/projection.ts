@@ -72,6 +72,9 @@ export interface FrameProjection {
   runtime?: RuntimeState;
   lease: Lease;
   link: Link;
+  /** The one canvas that may write this session. `null` means no home;
+   *  `undefined` means the provider did not report the fact (#39). */
+  homeCanvasId?: string | null;
   /** Monotonic projection cursor: the last revision applied. */
   cursor: number;
   capabilities: SessionCapabilities;
@@ -140,6 +143,7 @@ export class SessionProjection {
       runtime: snapshot.runtime,
       lease: snapshot.lease,
       link: snapshot.link,
+      homeCanvasId: snapshot.homeCanvasId,
       cursor: snapshot.cursor,
       capabilities: snapshot.capabilities ?? {},
       collapsed: false,
@@ -155,6 +159,9 @@ export class SessionProjection {
     frame.permissionMode = snapshot.permissionMode;
     frame.lease = snapshot.lease;
     frame.link = snapshot.link;
+    // A lifecycle snapshot (unavailable, tombstone) carries no placement: keep
+    // the last known home instead of turning a link into a writable frame.
+    if (snapshot.homeCanvasId !== undefined) frame.homeCanvasId = snapshot.homeCanvasId;
     frame.capabilities = snapshot.capabilities ?? frame.capabilities;
     frame.fileStateStaleFromTurnId = snapshot.fileStateStaleFromTurnId ?? null;
     frame.redos = snapshot.redos ?? [];
@@ -217,7 +224,9 @@ export class SessionProjection {
     if (!frame) return null;
     if (frame.status === 'tombstone' || frame.status === 'unregistered' || frame.status === 'unavailable') return frame;
 
-    const revision = event.revision;
+    // The payload-free `home` signal has no revision; the canvas handles it by
+    // re-reading the snapshot before it ever reaches this projection.
+    const revision = 'revision' in event ? event.revision : undefined;
     if (typeof revision === 'number' && revision <= frame.cursor) return frame;
     if (typeof revision === 'number') frame.cursor = revision;
 

@@ -29,6 +29,11 @@ export interface UseSessionCanvasOptions {
   /** The node plus its upstream structural canvas nodes, used to refuse an
    *  injection that would feed a session content derived from it (#35). */
   upstreamOf?: (nodeId: string) => readonly string[];
+  /** The display name of a canvas, so a read-only link can name its home
+   *  instead of showing an id (#39). */
+  canvasLabelOf?: (canvasId: string) => string | undefined;
+  /** Follow a link to its home canvas (the sidebar or the switcher). */
+  onOpenHomeCanvas?: (canvasId: string) => void;
 }
 
 export interface SessionCanvasHandle {
@@ -51,6 +56,8 @@ export function useSessionCanvas({
   nodeKind,
   resolveCanvasSource,
   upstreamOf,
+  canvasLabelOf,
+  onOpenHomeCanvas,
 }: UseSessionCanvasOptions): SessionCanvasHandle {
   // Build-time capability: the plugin sets VITE_DSH_BRIDGE; a plain web build
   // has no session host, so the feature is simply absent.
@@ -66,6 +73,8 @@ export function useSessionCanvas({
       storage: canvasDocumentStorage,
       canvasId,
       nodeKind,
+      canvasLabelOf,
+      onOpenHomeCanvas,
     });
     // `nodeKind` is refreshed through setCallbacks below; it must not rebuild
     // the controller, which would drop its streams and document lock.
@@ -87,10 +96,12 @@ export function useSessionCanvas({
       nodeKind,
       resolveCanvasSource,
       upstreamOf,
+      canvasLabelOf,
+      onOpenHomeCanvas,
     });
   }, [
     canvas, placement, onToggleCollapse, onConfigure, onFreezeSources, onOpenDetail, onBranch,
-    onRedo, onKeepRedo, nodeKind, resolveCanvasSource, upstreamOf,
+    onRedo, onKeepRedo, nodeKind, resolveCanvasSource, upstreamOf, canvasLabelOf, onOpenHomeCanvas,
   ]);
 
   const subscribe = useCallback(

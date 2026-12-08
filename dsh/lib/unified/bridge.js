@@ -92,6 +92,13 @@ export function createCanvasBridge({
   // The model catalog (#31). Absent means this host cannot answer `listModels`
   // (the action stays in the surface and answers `unsupported`).
   modelCatalog = null,
+  // The running turn of a session, from the host's per-provider turn driver
+  // (#30). The canvas cannot see it and the durable log may not have the row
+  // yet; home migration refuses while it is non-null (#39).
+  runningOf = () => null,
+  // Tell every open canvas that a session's home moved (#39). The event is a
+  // payload-free refresh signal; readers re-read the authoritative snapshot.
+  broadcastHome = () => {},
 } = {}) {
   const driverMap = drivers ?? {}
   const sessionProviders = new Map()
@@ -344,11 +351,50 @@ export function createCanvasBridge({
 
     async migrateHome(input) {
       const sessionId = requireSessionId(input)
-      if (typeof input.canvasId !== 'string' || input.canvasId === '') {
-        throw new SessionError('bad-request', 'migrateHome needs a canvasId')
+      // `null` is the explicit unbind: the session survives with no home. A
+      // string is an explicit "make home" and must pass the host's checks.
+      const clearing = input.canvasId === null
+      if (!clearing && (typeof input.canvasId !== 'string' || input.canvasId === '')) {
+        throw new SessionError('bad-request', 'migrateHome needs a canvasId or null')
       }
       if (typeof registry?.moveHomeCanvas !== 'function') throw unsupported('migrateHome')
+      const record = registry?.get?.(sessionId)
+      if (!record) {
+        throw new SessionError('not-found', `no such session: ${sessionId}`, { sessionId })
+      }
+      if (!clearing) {
+        if (record.tombstone || record.orphaned || record.converted) {
+          throw new SessionError('invalid-state', `session ${sessionId} cannot become a home`, {
+            sessionId,
+            state: record.tombstone ? 'tombstone' : record.orphaned ? 'orphaned' : 'converted',
+          })
+        }
+        if (record.divergence) {
+          throw new SessionError('divergence', `session ${sessionId} is divergent`, { sessionId })
+        }
+        // A record that does not carry a lease is treated as owned, the same
+        // default the projection gives it; only an explicit foreign lease or a
+        // lock reason refuses the migration.
+        const lease = record.lease ?? 'owned'
+        if (lease !== 'owned' || record.lockReason) {
+          throw new SessionError('lease-conflict', `session ${sessionId} is locked`, {
+            sessionId,
+            lease,
+            reason: record.lockReason ?? 'locked',
+          })
+        }
+        const running = typeof runningOf === 'function'
+          ? runningOf(sessionId, record.provider ?? null)
+          : null
+        if (running) {
+          throw new SessionError('turn-in-progress', `session ${sessionId} has a running turn`, {
+            sessionId,
+            turnId: running,
+          })
+        }
+      }
       const { previous } = await registry.moveHomeCanvas(sessionId, input.canvasId)
+      broadcastHome(sessionId)
       return { sessionId, canvasId: input.canvasId, previous }
     },
 
@@ -404,14 +450,23 @@ export function createCanvasBridge({
         ? registry.sessionsOnCanvas(input.canvasId)
         : []
       const released = []
+      const unbound = []
       for (const sessionId of sessions) {
         let driver
-        try { driver = driverFor(sessionId) } catch { continue }
-        if (typeof driver?.releaseRuntime !== 'function') continue
-        await driver.releaseRuntime(sessionId)
-        released.push(sessionId)
+        try { driver = driverFor(sessionId) } catch { /* the home still clears */ }
+        if (typeof driver?.releaseRuntime === 'function') {
+          await driver.releaseRuntime(sessionId)
+          released.push(sessionId)
+        }
+        // Deleting a canvas is not deleting its sessions: they survive in the
+        // registry and sidebar with no home, ready for an explicit make-home.
+        if (typeof registry?.moveHomeCanvas === 'function') {
+          await registry.moveHomeCanvas(sessionId, null)
+          unbound.push(sessionId)
+          broadcastHome(sessionId)
+        }
       }
-      return { canvasId: input.canvasId, released }
+      return { canvasId: input.canvasId, released, unbound }
     },
   }
 

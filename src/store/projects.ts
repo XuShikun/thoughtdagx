@@ -289,6 +289,11 @@ export async function setProjectAgentGuard(id: string, guard: { mode: AgentPermi
   await saveMeta();
 }
 
+/** The display name of a canvas, if it still exists. */
+export function projectName(id: string): string | undefined {
+  return useProjects.getState().projects.find((project) => project.id === id)?.name;
+}
+
 export async function renameProject(id: string, name: string): Promise<void> {
   useProjects.setState((s) => ({
     projects: s.projects.map((p) => (p.id === id ? { ...p, name } : p)),
@@ -304,6 +309,16 @@ export async function deleteProject(id: string): Promise<void> {
     else await createProject('My Canvas');
   }
   await idbDel(projectStorageKey(id));
+  // Deleting a canvas is not deleting its sessions (#39): clear every home it
+  // held so they stay in the sidebar and can be made home elsewhere. This is
+  // best-effort: if the host is unreachable the local document is still
+  // deleted, and the stale host home clears the next time that session is
+  // unbound or made home elsewhere.
+  try {
+    const { createHttpCanvasProvider, resolveCanvasBridgeBase } = await import('../lib/unified/http-provider');
+    const base = resolveCanvasBridgeBase();
+    if (base) await createHttpCanvasProvider(base).releaseCanvas?.(id);
+  } catch { /* host unreachable — the local canvas is still deleted */ }
   // The unified canvas document (frames, turn refs, pending turns) goes with
   // it: a deleted canvas must not leave dangling pending refs behind (#32).
   try {

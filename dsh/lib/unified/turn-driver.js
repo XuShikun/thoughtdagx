@@ -242,12 +242,20 @@ export function createTurnDriver({
     await runtimes.release(sessionId, 'released')
   }
 
+  /** The turn currently running on a session, or null. The canvas cannot see
+   *  this and the durable log may not have the row yet, so home migration asks
+   *  the driver rather than the projection (#39). */
+  function runningTurnOf(sessionId) {
+    return inflight.get(sessionId)?.turnId ?? null
+  }
+
   return {
     provider,
     serialize,
     send,
     cancelTurn,
     releaseRuntime,
+    runningTurnOf,
     /** Surface for the merged driver's capabilities. */
     queueTurns,
   }

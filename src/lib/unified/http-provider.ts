@@ -15,11 +15,13 @@ import {
   type ForkResult,
   type ImportSessionInput,
   type Lease,
+  type MigrateHomeResult,
   type ModelOption,
   type NewSessionInput,
   type RedoInput,
   type RedoPreview,
   type RedoResult,
+  type ReleaseCanvasResult,
   type RewindPreview,
   type RewindResult,
   type SessionCapabilities,
@@ -131,6 +133,12 @@ export function createHttpCanvasProvider(base: string): HttpCanvasProvider {
       request<{ sessionId: string; generation: number }>('POST', '/imports', input),
     releaseRuntime: (sessionId: string) =>
       request<void>('POST', `/sessions/${encode(sessionId)}/runtime/release`),
+    // The one home canvas (#39): only an explicit "make home" (or the unbind
+    // that clears it) moves it.
+    migrateHome: (sessionId: string, canvasId: string | null) =>
+      request<MigrateHomeResult>('POST', '/migrate-home', { sessionId, canvasId }),
+    releaseCanvas: (canvasId: string) =>
+      request<ReleaseCanvasResult>('POST', '/canvas/release', { canvasId }),
     setModel: (sessionId: string, model: string) =>
       request<void>('PATCH', `/sessions/${encode(sessionId)}/model`, { model }),
     setPermissionMode: (sessionId: string, mode: string) =>

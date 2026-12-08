@@ -144,6 +144,10 @@ export interface SessionToolView {
 /** Why the composer cannot send right now; the UI localizes each code. */
 export type SendDisabledReason =
   | 'read-only'
+  /** This frame is a read-only link: another canvas is its home (#39). */
+  | 'read-only-link'
+  /** No canvas owns this session; an explicit "make home" is required (#39). */
+  | 'no-home'
   | 'lease-conflict'
   | 'converted'
   | 'lifecycle'
@@ -173,6 +177,10 @@ export interface SessionStagedChip {
 /** Why a completed turn cannot be redone here. The UI localizes each code. */
 export type RedoDisabledReason =
   | 'read-only'
+  /** This frame is a read-only link: another canvas is its home (#39). */
+  | 'read-only-link'
+  /** No canvas owns this session; an explicit "make home" is required (#39). */
+  | 'no-home'
   | 'lease-conflict'
   | 'lifecycle'
   | 'unsupported'
@@ -181,6 +189,19 @@ export type RedoDisabledReason =
   | 'missing-anchor'
   | 'inherited-no-checkpoint'
   | 'missing-checkpoint';
+
+/** Whether this canvas is the session's home. `none` is a session with no
+ *  home: it can only be written after an explicit "make home". */
+export type FrameHomeState = 'home' | 'link' | 'none';
+
+/** Why "make home" is unavailable; the UI localizes each code (#39). */
+export type MakeHomeDisabledReason =
+  | 'read-only'
+  | 'lease-conflict'
+  | 'running'
+  | 'pending'
+  | 'lifecycle'
+  | 'unsupported';
 
 /** The pending gate after a partial redo: the child exists, but the files were
  *  only partly restored. Retry the rewind or keep the current files (#37). */
@@ -258,6 +279,20 @@ export interface SessionFrameData {
   /** Unsent turns a frame removal would discard (the confirm names the count). */
   pendingCount: number;
   canUnbind: boolean;
+  /** Where the session is homed (#39). `home` owns every write action;
+   *  `link`/`none` are read-only. */
+  homeState: FrameHomeState;
+  homeCanvasId?: string | null;
+  /** The home canvas's display name, when the app can resolve it. */
+  homeCanvasLabel?: string;
+  /** An explicit "make home" is offered (and legal) for this frame. */
+  canMakeHome: boolean;
+  /** The concrete blocker when `canMakeHome` is false. */
+  makeHomeDisabledReason?: MakeHomeDisabledReason;
+  /** Last migration failure, shown inline until the next attempt. */
+  makeHomeError?: string;
+  onMakeHome?: (sessionId: string) => void;
+  onOpenHomeCanvas?: (canvasId: string) => void;
   /** This frame is a branch/redo child: its provider and cwd are inherited from
    *  the source session and locked. The header says so; no selector is offered. */
   inheritedLock: boolean;
@@ -412,6 +447,10 @@ export interface SessionCanvasOptions {
    *  closure to refuse an injection that would feed a session content derived
    *  from that same session (#35). */
   upstreamOf?: (nodeId: string) => readonly string[];
+  /** Resolve a canvas id to its display name for the read-only-link banner. */
+  canvasLabelOf?: (canvasId: string) => string | undefined;
+  /** Switch the app to another canvas; the link banner's "open home" uses it. */
+  onOpenHomeCanvas?: (canvasId: string) => void;
 }
 
 /** Either half of a frame's members: a host turn the canvas has seen, or a
@@ -446,6 +485,8 @@ export class SessionCanvas {
   private nodeKind: ((nodeId: string) => CanvasNodeKind | 'frame' | undefined) | undefined;
   private resolveCanvasSource: ((nodeId: string) => CanvasSourceFacts | undefined) | undefined;
   private upstreamOf: ((nodeId: string) => readonly string[]) | undefined;
+  private canvasLabelOf: ((canvasId: string) => string | undefined) | undefined;
+  private onOpenHomeCanvas: ((canvasId: string) => void) | undefined;
   private usageDensity: UsageDensity;
 
   private projection = new SessionProjection();
@@ -456,6 +497,8 @@ export class SessionCanvas {
   private disposed = false;
   /** Another tab owns this canvas, or the stored document is unreadable. */
   private readOnly = false;
+  /** Why the canvas is read-only; `null` while it is the writer. */
+  private readOnlyCause: 'tab' | 'document' | null = null;
   private releaseLock: (() => void) | null = null;
   private saveTimer: ReturnType<typeof setTimeout> | null = null;
   private commitTimer: ReturnType<typeof setTimeout> | null = null;
@@ -471,6 +514,7 @@ export class SessionCanvas {
   private readonly modelsByProvider = new Map<string, ModelOption[]>();
   private readonly modelsLoading = new Set<string>();
   private readonly configErrors = new Map<string, string>();
+  private readonly makeHomeErrors = new Map<string, string>();
 
   constructor(options: SessionCanvasOptions) {
     this.canvasId = options.canvasId;
@@ -487,6 +531,8 @@ export class SessionCanvas {
     this.nodeKind = options.nodeKind;
     this.resolveCanvasSource = options.resolveCanvasSource;
     this.upstreamOf = options.upstreamOf;
+    this.canvasLabelOf = options.canvasLabelOf;
+    this.onOpenHomeCanvas = options.onOpenHomeCanvas;
     // Density is DSH's preference, advertised on the boot global; the canvas
     // never grows a setting of its own (ADR 0009).
     this.usageDensity = injectedUsageDensity();
@@ -500,6 +546,11 @@ export class SessionCanvas {
   /** False when another tab owns the canvas or its document is unreadable. */
   get writable(): boolean {
     return !this.readOnly;
+  }
+
+  /** Why this tab cannot write the canvas document, or `null` when it can. */
+  get readOnlyReason(): 'tab' | 'document' | null {
+    return this.readOnly ? this.readOnlyCause ?? 'tab' : null;
   }
 
   /** Latest React callbacks, synced after render so the controller never
@@ -516,6 +567,8 @@ export class SessionCanvas {
     nodeKind?: (nodeId: string) => CanvasNodeKind | 'frame' | undefined;
     resolveCanvasSource?: (nodeId: string) => CanvasSourceFacts | undefined;
     upstreamOf?: (nodeId: string) => readonly string[];
+    canvasLabelOf?: (canvasId: string) => string | undefined;
+    onOpenHomeCanvas?: (canvasId: string) => void;
   }): void {
     if (callbacks.placement) this.placement = callbacks.placement;
     if (callbacks.nodeKind) this.nodeKind = callbacks.nodeKind;
@@ -528,6 +581,8 @@ export class SessionCanvas {
     this.onBranch = callbacks.onBranch;
     this.onRedo = callbacks.onRedo;
     this.onKeepRedo = callbacks.onKeepRedo;
+    if (callbacks.canvasLabelOf) this.canvasLabelOf = callbacks.canvasLabelOf;
+    if (callbacks.onOpenHomeCanvas) this.onOpenHomeCanvas = callbacks.onOpenHomeCanvas;
   }
 
   subscribe = (listener: () => void): (() => void) => {
@@ -546,13 +601,15 @@ export class SessionCanvas {
     if (!this.enabled) return;
     this.disposed = false;
     try {
-      this.readOnly = !(await this.acquireDocumentLock());
+      const acquired = await this.acquireDocumentLock();
       const read = this.storage
         ? await readCanvasDocument(this.storage, this.canvasId)
         : { state: 'absent' as const, document: null };
       // A corrupt or future-version document is set aside, not overwritten:
       // the canvas stays readable but stops writing until it is repaired.
-      if (read.state === 'invalid') this.readOnly = true;
+      const invalid = read.state === 'invalid';
+      this.readOnly = !acquired || invalid;
+      this.readOnlyCause = invalid ? 'document' : acquired ? null : 'tab';
       this.doc = read.document ?? emptyCanvasDocument(this.canvasId);
       this.notify();
       await Promise.all(this.doc.frames.map((frame) => this.refresh(frame.sessionId)));
@@ -568,16 +625,20 @@ export class SessionCanvas {
   }
 
   /** One writing tab per canvas (ADR 0005). Where Web Locks is unavailable
-   *  (plain web builds, tests) the tab is the writer. */
-  private async acquireDocumentLock(): Promise<boolean> {
+   *  (plain web builds, tests) the tab is the writer. A second tab asks with
+   *  `ifAvailable` and stays read-only; an explicit `takeOver` steals the lock,
+   *  which rejects the previous writer's request and turns it read-only. */
+  private async acquireDocumentLock(
+    options: { ifAvailable?: boolean; steal?: boolean } = {},
+  ): Promise<boolean> {
     if (this.releaseLock) return true;
     if (typeof navigator === 'undefined' || !navigator.locks) return true;
     let release!: () => void;
     const held = new Promise<void>((resolve) => { release = resolve; });
     const acquired = await new Promise<boolean>((resolve) => {
-      void navigator.locks.request(
+      const request = navigator.locks.request(
         `thoughtdag:canvas:${this.canvasId}`,
-        { ifAvailable: true },
+        options.steal ? { steal: true } : { ifAvailable: options.ifAvailable ?? true },
         async (lock) => {
           if (!lock) {
             resolve(false);
@@ -587,9 +648,43 @@ export class SessionCanvas {
           await held;
         },
       );
+      // A steal rejects the previous holder's request. The holder never wrote
+      // through the rejection, so it simply stops writing and says why.
+      void request.catch(() => {
+        if (this.disposed || this.releaseLock !== release) return;
+        this.releaseLock = null;
+        this.readOnly = true;
+        this.readOnlyCause = 'tab';
+        this.notify();
+      });
     });
-    if (acquired) this.releaseLock = release;
+    if (acquired) {
+      this.releaseLock = release;
+      // The lock can end without dispose (another tab's explicit takeover).
+      // Keep the tab readable but stop it writing.
+      void held.then(() => {
+        if (this.disposed || this.releaseLock !== release) return;
+        this.releaseLock = null;
+        this.readOnly = true;
+        this.readOnlyCause = 'tab';
+        this.notify();
+      });
+    }
     return acquired;
+  }
+
+  /** Explicitly take the canvas over from another tab. The request steals the
+   *  lock, so the previous writer stops immediately, then reloads the document
+   *  because that writer may have changed it. */
+  async takeOver(): Promise<boolean> {
+    if (this.disposed || !this.enabled || this.writable) return this.writable;
+    if (this.readOnlyCause === 'document') return false;
+    const acquired = await this.acquireDocumentLock({ steal: true });
+    if (!acquired) return false;
+    this.readOnly = false;
+    this.readOnlyCause = null;
+    await this.load();
+    return this.writable;
   }
 
   dispose(): void {
@@ -698,9 +793,21 @@ export class SessionCanvas {
           hasRunningTurn: runningTurn !== undefined,
           // The host can only interrupt a turn it has named; a pending node is
           // still local optimism and must not become a cancel target.
-          runningTurnId: runningTurn?.status === 'running' ? runningTurn.turnId : undefined,
+          runningTurnId: runningTurn?.status === 'running' && this.isHome(frame)
+            ? runningTurn.turnId
+            : undefined,
           pendingCount: this.pendingCount(frame.sessionId),
           canUnbind: this.writable,
+          homeState: this.homeStateOf(frame),
+          homeCanvasId: frame.homeCanvasId,
+          homeCanvasLabel: frame.homeCanvasId
+            ? this.canvasLabelOf?.(frame.homeCanvasId) ?? frame.homeCanvasId
+            : undefined,
+          canMakeHome: this.canMakeHome(frame),
+          makeHomeDisabledReason: this.makeHomeDisabledReason(frame),
+          makeHomeError: this.makeHomeErrors.get(frame.sessionId),
+          onMakeHome: this.handleMakeHome,
+          onOpenHomeCanvas: this.handleOpenHomeCanvas,
           fileStateStaleFromTurnId: frame.fileStateStaleFromTurnId ?? undefined,
           redoPartial: partialRedoFor(frame),
           redoGate: this.redoGateOf(frame),
@@ -851,6 +958,12 @@ export class SessionCanvas {
       upstreamIds: this.upstreamOf,
     });
     if (!result.ok) return { ok: false, reason: result.reason };
+    // An injection writes the target session's pending turn, so it needs that
+    // session's home canvas, not just a writable document (#39).
+    if (result.edge.kind === 'injection' && target.kind === 'session-turn') {
+      const frame = this.projection.frame(target.sessionId);
+      if (!frame || !this.isHome(frame)) return { ok: false, reason: 'read-only-link' };
+    }
     this.doc = addCanvasEdge(this.doc, result.edge);
     if (result.absorbed.length > 0) {
       this.doc = removeCanvasEdges(this.doc, result.absorbed);
@@ -1160,7 +1273,7 @@ export class SessionCanvas {
     return Boolean(
       this.provider
       && typeof this.provider.fork === 'function'
-      && this.writable
+      && this.canWriteFrame(frame)
       && frame.lease === 'owned'
       && frame.capabilities.forkAnchors === true
       && !LIFECYCLE_STATUS.has(frame.status)
@@ -1189,6 +1302,12 @@ export class SessionCanvas {
       throw new SessionError('invalid-state', 'the canvas is read-only', { reason: 'unregistered' });
     }
     const frame = this.projection.frame(sessionId);
+    if (frame && !this.isHome(frame)) {
+      throw new SessionError('invalid-state', 'this frame is a read-only link', {
+        sessionId,
+        reason: 'read-only-link',
+      });
+    }
     const frameRef = this.doc.frames.find((candidate) => candidate.sessionId === sessionId);
     const turn = frame?.turns.find((candidate) => candidate.turnId === turnId);
     if (!frame || !frameRef || !turn) {
@@ -1333,6 +1452,7 @@ export class SessionCanvas {
       return 'unsupported';
     }
     if (!this.writable) return 'read-only';
+    if (!this.isHome(frame)) return frame.homeCanvasId === null ? 'no-home' : 'read-only-link';
     if (LIFECYCLE_STATUS.has(frame.status)) return 'lifecycle';
     if (frame.lease !== 'owned') return 'lease-conflict';
     if (frame.capabilities.rewindFiles !== true) return 'unsupported';
@@ -1610,13 +1730,78 @@ export class SessionCanvas {
     this.notify();
   }
 
+  /** Where this session is homed relative to the canvas looking at it (#39).
+   *  `undefined` is a provider that did not report the fact; the canvas treats
+   *  that as its own so older hosts stay writable. */
+  homeStateOf(frame: FrameProjection): FrameHomeState {
+    if (frame.homeCanvasId === undefined || frame.homeCanvasId === this.canvasId) return 'home';
+    return frame.homeCanvasId === null ? 'none' : 'link';
+  }
+
+  /** The home canvas exclusively owns stage/inject/send/fork/config (#39). */
+  private isHome(frame: FrameProjection): boolean {
+    return this.homeStateOf(frame) === 'home';
+  }
+
+  /** Every write action needs both the tab lock and the session's home. */
+  private canWriteFrame(frame: FrameProjection): boolean {
+    return this.writable && this.isHome(frame);
+  }
+
+  /** Why "make home" is unavailable, or `undefined` when it is legal. The
+   *  host repeats the lease/lock/running checks; the pending turn is canvas
+   *  optimism the host cannot see (#39). */
+  makeHomeDisabledReason(frame: FrameProjection): MakeHomeDisabledReason | undefined {
+    if (!this.provider || typeof this.provider.migrateHome !== 'function') return 'unsupported';
+    if (!this.writable) return 'read-only';
+    if (LIFECYCLE_STATUS.has(frame.status)) return 'lifecycle';
+    if (frame.lease !== 'owned') return 'lease-conflict';
+    if (this.sending.has(frame.sessionId)
+      || frame.turns.some((turn) => turn.status === 'running')) {
+      return 'running';
+    }
+    if (this.doc.pendingTurns.some((turn) => turn.sessionId === frame.sessionId)
+      || frame.turns.some((turn) => turn.status === 'pending')) {
+      return 'pending';
+    }
+    return undefined;
+  }
+
+  /** A link (or a session with no home) may ask to become the home. */
+  canMakeHome(frame: FrameProjection): boolean {
+    return frame.homeCanvasId !== undefined
+      && frame.homeCanvasId !== this.canvasId
+      && this.makeHomeDisabledReason(frame) === undefined;
+  }
+
+  /** Explicit "make home": the old home becomes a read-only link. */
+  async makeHome(sessionId: string): Promise<void> {
+    const frame = this.projection.frame(sessionId);
+    if (!frame || !this.provider || typeof this.provider.migrateHome !== 'function') return;
+    const reason = this.makeHomeDisabledReason(frame);
+    if (reason) {
+      this.makeHomeErrors.set(sessionId, reason);
+      this.notify();
+      return;
+    }
+    try {
+      this.makeHomeErrors.delete(sessionId);
+      await this.provider.migrateHome(sessionId, this.canvasId);
+      await this.refresh(sessionId);
+    } catch (error) {
+      this.makeHomeErrors.set(sessionId, asSessionError(error).message);
+      this.notify();
+    }
+  }
+
   canConfigure(sessionId: string): boolean {
     const frame = this.projection.frame(sessionId);
     return Boolean(
       frame
       && frame.status === 'blank'
       && frame.turns.length === 0
-      && frame.capabilities.blankReconfigure === true,
+      && frame.capabilities.blankReconfigure === true
+      && this.canWriteFrame(frame),
     );
   }
 
@@ -1626,7 +1811,7 @@ export class SessionCanvas {
   canSwitchModel(frame: FrameProjection): boolean {
     return Boolean(
       this.provider
-      && this.writable
+      && this.canWriteFrame(frame)
       && frame.lease === 'owned'
       && typeof this.provider.setModel === 'function'
       && frame.capabilities.modelSwitch === true
@@ -1637,7 +1822,7 @@ export class SessionCanvas {
   canSwitchPermission(frame: FrameProjection): boolean {
     return Boolean(
       this.provider
-      && this.writable
+      && this.canWriteFrame(frame)
       && frame.lease === 'owned'
       && typeof this.provider.setPermissionMode === 'function'
       && frame.capabilities.permissionSwitch === true
@@ -1722,7 +1907,7 @@ export class SessionCanvas {
    *  one-in-flight rule. */
   canSend(frame: FrameProjection): boolean {
     return this.sendable(frame)
-      && this.writable
+      && this.canWriteFrame(frame)
       && frame.lease === 'owned'
       // A kept child of a partial redo has a working tree that does not match
       // its inherited prefix. It cannot take a turn until the gate is resolved.
@@ -1730,10 +1915,12 @@ export class SessionCanvas {
   }
 
   /** `canSend` as a reason the composer can state. Checked in the order the
-   *  blocker is most useful: the tab, the session's lifecycle, then its lease. */
+   *  blocker is most useful: the tab, the frame's home, the session's
+   *  lifecycle, then its lease. */
   sendDisabledReason(frame: FrameProjection): SendDisabledReason | undefined {
     if (!this.provider || typeof this.provider.send !== 'function') return 'unsupported';
     if (!this.writable) return 'read-only';
+    if (!this.isHome(frame)) return frame.homeCanvasId === null ? 'no-home' : 'read-only-link';
     if (!this.sendable(frame)) {
       return frame.status === 'converted' ? 'converted' : 'lifecycle';
     }
@@ -1743,7 +1930,7 @@ export class SessionCanvas {
   }
 
   private hasComposer(frame: FrameProjection): boolean {
-    return this.sendable(frame);
+    return this.sendable(frame) && this.isHome(frame);
   }
 
   private readonly handleCompose = (sessionId: string): void => {
@@ -1764,6 +1951,14 @@ export class SessionCanvas {
 
   private readonly handleUnbind = (sessionId: string): void => {
     void this.unbind(sessionId);
+  };
+
+  private readonly handleMakeHome = (sessionId: string): void => {
+    void this.makeHome(sessionId);
+  };
+
+  private readonly handleOpenHomeCanvas = (canvasId: string): void => {
+    this.onOpenHomeCanvas?.(canvasId);
   };
 
   private readonly handleSetModel = (sessionId: string, model: string): void => {
@@ -1790,7 +1985,8 @@ export class SessionCanvas {
    *  pointer is kept; the file's content is never read or copied (#34). */
   stageFilePath(sessionId: string, path: string): void {
     const trimmed = path.trim();
-    if (!trimmed || !this.writable) return;
+    const frame = this.projection.frame(sessionId);
+    if (!trimmed || !frame || !this.canWriteFrame(frame)) return;
     const created = this.composeTurn(sessionId);
     if (!created) return;
     const draft = this.draftOf(sessionId);
@@ -1819,7 +2015,8 @@ export class SessionCanvas {
    *  file ref is dropped from the pending turn's staged list. */
   unstageSource(sessionId: string, sourceId: string): void {
     const draft = this.draftOf(sessionId);
-    if (!draft || !this.writable) return;
+    const frame = this.projection.frame(sessionId);
+    if (!draft || !frame || !this.canWriteFrame(frame)) return;
     const doomed: string[] = [];
     for (const [position, edge] of this.doc.edges.entries()) {
       if (edge.kind !== 'injection' || edge.target !== draft.nodeId) continue;
@@ -1843,7 +2040,8 @@ export class SessionCanvas {
    *  kinds and sources stay untouched (#34). */
   moveStagedSource(sessionId: string, sourceId: string, delta: -1 | 1): void {
     const draft = this.draftOf(sessionId);
-    if (!draft || !this.writable) return;
+    const frame = this.projection.frame(sessionId);
+    if (!draft || !frame || !this.canWriteFrame(frame)) return;
     const entries: {
       sourceId: string;
       edgeId?: string;
@@ -2161,7 +2359,7 @@ export class SessionCanvas {
   composeTurn(sessionId: string): { nodeId: string } | undefined {
     const frame = this.projection.frame(sessionId);
     const frameRef = this.doc.frames.find((candidate) => candidate.sessionId === sessionId);
-    if (!this.provider || !frame || !frameRef || !this.writable || !this.canSend(frame)) return undefined;
+    if (!this.provider || !frame || !frameRef || !this.canWriteFrame(frame) || !this.canSend(frame)) return undefined;
     const existing = this.doc.pendingTurns.find(
       (turn) => turn.sessionId === sessionId && turn.submittedAt === undefined,
     );
@@ -2222,7 +2420,8 @@ export class SessionCanvas {
       return;
     }
     if (!this.canSend(frame)) {
-      this.sendErrors.set(sessionId, frame.lease === 'owned' ? 'session-not-writable' : 'lease-conflict');
+      if (!this.isHome(frame)) this.sendErrors.set(sessionId, 'read-only-link');
+      else this.sendErrors.set(sessionId, frame.lease === 'owned' ? 'session-not-writable' : 'lease-conflict');
       this.notify();
       return;
     }
@@ -2378,6 +2577,8 @@ export class SessionCanvas {
 
   async cancelTurn(sessionId: string, turnId: string): Promise<void> {
     if (!this.provider || typeof this.provider.cancelTurn !== 'function') return;
+    const frame = this.projection.frame(sessionId);
+    if (!frame || !this.canWriteFrame(frame)) return;
     // A pending node has no host turn to interrupt yet; the send owns it.
     if (isPendingTurn(turnId)) return;
     try {
@@ -2411,6 +2612,10 @@ export class SessionCanvas {
   async unbind(sessionId: string): Promise<void> {
     const frameRef = this.doc.frames.find((frame) => frame.sessionId === sessionId);
     if (!frameRef) return;
+    // Unbinding from the home canvas is the explicit unbind: the session
+    // survives but loses its home. Removing a link never touches the home.
+    const frame = this.projection.frame(sessionId);
+    const clearsHome = frame !== undefined && this.isHome(frame);
     this.stopFollowing(sessionId);
     this.projection.remove(sessionId);
     this.doc = unbindSession(this.doc, sessionId);
@@ -2432,7 +2637,15 @@ export class SessionCanvas {
     const released = provider && typeof provider.releaseRuntime === 'function'
       ? Promise.resolve(provider.releaseRuntime(sessionId)).catch(() => {})
       : Promise.resolve();
-    await Promise.all([this.flush(), released]);
+    // The host validates the migration; a failed clear leaves the frame gone
+    // locally and reports nothing here (the session stays homed and can be
+    // repaired by "make home" from another canvas).
+    const cleared = clearsHome && provider && typeof provider.migrateHome === 'function'
+      ? Promise.resolve(provider.migrateHome(sessionId, null)).catch((error) => {
+        console.warn('[session-canvas] clearing the home failed', sessionId, error);
+      })
+      : Promise.resolve();
+    await Promise.all([this.flush(), released, cleared]);
     this.notify();
   }
 
@@ -2827,6 +3040,13 @@ export class SessionCanvas {
       try {
         for await (const event of this.provider.events(sessionId, since)) {
           if (stopped() || this.disposed) return;
+          // A home migration is a registry fact, not a turn event: re-read the
+          // snapshot so this canvas becomes a link (or home) immediately (#39).
+          if (event.type === 'home') {
+            await this.refresh(sessionId);
+            if (stopped() || this.disposed) return;
+            continue;
+          }
           this.projection.applyEvent(sessionId, event);
           this.ensureTurnRefs(sessionId);
           this.notify();

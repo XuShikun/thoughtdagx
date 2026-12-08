@@ -1493,6 +1493,29 @@ export async function apply(ctx, config) {
     // absent and redo does not guess.
     divergenceOf: config?.divergenceOf ?? null,
   })
+  // Home placement changes are host facts, not DSH rows: one in-process
+  // broadcaster fans a payload-free refresh signal into every open canvas's
+  // session stream (#39).
+  const homeSubscribers = new Map()
+  const homeChanges = {
+    subscribe(sessionId, listener) {
+      let listeners = homeSubscribers.get(sessionId)
+      if (!listeners) {
+        listeners = new Set()
+        homeSubscribers.set(sessionId, listeners)
+      }
+      listeners.add(listener)
+      return () => {
+        listeners.delete(listener)
+        if (listeners.size === 0) homeSubscribers.delete(sessionId)
+      }
+    },
+    publish(sessionId) {
+      for (const listener of [...(homeSubscribers.get(sessionId) ?? [])]) {
+        try { listener() } catch { /* one canvas must not break the others */ }
+      }
+    },
+  }
   // The read half (#29): the durable log projected into turn snapshots, plus
   // live harness rows. One driver per provider is the merge of all halves;
   // the blank methods stay authoritative for writes and capabilities, and the
@@ -1528,6 +1551,9 @@ export async function apply(ctx, config) {
     anchorOf: (sessionId, turnId) => registry?.loadTurnAnchor?.(sessionId, turnId),
     staleFromOf: (sessionId) => registry?.get?.(sessionId)?.fileStateStaleFromTurnId ?? null,
     redosOf: (sessionId) => registry?.get?.(sessionId)?.redos ?? [],
+    // One home canvas per session (#39); every other canvas reads it as a link.
+    homeCanvasOf: (sessionId) => registry?.get?.(sessionId)?.homeCanvasId ?? null,
+    subscribeHome: (sessionId, listener) => homeChanges.subscribe(sessionId, listener),
   })
   const drivers = config?.sessionDrivers ?? {
     claude: {
@@ -1561,6 +1587,12 @@ export async function apply(ctx, config) {
     registry,
     liveness,
     modelCatalog,
+    // Home migration refuses while a turn is running (#39). Each provider's
+    // driver knows its in-flight turn even before the durable log row lands.
+    runningOf: (sessionId, provider) => (
+      provider ? drivers[provider]?.runningTurnOf?.(sessionId) ?? null : null
+    ),
+    broadcastHome: (sessionId) => homeChanges.publish(sessionId),
     listWorkspaces: () => {
       if (typeof workspaceRegistry?.list !== 'function') return []
       return workspaceRegistry.list().map((workspace) => ({

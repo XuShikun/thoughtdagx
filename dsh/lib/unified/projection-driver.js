@@ -49,11 +49,26 @@ export function createProjectionDriver({
   // redo records (#37).
   staleFromOf = () => null,
   redosOf = () => [],
+  // The one canvas that owns the session (#39). Only wired hosts report it; a
+  // host without the hook leaves the fact off, which clients read as "this
+  // canvas is home" for compatibility with older providers.
+  homeCanvasOf = null,
+  // Registry placement changes are broadcast to every open canvas as a
+  // payload-free `home` event; the client re-reads the snapshot (#39).
+  subscribeHome = null,
 } = {}) {
   if (!host) throw new TypeError('createProjectionDriver needs a host adapter')
 
+  function withHome(snapshot, sessionId) {
+    if (typeof homeCanvasOf === 'function') {
+      const home = homeCanvasOf(sessionId)
+      if (home !== undefined) snapshot.homeCanvasId = home ?? null
+    }
+    return snapshot
+  }
+
   function lifecycleSnapshot(sessionId, status) {
-    return {
+    return withHome({
       sessionId,
       provider,
       lease: leaseOf(sessionId) ?? 'owned',
@@ -62,7 +77,7 @@ export function createProjectionDriver({
       cursor: 0,
       capabilities: {},
       turns: [],
-    }
+    }, sessionId)
   }
 
   async function read(sessionId) {
@@ -106,7 +121,7 @@ export function createProjectionDriver({
     if (staleFrom) projected.fileStateStaleFromTurnId = staleFrom
     const redos = redosOf(sessionId)
     if (Array.isArray(redos) && redos.length > 0) projected.redos = redos
-    return projected
+    return withHome(projected, sessionId)
   }
 
   async function* events(sessionId, since = 0) {
@@ -118,10 +133,17 @@ export function createProjectionDriver({
     // replay's last read and the subscribe would otherwise be lost; they are
     // buffered raw and normalized only after the replay, so the shared
     // normalizer state still sees durable events in order.
-    const queue = typeof host.subscribeEvents === 'function' ? createEventQueue() : null
+    const listensHome = typeof subscribeHome === 'function'
+    const queue = (typeof host.subscribeEvents === 'function' || listensHome)
+      ? createEventQueue()
+      : null
     let unsubscribe = null
-    if (queue) {
-      unsubscribe = host.subscribeEvents(sessionId, (event) => queue.push(event))
+    let unsubscribeHome = null
+    if (queue && typeof host.subscribeEvents === 'function') {
+      unsubscribe = host.subscribeEvents(sessionId, (event) => queue.push({ row: event }))
+    }
+    if (queue && listensHome) {
+      unsubscribeHome = subscribeHome(sessionId, () => queue.push({ home: true }))
     }
     try {
       let raw = null
@@ -144,7 +166,11 @@ export function createProjectionDriver({
       for (;;) {
         const next = await queue.next()
         if (next.done) break
-        for (const projected of normalizer.normalize(next.value)) {
+        if (next.value?.home === true) {
+          yield { type: 'home' }
+          continue
+        }
+        for (const projected of normalizer.normalize(next.value.row)) {
           const revision = projected.revision
           if (typeof revision === 'number' && revision <= lastRevision) continue
           if (typeof revision === 'number') lastRevision = revision
@@ -154,6 +180,8 @@ export function createProjectionDriver({
     } finally {
       if (typeof unsubscribe === 'function') unsubscribe()
       else if (typeof unsubscribe?.dispose === 'function') unsubscribe.dispose()
+      if (typeof unsubscribeHome === 'function') unsubscribeHome()
+      else if (typeof unsubscribeHome?.dispose === 'function') unsubscribeHome.dispose()
       queue?.close()
     }
   }

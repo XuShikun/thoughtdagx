@@ -325,6 +325,15 @@ console.log('\nThe driver reads snapshots, lifecycle states and event pages');
   });
   ok('read carries a live runtime fact onto the snapshot', (await runtimeDriver.read('s1')).runtime === 'live');
   ok('a released runtime stays off the snapshot', (await runtimeDriver.read('blank')).runtime === undefined);
+
+  // The home canvas is a registry fact beside lease/link (#39). Reading it is
+  // how the canvas knows whether it may write; `null` means no home.
+  const homeDriver = createProjectionDriver({
+    host,
+    homeCanvasOf: (id) => (id === 's1' ? 'canvas-a' : null),
+  });
+  ok('read carries the session home onto the snapshot', (await homeDriver.read('s1')).homeCanvasId === 'canvas-a');
+  ok('a session without a home reports null, not a guess', (await homeDriver.read('blank')).homeCanvasId === null);
   let error = null;
   try { await driver.read('never-seen'); } catch (caught) { error = caught; }
   ok('an unknown session is not-found, not an empty frame', error?.code === 'not-found', String(error?.code));
@@ -368,6 +377,33 @@ console.log('\nLive rows reach the subscriber and stop on return');
   ok('a process-local text delta becomes a text event', next.value.type === 'text' && next.value.delta === 'hi', JSON.stringify(next));
   await iterator.return();
   ok('returning the iterator unsubscribes', listeners.size === 0, String(listeners.size));
+}
+
+console.log('\nA home change is broadcast as a payload-free refresh signal');
+{
+  let homeListener = null;
+  const host = {
+    async sessionFacts(id) { return { sessionId: id, blank: false, cwd: '/work' }; },
+    async events() { return []; },
+    subscribeEvents() { return () => {}; },
+  };
+  const driver = createProjectionDriver({
+    host,
+    subscribeHome(_sessionId, listener) {
+      homeListener = listener;
+      return () => { homeListener = null; };
+    },
+  });
+  const iterator = driver.events('homed', 0)[Symbol.asyncIterator]();
+  const pending = iterator.next();
+  await clock();
+  ok('the home subscription is registered with the stream', typeof homeListener === 'function');
+  homeListener();
+  const next = await pending;
+  ok('a home change reaches the canvas as a home event',
+    next.done === false && next.value.type === 'home', JSON.stringify(next));
+  await iterator.return();
+  ok('returning the stream releases the home subscription', homeListener === null);
 }
 
 console.log('\nRows emitted while the durable log is read are not lost');

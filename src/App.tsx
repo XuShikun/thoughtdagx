@@ -16,7 +16,7 @@ import {
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import 'highlight.js/styles/github.css';
-import { ArrowRight, BookOpen, Bot, Brain, CircleHelp, Download, Drama, Eye, FileText, FolderSync, Frame, GitBranch, Hand, Highlighter, History as HistoryIcon, ImageDown, KeyRound, LayoutGrid, ListRestart, Loader2, MessageCircleQuestion, Minimize2, MoreHorizontal, Paperclip, Redo2, Rewind, Scissors, Search, Share2, SquareTerminal, Star, Stethoscope, StickyNote, Trash2, Undo2, Workflow, X } from 'lucide-react';
+import { ArrowRight, BookOpen, Bot, Brain, CircleHelp, Download, Drama, Eye, FileText, FolderSync, Frame, GitBranch, Hand, Highlighter, History as HistoryIcon, ImageDown, KeyRound, LayoutGrid, ListRestart, Loader2, Lock, MessageCircleQuestion, Minimize2, MoreHorizontal, Paperclip, Redo2, Rewind, Scissors, Search, Share2, SquareTerminal, Star, Stethoscope, StickyNote, Trash2, Undo2, Workflow, X } from 'lucide-react';
 import './index.css';
 import ThoughtNode from './components/ThoughtNode';
 import ParadigmNode from './components/ParadigmNode';
@@ -44,7 +44,7 @@ import { useStore } from './store';
 import { undoState } from './store/slices/history';
 import { shownStaleIds } from './lib/stale-judge';
 import { frameMembers } from './lib/frames';
-import { useProjects, adoptImportedProject, markInstantiatedFrom } from './store/projects';
+import { useProjects, adoptImportedProject, markInstantiatedFrom, projectName, switchProject } from './store/projects';
 import { projectStorageKey } from './store/projects';
 import { set as idbSet } from 'idb-keyval';
 import { instantiateParadigm } from './lib/paradigm';
@@ -493,6 +493,16 @@ function Canvas() {
     const structural = state.edges.filter((edge) => !edge.data?.isCrossLink);
     return walkUpAncestors(nodeId, state.nodes, structural).ordered.map((node) => node.id);
   }, []);
+  // A read-only link names its home and can follow it (#39). The label comes
+  // from the project list; switching projects is the sidebar's own action.
+  const openHomeCanvas = useCallback((canvasId: string) => {
+    // The home id is host-global; this browser may not have that canvas open.
+    if (!projectName(canvasId)) {
+      toast('error', t('session.home.missing'));
+      return;
+    }
+    void switchProject(canvasId);
+  }, [t]);
   const session = useSessionCanvas({
     canvasId: activeCanvasId,
     placement: sessionPlacement,
@@ -506,7 +516,13 @@ function Canvas() {
     nodeKind: sessionNodeKind,
     resolveCanvasSource,
     upstreamOf: sessionUpstreamOf,
+    canvasLabelOf: projectName,
+    onOpenHomeCanvas: openHomeCanvas,
   });
+  const readOnlyReason = session.canvas?.readOnlyReason ?? null;
+  const takeOverTab = useCallback(() => {
+    void session.canvas?.takeOver();
+  }, [session.canvas]);
   useEffect(() => { sessionCanvasRef.current = session.canvas; }, [session.canvas]);
   // Cross-context references live in the unified canvas document while a
   // bypass conversation is assembled by the project store's prompt builder.
@@ -1488,6 +1504,24 @@ function Canvas() {
 
   return (
     <div className="relative w-full h-full" data-searching={searching || undefined}>
+      {/* Single writing tab (#39): the second tab reads everything but writes
+          nothing until the person explicitly takes the canvas over. */}
+      {readOnlyReason === 'tab' && (
+        <div
+          className="absolute top-3 left-1/2 -translate-x-1/2 z-40 flex items-center gap-2 rounded-lg border border-amber-500/40 bg-card/95 backdrop-blur px-3 py-2 text-xs text-ink shadow-md"
+          data-session-tab-readonly
+        >
+          <Lock size={13} strokeWidth={1.75} className="text-amber-600 shrink-0" />
+          <span>{t('session.tab.readOnly')}</span>
+          <button
+            className="nodrag rounded border border-amber-500/40 px-2 py-0.5 text-2xs font-medium text-amber-700 hover:bg-amber-500/10"
+            data-session-take-over
+            onClick={takeOverTab}
+          >
+            {t('session.tab.takeOver')}
+          </button>
+        </div>
+      )}
       {/* Canvas — steps aside by the docked reader's width; the focus panel floats on top of it */}
       <div
         className="absolute inset-y-0 right-0"

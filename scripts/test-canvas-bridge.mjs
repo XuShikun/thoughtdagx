@@ -1257,5 +1257,105 @@ console.log('\nThe bridge lists only the current session provider model group');
   ok('an unknown session without a named provider is a bad request', missing?.code === 'bad-request', JSON.stringify(missing && { code: missing.code, message: missing.message }));
 }
 
+console.log('\nMake-home validates the session and clears a home without touching the session');
+{
+  const registry = createMemoryRegistry({
+    sessions: {
+      'session-live': { provider: 'claude', homeCanvasId: 'canvas-a' },
+      'session-locked': { provider: 'claude', homeCanvasId: 'canvas-a', lease: 'observed', lockReason: 'another writer' },
+      'session-busy': { provider: 'claude', homeCanvasId: 'canvas-a' },
+      'session-gone': { provider: 'claude', homeCanvasId: 'canvas-a', tombstone: true },
+    },
+  });
+  const broadcasts = [];
+  const bridge = createCanvasBridge({
+    drivers: {},
+    registry,
+    // The running turn is the host's own fact (#30); the canvas never sees it.
+    runningOf: (sessionId) => (sessionId === 'session-busy' ? 'turn-1' : null),
+    // Every open canvas hears the placement change so its frame follows (#39).
+    broadcastHome: (sessionId) => broadcasts.push(sessionId),
+  });
+
+  const moved = await bridge.invoke('migrateHome', { sessionId: 'session-live', canvasId: 'canvas-b' });
+  ok('an owned session moves its home and reports the previous',
+    moved.canvasId === 'canvas-b' && moved.previous === 'canvas-a'
+    && registry.get('session-live').homeCanvasId === 'canvas-b',
+    JSON.stringify({ moved, record: registry.get('session-live') }));
+  ok('a successful migration is broadcast to other canvases',
+    broadcasts.includes('session-live'), JSON.stringify(broadcasts));
+  const opened = await bridge.invoke('openHomeCanvas', { sessionId: 'session-live' });
+  ok('openHomeCanvas follows the migration', opened.canvasId === 'canvas-b', JSON.stringify(opened));
+
+  let locked = null;
+  try { await bridge.invoke('migrateHome', { sessionId: 'session-locked', canvasId: 'canvas-b' }); } catch (error) { locked = error; }
+  ok('a locked session refuses make-home without moving the home',
+    locked?.code === 'lease-conflict' && registry.get('session-locked').homeCanvasId === 'canvas-a',
+    JSON.stringify({ code: locked?.code, record: registry.get('session-locked') }));
+
+  let busy = null;
+  try { await bridge.invoke('migrateHome', { sessionId: 'session-busy', canvasId: 'canvas-b' }); } catch (error) { busy = error; }
+  ok('a running turn refuses make-home without moving the home',
+    busy?.code === 'turn-in-progress' && registry.get('session-busy').homeCanvasId === 'canvas-a',
+    JSON.stringify({ code: busy?.code, record: registry.get('session-busy') }));
+
+  let gone = null;
+  try { await bridge.invoke('migrateHome', { sessionId: 'session-gone', canvasId: 'canvas-b' }); } catch (error) { gone = error; }
+  ok('a tombstoned session cannot be made home',
+    gone?.code === 'invalid-state' && registry.get('session-gone').homeCanvasId === 'canvas-a',
+    JSON.stringify({ code: gone?.code, record: registry.get('session-gone') }));
+
+  const cleared = await bridge.invoke('migrateHome', { sessionId: 'session-live', canvasId: null });
+  ok('an explicit null clears the home and the session survives',
+    cleared.canvasId === null && cleared.previous === 'canvas-b'
+    && registry.get('session-live')?.sessionId === 'session-live'
+    && registry.get('session-live').homeCanvasId === null,
+    JSON.stringify({ cleared, record: registry.get('session-live') }));
+  ok('clearing the home is broadcast too',
+    broadcasts.filter((sessionId) => sessionId === 'session-live').length === 2,
+    JSON.stringify(broadcasts));
+
+  let missing = null;
+  try { await bridge.invoke('migrateHome', { sessionId: 'never-seen', canvasId: 'canvas-b' }); } catch (error) { missing = error; }
+  ok('an unknown session is not-found', missing?.code === 'not-found', JSON.stringify(missing && { code: missing.code }));
+}
+
+console.log('\nDeleting a canvas clears homes, not sessions');
+{
+  const registry = createMemoryRegistry({
+    sessions: {
+      'session-one': { provider: 'claude', homeCanvasId: 'canvas-doomed' },
+      'session-two': { provider: 'claude', homeCanvasId: 'canvas-doomed' },
+      'session-three': { provider: 'claude', homeCanvasId: 'canvas-safe' },
+    },
+  });
+  const broadcasts = [];
+  const bridge = createCanvasBridge({
+    drivers: {},
+    registry,
+    broadcastHome: (sessionId) => broadcasts.push(sessionId),
+  });
+  const answer = await bridge.invoke('releaseCanvas', { canvasId: 'canvas-doomed' });
+  ok('releaseCanvas reports the sessions it unbound',
+    Array.isArray(answer.unbound) && answer.unbound.length === 2
+    && answer.unbound.includes('session-one') && answer.unbound.includes('session-two'),
+    JSON.stringify(answer));
+  ok('the deleted canvas no longer homes any session',
+    registry.sessionsOnCanvas('canvas-doomed').length === 0,
+    JSON.stringify(registry.sessionsOnCanvas('canvas-doomed')));
+  ok('the sessions survive with no home',
+    registry.get('session-one')?.sessionId === 'session-one'
+    && registry.get('session-one').homeCanvasId === null
+    && registry.get('session-two').homeCanvasId === null,
+    JSON.stringify([registry.get('session-one'), registry.get('session-two')]));
+  ok('deleting a canvas broadcasts each cleared home',
+    ['session-one', 'session-two'].every((id) => broadcasts.includes(id))
+    && !broadcasts.includes('session-three'),
+    JSON.stringify(broadcasts));
+  ok('another canvas keeps its homes',
+    registry.get('session-three').homeCanvasId === 'canvas-safe',
+    JSON.stringify(registry.get('session-three')));
+}
+
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

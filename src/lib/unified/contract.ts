@@ -287,6 +287,10 @@ export type ClientEvent =
   | { type: 'approval'; turnId: string; request: ApprovalRequest; revision?: number }
   | { type: 'usage'; turnId: string; usage: TurnTokenUsage; costUsd?: number; revision?: number }
   | { type: 'compaction'; compaction: CompactionRecord; revision?: number }
+  // The host registry's home placement changed (#39). The event carries no
+  // payload: the canvas re-reads the snapshot, so placement always follows the
+  // host's monotonic facts rather than a racing broadcast value.
+  | { type: 'home' }
   | { type: 'end'; turnId: string; outcome: 'completed' | 'failed' | 'cancelled' | 'interrupted'; revision?: number };
 
 export interface TurnAnchor {
@@ -334,6 +338,12 @@ export interface SessionSnapshot {
   permissionMode?: PermissionMode;
   lease: Lease;
   link: Link;
+  /** The one canvas this session belongs to. Only that canvas may stage,
+   *  inject, send, fork or switch its configuration; every other canvas is a
+   *  read-only link. `null` means no home: a canvas may take it only through
+   *  an explicit "make home" migration (#39). `undefined` means a provider did
+   *  not report the fact (older fakes); the canvas treats it as its own. */
+  homeCanvasId?: string | null;
   status: 'blank' | 'idle' | 'running' | 'approval' | 'archived' | 'converted' | 'orphaned' | 'unregistered' | 'tombstone' | 'unavailable';
   /** Present when a runtime exists or is being acquired; absent/released for
    *  a session that has not started a turn yet. */
@@ -462,6 +472,21 @@ export interface SourceDescriptor {
   liveness: 'live' | 'unknown' | 'none';
 }
 
+/** An explicit "make home": the old home becomes a read-only link. */
+export interface MigrateHomeResult {
+  sessionId: string;
+  canvasId: string | null;
+  previous: string | null;
+}
+
+/** Canvas teardown: commented sessions keep their records (the session
+ *  survives), but their `homeCanvasId` is cleared. */
+export interface ReleaseCanvasResult {
+  canvasId: string;
+  released: string[];
+  unbound?: string[];
+}
+
 export interface SessionProvider {
   readonly provider: string;
   /** Static per provider; a session may narrow it in its snapshot. */
@@ -492,6 +517,14 @@ export interface SessionProvider {
   listModels?(provider: string): Promise<ModelOption[]>;
   acquireLease?(sessionId: string, lease: Lease): Promise<{ lease: Lease }>;
   discoverSources?(): Promise<SourceDescriptor[]>;
+
+  // ── canvas placement (#39) ──
+  /** Explicitly make `canvasId` the home (or clear it with `null`). The host
+   *  validates the lease, lock and running turn; the previous home becomes a
+   *  read-only link. */
+  migrateHome?(sessionId: string, canvasId: string | null): Promise<MigrateHomeResult>;
+  /** A canvas is being deleted: sessions stay alive with `homeCanvasId: null`. */
+  releaseCanvas?(canvasId: string): Promise<ReleaseCanvasResult>;
 }
 
 /** The host-side contract per provider: the provider surface plus the

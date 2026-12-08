@@ -26,6 +26,8 @@ const TOOL_LIMIT = 4;
  *  checkpoint (#37). */
 const REDO_DISABLED_KEY: Record<RedoDisabledReason, MessageKey> = {
   'read-only': 'session.redo.disabled.read-only',
+  'read-only-link': 'session.redo.disabled.read-only-link',
+  'no-home': 'session.redo.disabled.no-home',
   'lease-conflict': 'session.redo.disabled.lease-conflict',
   lifecycle: 'session.redo.disabled.lifecycle',
   unsupported: 'session.redo.disabled.unsupported',

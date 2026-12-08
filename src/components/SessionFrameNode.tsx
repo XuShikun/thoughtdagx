@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { AlertTriangle, ChevronDown, ChevronLeft, ChevronRight, FilePlus2, Gauge, Lock, Minimize2, RotateCcw, Send, Settings2, SlidersHorizontal, Square, Terminal, Unplug, X } from 'lucide-react';
+import { AlertTriangle, ChevronDown, ChevronLeft, ChevronRight, ExternalLink, FilePlus2, Gauge, Home, Lock, Minimize2, RotateCcw, Send, Settings2, SlidersHorizontal, Square, Terminal, Unplug, X } from 'lucide-react';
 import type { NodeProps } from '@xyflow/react';
 import type { ThoughtNode as ThoughtNodeType } from '../types';
-import type { SendDisabledReason, SessionFrameData, SessionStagedChip } from '../lib/unified/session-canvas';
+import type { MakeHomeDisabledReason, SendDisabledReason, SessionFrameData, SessionStagedChip } from '../lib/unified/session-canvas';
 import { modelIdOf, type PermissionMode } from '../lib/unified/contract';
 import { useT, fmt, t as ti } from '../i18n';
 import { isViewerMode } from '../lib/viewer';
@@ -32,11 +32,24 @@ const STATUS_VIEW: Record<SessionFrameData['status'], { key: MessageKey; tone: s
  *  localizes it (#32). */
 const DISABLED_KEY: Record<SendDisabledReason, MessageKey> = {
   'read-only': 'session.composer.readOnly',
+  'read-only-link': 'session.composer.readOnlyLink',
+  'no-home': 'session.composer.noHome',
   'lease-conflict': 'session.composer.leaseConflict',
   converted: 'session.composer.converted',
   lifecycle: 'session.composer.lifecycle',
   unsupported: 'session.composer.unsupported',
   'redo-pending': 'session.composer.redoPending',
+};
+
+/** Why "make this the home canvas" is unavailable (#39); the frame still
+ *  shows the session as a link, and the tooltip says what blocks the move. */
+const MAKE_HOME_DISABLED_KEY: Record<MakeHomeDisabledReason, MessageKey> = {
+  'read-only': 'session.home.disabled.read-only',
+  'lease-conflict': 'session.home.disabled.lease-conflict',
+  running: 'session.home.disabled.running',
+  pending: 'session.home.disabled.pending',
+  lifecycle: 'session.home.disabled.lifecycle',
+  unsupported: 'session.home.disabled.unsupported',
 };
 
 const runnerLabel = (provider: string): string =>
@@ -211,6 +224,56 @@ export default function SessionFrameNode({ data, selected }: NodeProps<ThoughtNo
         <span className="text-2xs text-ink-faint border border-line rounded px-1.5 py-0.5 shrink-0">
           {runnerLabel(value.provider)}
         </span>
+        {value.homeState === 'link' && (
+          <button
+            className="nodrag text-2xs px-1.5 py-0.5 rounded border border-line bg-wash text-ink-muted hover:text-accent hover:bg-wash/80 shrink-0 flex items-center gap-1"
+            title={value.homeCanvasLabel
+              ? fmt(t('session.home.openTo'), { canvas: value.homeCanvasLabel })
+              : t('session.home.open')}
+            data-session-home-link
+            onClick={(event) => {
+              event.stopPropagation();
+              if (value.homeCanvasId) value.onOpenHomeCanvas?.(value.homeCanvasId);
+            }}
+          >
+            <ExternalLink size={10} strokeWidth={2} />
+            {t('session.home.link')}
+          </button>
+        )}
+        {value.homeState !== 'home' && (
+          value.canMakeHome ? (
+            <button
+              className="nodrag text-2xs px-1.5 py-0.5 rounded border border-accent/40 bg-accent/10 text-accent hover:bg-accent/20 shrink-0 flex items-center gap-1"
+              title={t('session.home.makeHint')}
+              data-session-make-home
+              onClick={(event) => {
+                event.stopPropagation();
+                value.onMakeHome?.(value.sessionId);
+              }}
+            >
+              <Home size={10} strokeWidth={2} />
+              {t('session.home.make')}
+            </button>
+          ) : value.homeState === 'none' ? (
+            <span
+              className="text-2xs px-1.5 py-0.5 rounded border border-line bg-wash text-ink-faint shrink-0 flex items-center gap-1"
+              title={MAKE_HOME_DISABLED_KEY[value.makeHomeDisabledReason ?? 'unsupported']}
+              data-session-no-home
+            >
+              <Home size={10} strokeWidth={2} />
+              {t('session.home.none')}
+            </span>
+          ) : null
+        )}
+        {value.makeHomeError && (
+          <span
+            className="text-2xs px-1.5 py-0.5 rounded border border-red-500/40 bg-red-500/10 text-red-600 shrink-0"
+            title={value.makeHomeError}
+            data-session-make-home-error
+          >
+            {t('session.home.failed')}
+          </span>
+        )}
         {value.cwd && (
           <span className="text-2xs text-ink-muted font-mono truncate max-w-[120px]" title={value.cwd}>
             {baseName(value.cwd)}
