@@ -33,6 +33,8 @@ export const SESSION_ACTIONS = Object.freeze([
   'fork',
   'previewRewind',
   'applyRewind',
+  'previewRedo',
+  'redo',
   'reconfigureBlankSession',
   'discardBlankSession',
   'dispatchSubagent',
@@ -121,6 +123,14 @@ export const INVALID_STATE_REASONS = Object.freeze([
   // The registry is set aside (corrupt, foreign or future version); writes are
   // refused until the canvas is re-imported (ADR 0005, #26).
   'unregistered',
+  // Redo refuses to guess (#37, ADR 0004): a missing turn anchor, a missing
+  // file checkpoint, a stale confirmation token, a changed file preview, or a
+  // retry that has no partial child to continue.
+  'missing-anchor',
+  'missing-checkpoint',
+  'token-mismatch',
+  'preview-changed',
+  'no-partial-redo',
 ])
 
 const ERROR_SET = new Set(ERROR_CODES)
@@ -132,6 +142,10 @@ export const ACTION_CAPABILITY = Object.freeze({
   fork: 'forkAnchors',
   previewRewind: 'rewindFiles',
   applyRewind: 'rewindFiles',
+  // Redo is the composed recipe over fork + rewind; without the file primitive
+  // it answers `unsupported` rather than silently forking without a rewind.
+  previewRedo: 'rewindFiles',
+  redo: 'rewindFiles',
   reconfigureBlankSession: 'blankReconfigure',
   discardBlankSession: 'blankDiscard',
   dispatchSubagent: 'nativeSubagent',
@@ -167,6 +181,8 @@ export const ACTION_CAPABILITY = Object.freeze({
  * @property {(sessionId: string, cut: object, input?: object) => Promise<{ sessionId: string, link?: 'linked' | 'unlinked', warning?: string }>} fork
  * @property {(sessionId: string, turnId: string) => Promise<object>} previewRewind
  * @property {(sessionId: string, turnId: string) => Promise<object>} applyRewind
+ * @property {(sessionId: string, turnId: string) => Promise<object>} previewRedo
+ * @property {(sessionId: string, input: object) => Promise<object>} redo
  * @property {(sessionId: string, input: object) => Promise<{ sessionId: string, warning?: string }>} reconfigureBlankSession
  * @property {(sessionId: string) => Promise<void>} discardBlankSession
  * @property {(sessionId: string, input: object) => Promise<{ runId: string }>} dispatchSubagent

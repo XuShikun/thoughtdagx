@@ -16,6 +16,8 @@ import type {
   ForkResult,
   ModelOption,
   PermissionMode,
+  RedoPreview,
+  RedoResult,
   RuntimeState,
   SessionProvider,
   SessionSnapshot,
@@ -145,7 +147,10 @@ export type SendDisabledReason =
   | 'lease-conflict'
   | 'converted'
   | 'lifecycle'
-  | 'unsupported';
+  | 'unsupported'
+  /** A redo child whose file rewind is still partial: keep the current files
+   *  (which seeds the draft) or retry before the child can continue (#37). */
+  | 'redo-pending';
 
 /** One staged item on the unsent turn, as the composer's chip list sees it.
  *  `omittedReason` marks a source the payload will leave out (and why);
@@ -160,6 +165,60 @@ export interface SessionStagedChip {
   sensitivePath?: string;
   omittedReason?: PayloadOmitReason;
   fileStateStale?: boolean;
+  /** A redo re-derived this item from the original turn's frozen refs; the
+   *  chip says "from turn N" and can be removed individually (#37). */
+  fromTurnIndex?: number;
+}
+
+/** Why a completed turn cannot be redone here. The UI localizes each code. */
+export type RedoDisabledReason =
+  | 'read-only'
+  | 'lease-conflict'
+  | 'lifecycle'
+  | 'unsupported'
+  | 'not-completed'
+  | 'turn-in-progress'
+  | 'missing-anchor'
+  | 'inherited-no-checkpoint'
+  | 'missing-checkpoint';
+
+/** The pending gate after a partial redo: the child exists, but the files were
+ *  only partly restored. Retry the rewind or keep the current files (#37). */
+export interface RedoPartialState {
+  turnId: string;
+  childSessionId: string | null;
+  affectedFiles: string[];
+  skippedLinks: string[];
+}
+
+/** The gate a redo child shows while its source turn's rewind is partial.
+ *  Until the person keeps the current files or completes the retry, the child
+ *  cannot take a turn: its working tree is not the one its prefix describes. */
+export interface FrameRedoGate {
+  sourceSessionId: string;
+  sourceTurnId: string;
+  affectedFiles: string[];
+  skippedLinks: string[];
+}
+
+/** The host's partial redo account for a source turn, if any. The host is
+ *  authoritative, so a reload keeps showing the gate. */
+export function partialRedoFor(
+  frame: FrameProjection,
+  turnId?: string,
+): RedoPartialState | undefined {
+  const record = (frame.redos ?? []).find(
+    (entry) => entry.status === 'partial'
+      && entry.sourceTurnRef.sessionId === frame.sessionId
+      && (turnId === undefined || entry.sourceTurnRef.turnId === turnId),
+  );
+  if (!record) return undefined;
+  return {
+    turnId: record.sourceTurnRef.turnId,
+    childSessionId: record.childSessionId,
+    affectedFiles: [...record.affectedFiles],
+    skippedLinks: [...record.skippedLinks],
+  };
 }
 
 export interface SessionFrameData {
@@ -199,9 +258,21 @@ export interface SessionFrameData {
   /** Unsent turns a frame removal would discard (the confirm names the count). */
   pendingCount: number;
   canUnbind: boolean;
-  /** This frame is a branch child: its provider and cwd are inherited from the
-   *  source session and locked. The header says so; no selector is offered. */
+  /** This frame is a branch/redo child: its provider and cwd are inherited from
+   *  the source session and locked. The header says so; no selector is offered. */
   inheritedLock: boolean;
+  /** The turn from which a later redo undid this session's file changes. The
+   *  frame shows the stale banner until the person unbinds it (#37). */
+  fileStateStaleFromTurnId?: string;
+  /** The host recorded a partial redo: the child was kept but the file rewind
+   *  did not finish. The frame offers a retry or an explicit keep (#37). */
+  redoPartial?: RedoPartialState;
+  /** This frame is the kept child of a partial redo. It shows the gate and
+   *  cannot take a turn until the person keeps the current files or retries. */
+  redoGate?: FrameRedoGate;
+  /** The unsent draft's question. A redo draft arrives prefilled with the
+   *  original question; editing it never edits the sent turn in place. */
+  draftQuestion?: string;
   /** Items staged on the frame's unsent turn, in payload order. Only a draft
    *  can be staged into; a sent turn is frozen (#34). */
   stagedChips: SessionStagedChip[];
@@ -213,6 +284,11 @@ export interface SessionFrameData {
   compaction: FrameCompactionHeader;
   onToggleCollapse?: (sessionId: string) => void;
   onConfigure?: (sessionId: string) => void;
+  /** Open the redo entry for a partial gate's turn (#37). */
+  onRedo?: (sessionId: string, turnId: string) => void;
+  /** Keep the current files after a partial redo: seed the kept child's draft
+   *  from the original turn without restoring anything further (#37). */
+  onKeepRedo?: (sessionId: string, turnId: string) => void;
   /** The composer's first keystroke creates the pending turn an injection can
    *  target before the question is sent (#33). */
   onCompose?: (sessionId: string) => void;
@@ -257,8 +333,17 @@ export interface SessionTurnData {
   detail: SessionTurnDetailData;
   /** A completed turn can be branched: the child keeps this turn and later. */
   canBranch: boolean;
+  /** A completed turn with a child-native file checkpoint can be redone: the
+   *  child drops this turn and later, and this turn's files are restored. */
+  canRedo: boolean;
+  /** The concrete blocker when `canRedo` is false. */
+  redoDisabledReason?: RedoDisabledReason;
   onOpenDetail?: (sessionId: string, turnId: string) => void;
   onBranch?: (sessionId: string, turnId: string) => void;
+  onRedo?: (sessionId: string, turnId: string) => void;
+  /** Editing a sent query opens the redo entry, prefilled with the original
+   *  question; the sent turn is never edited in place (#37). */
+  onEditQuestion?: (sessionId: string, turnId: string) => void;
 }
 
 export type SessionNodeData = SessionFrameData | SessionTurnData;
@@ -318,6 +403,11 @@ export interface SessionCanvasOptions {
   /** Open the branch dialog for one completed turn (#36). The dialog calls
    *  `canvas.branch`; the canvas never owns React dialog state. */
   onBranch?: (sessionId: string, turnId: string) => void;
+  /** Open the redo dialog for one completed turn (#37). The dialog owns the
+   *  dry-run, the writer acknowledgment and the partial gate. */
+  onRedo?: (sessionId: string, turnId: string) => void;
+  /** Keep the partly-restored files after a partial redo (#37). */
+  onKeepRedo?: (sessionId: string, turnId: string) => void;
   /** The node plus its upstream structural canvas nodes. The grammar uses this
    *  closure to refuse an injection that would feed a session content derived
    *  from that same session (#35). */
@@ -351,6 +441,8 @@ export class SessionCanvas {
   private onFreezeSources: ((nodeIds: string[], at: string) => void) | undefined;
   private onOpenDetail: ((sessionId: string, turnId: string) => void) | undefined;
   private onBranch: ((sessionId: string, turnId: string) => void) | undefined;
+  private onRedo: ((sessionId: string, turnId: string) => void) | undefined;
+  private onKeepRedo: ((sessionId: string, turnId: string) => void) | undefined;
   private nodeKind: ((nodeId: string) => CanvasNodeKind | 'frame' | undefined) | undefined;
   private resolveCanvasSource: ((nodeId: string) => CanvasSourceFacts | undefined) | undefined;
   private upstreamOf: ((nodeId: string) => readonly string[]) | undefined;
@@ -390,6 +482,8 @@ export class SessionCanvas {
     this.onFreezeSources = options.onFreezeSources;
     this.onOpenDetail = options.onOpenDetail;
     this.onBranch = options.onBranch;
+    this.onRedo = options.onRedo;
+    this.onKeepRedo = options.onKeepRedo;
     this.nodeKind = options.nodeKind;
     this.resolveCanvasSource = options.resolveCanvasSource;
     this.upstreamOf = options.upstreamOf;
@@ -417,6 +511,8 @@ export class SessionCanvas {
     onFreezeSources?: (nodeIds: string[], at: string) => void;
     onOpenDetail?: (sessionId: string, turnId: string) => void;
     onBranch?: (sessionId: string, turnId: string) => void;
+    onRedo?: (sessionId: string, turnId: string) => void;
+    onKeepRedo?: (sessionId: string, turnId: string) => void;
     nodeKind?: (nodeId: string) => CanvasNodeKind | 'frame' | undefined;
     resolveCanvasSource?: (nodeId: string) => CanvasSourceFacts | undefined;
     upstreamOf?: (nodeId: string) => readonly string[];
@@ -430,6 +526,8 @@ export class SessionCanvas {
     this.onFreezeSources = callbacks.onFreezeSources;
     this.onOpenDetail = callbacks.onOpenDetail;
     this.onBranch = callbacks.onBranch;
+    this.onRedo = callbacks.onRedo;
+    this.onKeepRedo = callbacks.onKeepRedo;
   }
 
   subscribe = (listener: () => void): (() => void) => {
@@ -603,12 +701,19 @@ export class SessionCanvas {
           runningTurnId: runningTurn?.status === 'running' ? runningTurn.turnId : undefined,
           pendingCount: this.pendingCount(frame.sessionId),
           canUnbind: this.writable,
+          fileStateStaleFromTurnId: frame.fileStateStaleFromTurnId ?? undefined,
+          redoPartial: partialRedoFor(frame),
+          redoGate: this.redoGateOf(frame),
+          draftQuestion: this.draftOf(frame.sessionId)?.question || undefined,
           stagedChips: this.stagedChipsFor(frame.sessionId),
           estimatePayload: this.estimatePayload,
           usage: frameUsageHeader(frame.turns, frame.capabilities),
           compaction: frameCompactionHeader(frame.compactions, frame.capabilities),
           onToggleCollapse: this.onToggleCollapse,
           onConfigure: this.onConfigure,
+          /** The partial gate's retry reopens the redo entry for that turn. */
+          onRedo: this.onRedo,
+          onKeepRedo: this.onKeepRedo,
           onCompose: this.handleCompose,
           onDiscardDraft: this.handleDiscardDraft,
           onSend: this.handleSend,
@@ -627,6 +732,7 @@ export class SessionCanvas {
       if (frame.collapsed) continue;
       for (const entry of layout) {
         const compactions = compactionsForTurn(entry.turn.turnId, frame.compactions);
+        const redoReason = this.redoDisabledReason(frame, entry.turn);
         out.push({
           id: entry.ref.nodeId,
           type: 'thought',
@@ -658,8 +764,12 @@ export class SessionCanvas {
               };
             })(),
             canBranch: this.canBranchTurn(frame, entry.turn),
+            canRedo: redoReason === undefined,
+            redoDisabledReason: redoReason,
             onOpenDetail: this.onOpenDetail,
             onBranch: this.onBranch,
+            onRedo: this.onRedo,
+            onEditQuestion: this.onRedo,
           },
           selected: this.selected.has(entry.ref.nodeId),
           draggable: true,
@@ -1211,6 +1321,288 @@ export class SessionCanvas {
     this.connectNodes(branch.turnNodeId, own.nodeId, { stroke: 'solid' });
   }
 
+  // ---- redo (#37) ---------------------------------------------------------
+
+  /** Why this turn cannot be redone, or `undefined` when it can. The host
+   *  repeats the preflight; this is the cheap gate that keeps a doomed request
+   *  (and an action the person cannot complete) off the wire. */
+  redoDisabledReason(frame: FrameProjection, turn: TurnProjection): RedoDisabledReason | undefined {
+    if (!this.provider
+      || typeof this.provider.previewRedo !== 'function'
+      || typeof this.provider.redo !== 'function') {
+      return 'unsupported';
+    }
+    if (!this.writable) return 'read-only';
+    if (LIFECYCLE_STATUS.has(frame.status)) return 'lifecycle';
+    if (frame.lease !== 'owned') return 'lease-conflict';
+    if (frame.capabilities.rewindFiles !== true) return 'unsupported';
+    if (turn.status !== 'completed') return 'not-completed';
+    // A running turn has no settled boundary. A pending turn is canvas
+    // optimism and does not block redo (ADR 0004); a send that is already
+    // under way does, because the host is about to name a turn.
+    if (this.sending.has(frame.sessionId)
+      || frame.turns.some((candidate) => candidate.status === 'running')) {
+      return 'turn-in-progress';
+    }
+    // Both anchors are required. A missing anchor disables the action; it never
+    // degrades into a file-less branch (ADR 0004).
+    if (!turn.anchor || typeof turn.anchor.rewind !== 'string' || turn.anchor.rewind === '') {
+      return 'missing-anchor';
+    }
+    if (turn.anchor.checkpointOwner === 'inherited') return 'inherited-no-checkpoint';
+    if (turn.anchor.checkpointOwner !== 'child-native') return 'missing-checkpoint';
+    return undefined;
+  }
+
+  /** The redo dry-run: the affected files, the writer fact and the token the
+   *  dialog confirms. The host still owns the second dry-run. */
+  async previewRedo(sessionId: string, turnId: string): Promise<RedoPreview> {
+    const provider = this.provider;
+    const frame = this.projection.frame(sessionId);
+    const turn = frame?.turns.find((candidate) => candidate.turnId === turnId);
+    if (!provider || !frame || !turn) {
+      throw new SessionError('not-found', `no such turn: ${sessionId}/${turnId}`, { sessionId, turnId });
+    }
+    const reason = this.redoDisabledReason(frame, turn);
+    if (reason) throw this.redoGateError(reason, sessionId, turnId);
+    return provider.previewRedo(sessionId, turnId);
+  }
+
+  /** Run the host's redo recipe (fork or empty child + source rewind). On
+   *  success the child frame appears and its composer opens a draft prefilled
+   *  with the original question and the original turn's frozen sources
+   *  re-derived onto the child (#37). A partial result still keeps the child;
+   *  the dialog owns the retry/keep gate. */
+  async redo(
+    sessionId: string,
+    turnId: string,
+    options: {
+      token: string;
+      acknowledgeWriter?: boolean;
+      retryRewind?: boolean;
+      position?: CanvasPosition;
+    },
+  ): Promise<RedoResult> {
+    const provider = this.provider;
+    const frame = this.projection.frame(sessionId);
+    const turn = frame?.turns.find((candidate) => candidate.turnId === turnId);
+    if (!provider || !frame || !turn) {
+      throw new SessionError('not-found', `no such turn: ${sessionId}/${turnId}`, { sessionId, turnId });
+    }
+    const reason = this.redoDisabledReason(frame, turn);
+    if (reason) throw this.redoGateError(reason, sessionId, turnId);
+
+    const result = await provider.redo(sessionId, {
+      turnId,
+      token: options.token,
+      ...(options.acknowledgeWriter === true ? { acknowledgeWriter: true } : {}),
+      ...(options.retryRewind === true ? { retryRewind: true } : {}),
+      canvasId: this.canvasId,
+    });
+
+    const childId = result.childSessionId;
+    if (!this.doc.frames.some((candidate) => candidate.sessionId === childId)) {
+      const sourceNodeId = this.turnNodeIdOf(sessionId, turnId);
+      // The solid line starts at turn N−1 (the retained prefix). When N−1 is
+      // not drawn — turn 1, or an inherited prefix — there is no node to hang
+      // a line from; naming the source frame keeps `ensureBranchEdge` from
+      // drawing a continuation that would claim the dropped turn as context.
+      const cutNodeId = this.redoCutNodeId(sessionId, turn);
+      const branchSource: CanvasBranchSource = {
+        sessionId,
+        turnId,
+        turnNodeId: cutNodeId ?? frameNodeId(sessionId),
+        kind: 'redo',
+      };
+      this.doc = addFrame(this.doc, {
+        frameId: frameNodeId(childId),
+        sessionId: childId,
+        position: options.position ?? this.branchPlacement(cutNodeId ?? sourceNodeId),
+        branchSource,
+        inheritedThroughIndex: result.cutIndex,
+      });
+      this.saveSoon();
+      this.notify();
+    }
+
+    await Promise.all([this.refresh(childId), this.refresh(sessionId)]);
+    // A partial result leaves the child without a draft on purpose: the gate
+    // must be resolved first. `keepRedoFiles` seeds it when the person keeps
+    // the current files; a completed retry seeds it here.
+    if (result.status === 'complete') await this.seedRedoDraft(childId, sessionId, turnId, turn);
+    return result;
+  }
+
+  /** Continue a partial redo's child. The host skips the fork and runs only the
+   *  rewind; the token is the one from the dialog's latest preview. */
+  retryRedo(
+    sessionId: string,
+    turnId: string,
+    token: string,
+    options: { acknowledgeWriter?: boolean; position?: CanvasPosition } = {},
+  ): Promise<RedoResult> {
+    return this.redo(sessionId, turnId, { ...options, token, retryRewind: true });
+  }
+
+  /** Keep the current files after a partial redo: open the kept child's draft
+   *  from the original turn without restoring anything further. The host
+   *  record stays partial — the files really were only partly rewound. */
+  async keepRedoFiles(sessionId: string, turnId: string): Promise<void> {
+    const frame = this.projection.frame(sessionId);
+    const turn = frame?.turns.find((candidate) => candidate.turnId === turnId);
+    const partial = frame ? partialRedoFor(frame, turnId) : undefined;
+    if (!turn || !partial?.childSessionId) return;
+    await this.refresh(partial.childSessionId);
+    await this.seedRedoDraft(partial.childSessionId, sessionId, turnId, turn);
+  }
+
+  /** A kept redo child whose source turn's rewind is still partial cannot take
+   *  a turn until the person chooses: its working tree does not match the
+   *  prefix it inherited. A seeded draft (the keep action) or any own turn
+   *  ends the gate. */
+  private redoGateOf(frame: FrameProjection): FrameRedoGate | undefined {
+    const ref = this.doc.frames.find((candidate) => candidate.sessionId === frame.sessionId);
+    const branch = ref?.branchSource;
+    if (!branch || branch.kind !== 'redo') return undefined;
+    if (this.ownTurnsOf(frame).length > 0) return undefined;
+    const source = this.projection.frame(branch.sessionId);
+    if (!source) return undefined;
+    const partial = partialRedoFor(source, branch.turnId);
+    if (!partial) return undefined;
+    return {
+      sourceSessionId: branch.sessionId,
+      sourceTurnId: branch.turnId,
+      affectedFiles: partial.affectedFiles,
+      skippedLinks: partial.skippedLinks,
+    };
+  }
+
+  /** A disabled redo as the contract's error vocabulary expresses it. The UI
+   *  gate reasons are local; the wire codes stay closed. */
+  private redoGateError(
+    reason: RedoDisabledReason,
+    sessionId: string,
+    turnId: string,
+  ): SessionError {
+    const detail = { sessionId, turnId };
+    switch (reason) {
+      case 'unsupported':
+        return new SessionError('unsupported', 'this provider cannot redo', detail);
+      case 'read-only':
+        return new SessionError('invalid-state', 'the canvas is read-only', {
+          ...detail,
+          reason: 'unregistered',
+        });
+      case 'lease-conflict':
+        return new SessionError('lease-conflict', `session ${sessionId} is not owned`, detail);
+      case 'turn-in-progress':
+        return new SessionError('turn-in-progress', 'a turn is already in flight', detail);
+      case 'inherited-no-checkpoint':
+        return new SessionError(
+          'inherited-no-checkpoint',
+          `turn ${turnId} inherits its file checkpoint from an earlier session`,
+          detail,
+        );
+      case 'missing-anchor':
+      case 'missing-checkpoint':
+        return new SessionError(
+          'invalid-state',
+          `redo is unavailable for ${sessionId}/${turnId}: ${reason}`,
+          { ...detail, reason },
+        );
+      case 'lifecycle':
+      case 'not-completed':
+      default:
+        return new SessionError(
+          'invalid-state',
+          `redo is unavailable for ${sessionId}/${turnId}: ${reason}`,
+          detail,
+        );
+    }
+  }
+
+  private turnNodeIdOf(sessionId: string, turnId: string): string {
+    return this.doc.turns.find(
+      (ref) => ref.sessionId === sessionId && ref.turnId === turnId,
+    )?.nodeId ?? `session-turn:${sessionId}:${turnId}`;
+  }
+
+  /** The retained prefix's last turn node: turn N−1. Absent for turn 1. */
+  private redoCutNodeId(sessionId: string, turn: TurnProjection): string | undefined {
+    return this.doc.turns.find(
+      (ref) => ref.sessionId === sessionId && ref.index === turn.index - 1,
+    )?.nodeId;
+  }
+
+  /** Open the child's composer with the original question and a re-derived
+   *  staged set. The frozen refs name the original sources; the compiler reads
+   *  each one again, so an invalid item is dropped with a reason instead of
+   *  re-sending stale content. Nothing is sent: the person edits and sends. */
+  private async seedRedoDraft(
+    childId: string,
+    sourceSessionId: string,
+    sourceTurnId: string,
+    turn: TurnProjection,
+  ): Promise<void> {
+    const frame = this.projection.frame(childId);
+    const frameRef = this.doc.frames.find((candidate) => candidate.sessionId === childId);
+    if (!frame || !frameRef) return;
+    const existing = this.draftOf(childId);
+    if (existing) return;
+
+    const pendingTurnId = `${PENDING_TURN_PREFIX}${uniqueId()}`;
+    const nodeId = `session-turn:${childId}:${pendingTurnId}`;
+    const index = this.nextTurnIndex(childId);
+    const question = turn.question ?? '';
+    this.doc = upsertPendingTurnRef(this.doc, {
+      nodeId,
+      frameId: frameRef.frameId,
+      sessionId: childId,
+      turnId: pendingTurnId,
+      index,
+      question,
+    });
+    this.projection.addPendingTurn(childId, { turnId: pendingTurnId, index, question });
+
+    const sourceNodeId = this.turnNodeIdOf(sourceSessionId, sourceTurnId);
+    const staged: CanvasStagedSourceRef[] = frozenSourcesOf(this.doc, sourceNodeId)
+      .map((ref) => this.redoStagedRef(ref, childId, nodeId, turn.index));
+    if (staged.length > 0) {
+      this.doc = replaceStagedSources(this.doc, nodeId, staged);
+    }
+    this.saveSoon();
+    this.notify();
+  }
+
+  /** A frozen ref re-pointed at the child's draft. `fromTurnIndex` is display
+   *  provenance only; the payload is re-compiled from the source it names. */
+  private redoStagedRef(
+    ref: CanvasFrozenSourceRef,
+    childId: string,
+    nodeId: string,
+    fromTurnIndex: number,
+  ): CanvasStagedSourceRef {
+    const staged: CanvasStagedSourceRef = {
+      turnNodeId: nodeId,
+      sessionId: childId,
+      kind: ref.sourceKind,
+      sourceId: ref.sourceId,
+      order: ref.order,
+      fromTurnIndex,
+    };
+    if (ref.sourceNodeId) staged.sourceNodeId = ref.sourceNodeId;
+    if (ref.sourceSessionId) staged.sourceSessionId = ref.sourceSessionId;
+    if (ref.sourceTurnId) staged.sourceTurnId = ref.sourceTurnId;
+    if (ref.sourceKind === 'file') {
+      const path = ref.sourceId.startsWith('file:') ? ref.sourceId.slice('file:'.length) : undefined;
+      if (path) {
+        staged.path = path;
+        staged.name = basename(path);
+      }
+    }
+    return staged;
+  }
+
   setCollapsed(sessionId: string, collapsed: boolean): void {
     this.projection.setCollapsed(sessionId, collapsed);
     this.doc = setFrameCollapsed(this.doc, sessionId, collapsed);
@@ -1329,7 +1721,12 @@ export class SessionCanvas {
    *  writer and the session must be owned. The host still owns the
    *  one-in-flight rule. */
   canSend(frame: FrameProjection): boolean {
-    return this.sendable(frame) && this.writable && frame.lease === 'owned';
+    return this.sendable(frame)
+      && this.writable
+      && frame.lease === 'owned'
+      // A kept child of a partial redo has a working tree that does not match
+      // its inherited prefix. It cannot take a turn until the gate is resolved.
+      && this.redoGateOf(frame) === undefined;
   }
 
   /** `canSend` as a reason the composer can state. Checked in the order the
@@ -1341,6 +1738,7 @@ export class SessionCanvas {
       return frame.status === 'converted' ? 'converted' : 'lifecycle';
     }
     if (frame.lease !== 'owned') return 'lease-conflict';
+    if (this.redoGateOf(frame)) return 'redo-pending';
     return undefined;
   }
 
@@ -1541,9 +1939,30 @@ export class SessionCanvas {
         if (source) sources.push(source);
         continue;
       }
-      const nodeId = ref.sourceNodeId ?? ref.sourceId;
+      // A redo draft re-points a frozen session-turn ref at the source turn;
+      // the node id is re-derived from the session/turn identity, not stored.
+      const nodeId = ref.kind === 'session-turn' && ref.sourceSessionId && ref.sourceTurnId
+        ? `session-turn:${ref.sourceSessionId}:${ref.sourceTurnId}`
+        : ref.sourceNodeId ?? ref.sourceId;
       const source = this.stagedSourceOfNode(nodeId, ref.order);
-      if (source) sources.push(source);
+      if (source) {
+        sources.push(source);
+        continue;
+      }
+      // A redo draft keeps a doomed item visible rather than silently
+      // shrinking: the chip says the source is no longer usable (#37).
+      if (ref.kind === 'session-turn' && ref.fromTurnIndex !== undefined) {
+        sources.push({
+          kind: 'session-turn',
+          sourceId: ref.sourceId,
+          order: ref.order,
+          sessionId: ref.sourceSessionId ?? '',
+          turnIndex: ref.fromTurnIndex,
+          depth: 'full',
+          turns: [],
+          status: 'unavailable',
+        });
+      }
     }
     for (const nodeId of explicit ?? []) {
       if (seen.has(nodeId)) continue;
@@ -1701,6 +2120,13 @@ export class SessionCanvas {
     if (sources.length === 0) return [];
     const compilation = compileTurnPayload(sources, '');
     const omitted = new Map(compilation.omitted.map((entry) => [entry.sourceId, entry.reason]));
+    // Redo provenance rides the staged ref: which original turn each item was
+    // re-derived from (#37).
+    const origins = new Map(
+      stagedSourcesOf(this.doc, draft.nodeId)
+        .filter((ref) => typeof ref.fromTurnIndex === 'number')
+        .map((ref) => [ref.sourceId, ref.fromTurnIndex as number]),
+    );
     const seen = new Set<string>();
     const chips: SessionStagedChip[] = [];
     for (const source of [...sources].sort(
@@ -1717,6 +2143,8 @@ export class SessionCanvas {
       };
       const reason = omitted.get(source.sourceId);
       if (reason) chip.omittedReason = reason;
+      const fromTurnIndex = origins.get(source.sourceId);
+      if (fromTurnIndex !== undefined) chip.fromTurnIndex = fromTurnIndex;
       if (source.kind === 'file' && source.path && isSensitivePath(source.path)) {
         chip.sensitivePath = source.path;
       }

@@ -1,7 +1,7 @@
-import { Circle, CircleCheck, CircleX, GitBranch, Info, Loader2, Minimize2, Wrench } from 'lucide-react';
+import { Circle, CircleCheck, CircleX, GitBranch, Info, Loader2, Minimize2, Pencil, RotateCcw, Wrench } from 'lucide-react';
 import { Handle, Position, type NodeProps } from '@xyflow/react';
 import type { ThoughtNode as ThoughtNodeType } from '../types';
-import type { SessionTurnData } from '../lib/unified/session-canvas';
+import type { RedoDisabledReason, SessionTurnData } from '../lib/unified/session-canvas';
 import { useT, fmt } from '../i18n';
 import type { MessageKey } from '../i18n';
 
@@ -20,6 +20,21 @@ const STATUS_KEY: Record<SessionTurnData['status'], MessageKey> = {
 };
 
 const TOOL_LIMIT = 4;
+
+/** Why the redo entry is unavailable. A concrete reason is better than a
+ *  missing control: the person can tell a running turn from a missing
+ *  checkpoint (#37). */
+const REDO_DISABLED_KEY: Record<RedoDisabledReason, MessageKey> = {
+  'read-only': 'session.redo.disabled.read-only',
+  'lease-conflict': 'session.redo.disabled.lease-conflict',
+  lifecycle: 'session.redo.disabled.lifecycle',
+  unsupported: 'session.redo.disabled.unsupported',
+  'not-completed': 'session.redo.disabled.not-completed',
+  'turn-in-progress': 'session.redo.disabled.turn-in-progress',
+  'missing-anchor': 'session.redo.disabled.missing-anchor',
+  'inherited-no-checkpoint': 'session.redo.disabled.inherited-no-checkpoint',
+  'missing-checkpoint': 'session.redo.disabled.missing-checkpoint',
+};
 
 function preview(text: string, limit = 900): string {
   return text.length > limit ? `${text.slice(0, limit)}…` : text;
@@ -81,6 +96,29 @@ export default function SessionTurnNode({ data, selected }: NodeProps<ThoughtNod
             <GitBranch size={12} strokeWidth={1.75} />
           </button>
         )}
+        {value.status === 'completed' && (value.canRedo || value.redoDisabledReason) && (
+          <button
+            type="button"
+            disabled={!value.canRedo}
+            className={`nodrag w-5 h-5 rounded flex items-center justify-center transition-colors ${
+              value.canRedo
+                ? 'text-ink-faint hover:text-accent hover:bg-wash'
+                : 'text-ink-faint/50 cursor-not-allowed'
+            }`}
+            title={value.canRedo
+              ? t('session.redo.action')
+              : t(REDO_DISABLED_KEY[value.redoDisabledReason ?? 'unsupported'])}
+            aria-label={t('session.redo.action')}
+            data-session-redo
+            data-session-redo-disabled={value.canRedo ? undefined : value.redoDisabledReason}
+            onClick={(event) => {
+              event.stopPropagation();
+              if (value.canRedo) value.onRedo?.(value.sessionId, value.turnId);
+            }}
+          >
+            <RotateCcw size={12} strokeWidth={1.75} />
+          </button>
+        )}
         <button
           type="button"
           className="nodrag text-ink-faint hover:text-accent w-5 h-5 rounded flex items-center justify-center hover:bg-wash transition-colors"
@@ -97,8 +135,31 @@ export default function SessionTurnNode({ data, selected }: NodeProps<ThoughtNod
       </div>
 
       {value.question && (
-        <div className="px-3 pt-2 text-xs text-ink font-medium whitespace-pre-wrap [overflow-wrap:anywhere] line-clamp-3">
-          {value.question}
+        <div className="px-3 pt-2 flex items-start gap-1">
+          {/* Editing a sent query opens the redo entry prefilled with it; the
+              sent turn itself is never edited in place (#37). */}
+          <button
+            type="button"
+            className={`nodrag text-left text-xs font-medium whitespace-pre-wrap [overflow-wrap:anywhere] line-clamp-3 min-w-0 flex-1 ${
+              value.canRedo ? 'text-ink hover:text-accent cursor-pointer' : 'text-ink cursor-default'
+            }`}
+            title={value.canRedo
+              ? t('session.redo.editQuestion')
+              : value.redoDisabledReason
+                ? t(REDO_DISABLED_KEY[value.redoDisabledReason])
+                : undefined}
+            aria-label={t('session.redo.editQuestion')}
+            data-session-question
+            onClick={(event) => {
+              event.stopPropagation();
+              if (value.canRedo) value.onEditQuestion?.(value.sessionId, value.turnId);
+            }}
+          >
+            {value.question}
+          </button>
+          {value.canRedo && (
+            <Pencil size={10} strokeWidth={2} className="shrink-0 mt-0.5 text-ink-faint" aria-hidden />
+          )}
         </div>
       )}
 

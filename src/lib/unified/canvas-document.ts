@@ -30,6 +30,9 @@ export interface CanvasBranchSource {
   sessionId: string;
   turnId: string;
   turnNodeId: string;
+  /** `redo` drops turn N and later; `branch` (the default) keeps turn N. The
+   *  line starts at N−1 for a redo and at N for a branch (#37, ADR 0004). */
+  kind?: 'branch' | 'redo';
 }
 
 export interface CanvasFrameRef {
@@ -108,6 +111,9 @@ export interface CanvasStagedSourceRef {
   path?: string;
   /** `file` only: the display name. */
   name?: string;
+  /** A redo re-derived this item from turn N's frozen refs; the chip says so
+   *  and can still be removed individually (#37). */
+  fromTurnIndex?: number;
 }
 
 /** A source a sent turn carried. Its minimal shape is the ADR 0012 contract:
@@ -299,7 +305,14 @@ function parseBranchSource(raw: unknown): CanvasBranchSource | undefined {
   ) {
     return undefined;
   }
-  return { sessionId: value.sessionId, turnId: value.turnId, turnNodeId: value.turnNodeId };
+  const source: CanvasBranchSource = {
+    sessionId: value.sessionId,
+    turnId: value.turnId,
+    turnNodeId: value.turnNodeId,
+  };
+  if (value.kind === 'redo') source.kind = 'redo';
+  else if (value.kind === 'branch') source.kind = 'branch';
+  return source;
 }
 
 function parseTurnRef(raw: unknown): CanvasTurnRef | null {
@@ -383,6 +396,9 @@ function parseStagedSourceRef(raw: unknown): CanvasStagedSourceRef | null {
   if (typeof value.sourceTurnId === 'string') ref.sourceTurnId = value.sourceTurnId;
   if (typeof value.path === 'string') ref.path = value.path;
   if (typeof value.name === 'string') ref.name = value.name;
+  if (typeof value.fromTurnIndex === 'number' && Number.isInteger(value.fromTurnIndex)) {
+    ref.fromTurnIndex = value.fromTurnIndex;
+  }
   return ref;
 }
 

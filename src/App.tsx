@@ -69,6 +69,7 @@ import ConfirmDialog from './components/ui/ConfirmDialog';
 import Toaster from './components/ui/Toaster';
 import NewSessionDialog, { type EditableBlankSession } from './components/NewSessionDialog';
 import BranchDialog, { type BranchTarget } from './components/BranchDialog';
+import RedoDialog, { type RedoTarget } from './components/RedoDialog';
 import GlobalTooltip from './components/ui/GlobalTooltip';
 import RoleManagerModal from './components/ui/RoleManagerModal';
 import MemoryManagerModal from './components/ui/MemoryManagerModal';
@@ -104,7 +105,13 @@ import { TimelineBar } from './components/ui/TimelineBar';
 import TimelineOverviewModal from './components/ui/TimelineOverviewModal';
 import { useStore as useRfStore, useReactFlow } from '@xyflow/react';
 import { useSessionCanvas } from './lib/unified/use-session-canvas';
-import type { SessionCanvas, SessionFlowNode, SessionTurnData } from './lib/unified/session-canvas';
+import {
+  partialRedoFor,
+  type RedoPartialState,
+  type SessionCanvas,
+  type SessionFlowNode,
+  type SessionTurnData,
+} from './lib/unified/session-canvas';
 import type { CanvasNodeKind, EdgeRejectionReason } from './lib/unified/canvas-edges';
 import type { CanvasSourceFacts } from './lib/unified/payload';
 import { cleanupLegacyCanvasStorage, legacyCanvasStorageKeys } from './lib/unified/canvas-document';
@@ -326,6 +333,9 @@ function Canvas() {
   const [sessionDetail, setSessionDetail] = useState<{ sessionId: string; turnId: string } | null>(null);
   // Branch dialog (#36): the source turn and the facts the dialog states.
   const [branchTarget, setBranchTarget] = useState<BranchTarget | null>(null);
+  // Redo dialog (#37): the source turn, plus the host's partial gate when one
+  // is already recorded so the dialog opens directly on retry/keep.
+  const [redoTarget, setRedoTarget] = useState<{ target: RedoTarget; partial?: RedoPartialState } | null>(null);
   const [legacyStorageKeys, setLegacyStorageKeys] = useState<string[]>([]);
   const sessionNodesRef = useRef<SessionFlowNode[]>([]);
   const sessionCanvasRef = useRef<SessionCanvas | null>(null);
@@ -385,6 +395,34 @@ function Canvas() {
       link: frame.link,
       isHead: turn.index === head,
     });
+  }, []);
+  // Open the redo dialog for one completed turn. A recorded partial redo makes
+  // it open on the retry/keep gate; the dry-run and writer facts stay with the
+  // dialog (#37).
+  const openSessionRedo = useCallback((sessionId: string, turnId: string) => {
+    const frame = sessionCanvasRef.current?.frameOf(sessionId);
+    if (!frame) return;
+    const turn = frame.turns.find((candidate) => candidate.turnId === turnId);
+    if (!turn) return;
+    // The host record is the authority: a reload keeps offering the gate.
+    const partial = partialRedoFor(frame, turnId);
+    setRedoTarget({
+      target: {
+        sessionId,
+        turnId,
+        turnIndex: turn.index,
+        provider: frame.provider,
+        cwd: frame.cwd,
+        title: frame.title,
+      },
+      ...(partial ? { partial } : {}),
+    });
+  }, []);
+  // Keep the current files after a partial redo: the child gets its draft and
+  // can continue; the host record stays partial because the files were not
+  // fully restored (#37).
+  const openSessionRedoKeep = useCallback((sessionId: string, turnId: string) => {
+    void sessionCanvasRef.current?.keepRedoFiles(sessionId, turnId);
   }, []);
   // Edge validation needs to tell a material from a thought node; session
   // ids are recognised by prefix and never reach the project store.
@@ -463,6 +501,8 @@ function Canvas() {
     onFreezeSources: freezeSessionSources,
     onOpenDetail: openSessionDetail,
     onBranch: openSessionBranch,
+    onRedo: openSessionRedo,
+    onKeepRedo: openSessionRedoKeep,
     nodeKind: sessionNodeKind,
     resolveCanvasSource,
     upstreamOf: sessionUpstreamOf,
@@ -2545,6 +2585,32 @@ function Canvas() {
           if (!canvas) return Promise.reject(new Error('no session canvas'));
           return canvas.repairBranch(sessionId);
         }}
+      />
+
+      <RedoDialog
+        target={redoTarget?.target ?? null}
+        partial={redoTarget?.partial}
+        onClose={() => setRedoTarget(null)}
+        onPreview={(sessionId, turnId) => {
+          const canvas = sessionCanvasRef.current;
+          if (!canvas) return Promise.reject(new Error('no session canvas'));
+          return canvas.previewRedo(sessionId, turnId);
+        }}
+        onConfirm={(sessionId, turnId, options) => {
+          const canvas = sessionCanvasRef.current;
+          if (!canvas) return Promise.reject(new Error('no session canvas'));
+          return canvas.redo(sessionId, turnId, options);
+        }}
+        onRetry={(sessionId, turnId, options) => {
+          const canvas = sessionCanvasRef.current;
+          if (!canvas) return Promise.reject(new Error('no session canvas'));
+          return canvas.retryRedo(sessionId, turnId, options.token, {
+            ...(options.acknowledgeWriter ? { acknowledgeWriter: true } : {}),
+          });
+        }}
+        onKeep={(sessionId, turnId) => (
+          sessionCanvasRef.current?.keepRedoFiles(sessionId, turnId)
+        )}
       />
     </div>
   );

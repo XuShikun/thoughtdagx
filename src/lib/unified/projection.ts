@@ -19,10 +19,12 @@ import type {
   CompactionRecord,
   Lease,
   Link,
+  RedoRecord,
   RuntimeState,
   SessionCapabilities,
   SessionSnapshot,
   ToolRecord,
+  TurnAnchor,
   TurnSnapshot,
   TurnTokenUsage,
 } from './contract';
@@ -48,6 +50,9 @@ export interface TurnProjection {
   usage?: TurnTokenUsage;
   compaction?: CompactionRecord;
   approval?: ApprovalRequest;
+  /** The host's two anchors and checkpoint owner (#37). Absent means the
+   *  frame cannot judge this turn redoable; redo never guesses. */
+  anchor?: TurnAnchor;
   /** Streaming text, shown only while the turn has no durable answer. */
   transientText?: string;
   transientThinking?: string;
@@ -75,6 +80,11 @@ export interface FrameProjection {
   /** Every compaction the host has reported, in durable order. A turn's own
    *  compaction is mirrored on the turn; between-turn records live here only. */
   compactions: CompactionRecord[];
+  /** The turn from which a later redo undid this session's files. The frame
+   *  shows the stale banner and only an explicit user unbind clears it (#37). */
+  fileStateStaleFromTurnId?: string | null;
+  /** The host's one-account-per-turn redo records. */
+  redos?: RedoRecord[];
 }
 
 /** An optimistic turn the canvas created on send, before the host has named
@@ -146,6 +156,8 @@ export class SessionProjection {
     frame.lease = snapshot.lease;
     frame.link = snapshot.link;
     frame.capabilities = snapshot.capabilities ?? frame.capabilities;
+    frame.fileStateStaleFromTurnId = snapshot.fileStateStaleFromTurnId ?? null;
+    frame.redos = snapshot.redos ?? [];
     frame.cursor = Math.max(frame.cursor, snapshot.cursor);
     frame.status = snapshot.status;
     // A read without a runtime fact means the host has no runtime for it.
@@ -406,6 +418,7 @@ function projectSnapshotTurn(turn: TurnSnapshot, previous?: TurnProjection): Tur
     tools: (turn.tools ?? previous?.tools ?? []).map((tool) => ({ ...tool })),
     usage: turn.usage,
     compaction: turn.compaction,
+    anchor: turn.anchor,
     // A snapshot is durable content: it replaces the transient stream.
     transientText: undefined,
     transientThinking: undefined,

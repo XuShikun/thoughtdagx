@@ -42,6 +42,13 @@ export function createProjectionDriver({
   leaseOf = () => null,
   linkOf = () => null,
   runtimeOf = () => null,
+  // The registry's turn document (rewind/fork anchors and checkpoint owner).
+  // Redo and branch gate on it; without it the turns simply carry no anchor.
+  anchorOf = () => undefined,
+  // The old session's redo facts: the stale marker and the one-account-per-turn
+  // redo records (#37).
+  staleFromOf = () => null,
+  redosOf = () => [],
 } = {}) {
   if (!host) throw new TypeError('createProjectionDriver needs a host adapter')
 
@@ -89,6 +96,16 @@ export function createProjectionDriver({
     if (registry === 'unregistered') projected.status = 'unregistered'
     const runtime = runtimeOf(sessionId)
     if (runtime && runtime !== 'released') projected.runtime = runtime
+    // Anchors are host facts, not provider events: the frame needs the
+    // checkpoint owner to decide whether a turn is redoable.
+    projected.turns = projected.turns.map((turn) => {
+      const anchor = anchorOf(sessionId, turn.turnId)
+      return anchor ? { ...turn, anchor } : turn
+    })
+    const staleFrom = staleFromOf(sessionId)
+    if (staleFrom) projected.fileStateStaleFromTurnId = staleFrom
+    const redos = redosOf(sessionId)
+    if (Array.isArray(redos) && redos.length > 0) projected.redos = redos
     return projected
   }
 

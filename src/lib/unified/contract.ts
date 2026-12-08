@@ -65,6 +65,8 @@ export const SESSION_ACTIONS = [
   'fork',
   'previewRewind',
   'applyRewind',
+  'previewRedo',
+  'redo',
   'reconfigureBlankSession',
   'discardBlankSession',
   'dispatchSubagent',
@@ -138,6 +140,14 @@ export const INVALID_STATE_REASONS = [
   // The registry is set aside (corrupt, foreign or future version); writes are
   // refused until the canvas is re-imported (ADR 0005, #26).
   'unregistered',
+  // Redo refuses to guess (#37, ADR 0004): a missing turn anchor, a missing
+  // file checkpoint, a stale confirmation token, a changed file preview, or a
+  // retry that has no partial child to continue.
+  'missing-anchor',
+  'missing-checkpoint',
+  'token-mismatch',
+  'preview-changed',
+  'no-partial-redo',
 ] as const;
 
 export type InvalidStateReason = (typeof INVALID_STATE_REASONS)[number];
@@ -335,6 +345,12 @@ export interface SessionSnapshot {
   /** Compactions in durable order. A turn's own compaction is also mirrored on
    *  `TurnSnapshot.compaction`; between-turn records only live here. */
   compactions?: CompactionRecord[];
+  /** The turn from which a later redo undid this session's file changes. The
+   *  conversation stays; the frame says the working tree no longer matches it
+   *  and only an explicit user unbind clears the marker (#37, ADR 0004). */
+  fileStateStaleFromTurnId?: string | null;
+  /** The host's redo accounts for this session's turns, one per source turn. */
+  redos?: RedoRecord[];
 }
 
 export interface RewindPreview {
@@ -348,6 +364,61 @@ export interface RewindResult {
   files: string[];
   skipped: string[];
   partial?: boolean;
+}
+
+/** The writer fact a redo preview surfaces before the person confirms. */
+export type RedoWriter = 'clear' | 'busy' | 'unverified';
+
+/** A redo's dry-run (#37). `token` binds the confirmed file set to the
+ *  operation; the host re-previews after the fork and refuses when the set
+ *  changed. `writer` is advisory here — `redo` enforces it. */
+export interface RedoPreview {
+  turnId: string;
+  token: string;
+  files: string[];
+  skipped: string[];
+  writer: RedoWriter;
+  checkpointOwner?: 'child-native' | 'inherited';
+}
+
+export interface RedoInput {
+  turnId: string;
+  /** The token from the preview the person confirmed. */
+  token: string;
+  /** Explicitly accept an unverifiable shared-cwd writer (the `unverified`
+   *  path). A confirmed live writer is never acknowledged away (`cwd-busy`). */
+  acknowledgeWriter?: boolean;
+  /** Continue a partial redo's child instead of creating another. */
+  retryRewind?: boolean;
+  /** The canvas the child frame lands on; the host binds the child's home. */
+  canvasId?: string;
+}
+
+export type RedoStatus = 'complete' | 'partial';
+
+/** The one redo account, keyed by its source turn. A retry updates it in
+ *  place; it is never appended a second time. */
+export interface RedoRecord {
+  sourceTurnRef: { sessionId: string; turnId: string };
+  childSessionId: string | null;
+  status: RedoStatus;
+  skippedLinks: string[];
+  failedStep: 'fork' | 'rewind' | null;
+  affectedFiles: string[];
+  at?: number;
+}
+
+export interface RedoResult {
+  status: RedoStatus;
+  turnId: string;
+  childSessionId: string;
+  /** The child's inherited depth: N − 1 turns for N ≥ 2, 0 for turn 1. */
+  cutIndex: number;
+  files: string[];
+  skipped: string[];
+  /** Present when `status` is `partial`. */
+  failedStep?: 'fork' | 'rewind';
+  error?: string;
 }
 
 export interface BlankReconfigureInput {
@@ -404,6 +475,10 @@ export interface SessionProvider {
   fork(sessionId: string, cut: TurnCut, input?: ForkInput): Promise<ForkResult>;
   previewRewind(sessionId: string, turnId: string): Promise<RewindPreview>;
   applyRewind(sessionId: string, turnId: string): Promise<RewindResult>;
+  /** The host's composed redo recipe (#37): fork/empty child + source rewind,
+   *  with the two dry-runs, the partial record and the stale marker. */
+  previewRedo(sessionId: string, turnId: string): Promise<RedoPreview>;
+  redo(sessionId: string, input: RedoInput): Promise<RedoResult>;
   reconfigureBlankSession(sessionId: string, input: BlankReconfigureInput): Promise<BlankReconfigureResult>;
   discardBlankSession(sessionId: string): Promise<void>;
   dispatchSubagent(sessionId: string, input: SubagentDispatchInput): Promise<{ runId: string }>;

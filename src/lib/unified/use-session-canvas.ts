@@ -18,6 +18,8 @@ export interface UseSessionCanvasOptions {
   onFreezeSources?: (nodeIds: string[], at: string) => void;
   onOpenDetail?: (sessionId: string, turnId: string) => void;
   onBranch?: (sessionId: string, turnId: string) => void;
+  onRedo?: (sessionId: string, turnId: string) => void;
+  onKeepRedo?: (sessionId: string, turnId: string) => void;
   /** Resolve a project canvas node's kind, so a drag can tell a material from
    *  a thought node. Session ids are recognised by prefix. */
   nodeKind?: (nodeId: string) => CanvasNodeKind | 'frame' | undefined;
@@ -44,6 +46,8 @@ export function useSessionCanvas({
   onFreezeSources,
   onOpenDetail,
   onBranch,
+  onRedo,
+  onKeepRedo,
   nodeKind,
   resolveCanvasSource,
   upstreamOf,
@@ -78,13 +82,15 @@ export function useSessionCanvas({
       onFreezeSources,
       onOpenDetail,
       onBranch,
+      onRedo,
+      onKeepRedo,
       nodeKind,
       resolveCanvasSource,
       upstreamOf,
     });
   }, [
     canvas, placement, onToggleCollapse, onConfigure, onFreezeSources, onOpenDetail, onBranch,
-    nodeKind, resolveCanvasSource, upstreamOf,
+    onRedo, onKeepRedo, nodeKind, resolveCanvasSource, upstreamOf,
   ]);
 
   const subscribe = useCallback(

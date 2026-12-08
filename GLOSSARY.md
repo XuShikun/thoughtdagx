@@ -112,6 +112,14 @@ _Avoid_: rollback (implies the conversation too), undo
 A turn or session whose conversation remains but whose file changes have been undone by a later redo or file rewind.
 _Avoid_: dirty, out of sync
 
+**Partial redo**:
+A redo whose child session exists but whose file rewind failed or skipped links. The child is kept and gated: it cannot take a turn until the person retries the rewind or keeps the current files.
+_Avoid_: failed redo (the child is not discarded), rollback
+
+**Writer check**:
+The shared-cwd liveness probe a redo runs before forking: `clear` proceeds, `busy` refuses, and `unverified` requires an explicit acknowledgment.
+_Avoid_: lock, mutex
+
 **Branch cut**:
 The turn boundary where a fork is taken: a branch keeps turn N and cuts after it; a redo cuts before turn N.
 _Avoid_: checkpoint, cursor

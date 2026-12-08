@@ -17,6 +17,9 @@ import {
   type Lease,
   type ModelOption,
   type NewSessionInput,
+  type RedoInput,
+  type RedoPreview,
+  type RedoResult,
   type RewindPreview,
   type RewindResult,
   type SessionCapabilities,
@@ -114,6 +117,10 @@ export function createHttpCanvasProvider(base: string): HttpCanvasProvider {
       request<RewindPreview>('POST', `/sessions/${encode(sessionId)}/rewind/preview`, { turnId }),
     applyRewind: (sessionId: string, turnId: string) =>
       request<RewindResult>('POST', `/sessions/${encode(sessionId)}/rewind/apply`, { turnId }),
+    previewRedo: (sessionId: string, turnId: string) =>
+      request<RedoPreview>('POST', `/sessions/${encode(sessionId)}/redo/preview`, { turnId }),
+    redo: (sessionId: string, input: RedoInput) =>
+      request<RedoResult>('POST', `/sessions/${encode(sessionId)}/redo`, input),
     reconfigureBlankSession: (sessionId: string, input: BlankReconfigureInput) =>
       request<BlankReconfigureResult>('POST', `/sessions/${encode(sessionId)}/blank/reconfigure`, input),
     discardBlankSession: (sessionId: string) =>

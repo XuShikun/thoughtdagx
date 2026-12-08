@@ -75,6 +75,23 @@ const rewindRecord = z.object({
   at: z.number().finite().optional(),
 })
 
+/** One redo recipe (#37). `complete` means fork and rewind both finished;
+ *  `partial` keeps the child and records which step did not. The record is
+ *  keyed by the source turn, so a retry updates it instead of appending a
+ *  second account of the same operation. */
+const redoRecord = z.object({
+  sourceTurnRef: z.object({
+    sessionId: z.string(),
+    turnId: z.string(),
+  }),
+  childSessionId: nullableString,
+  status: z.enum(['complete', 'partial']).default('partial'),
+  skippedLinks: z.array(z.string()).default([]),
+  failedStep: z.enum(['fork', 'rewind']).nullable().default(null),
+  affectedFiles: z.array(z.string()).default([]),
+  at: z.number().finite().optional(),
+})
+
 /** ADR 0008's run record: `running`/`approval` are active, the rest terminal. */
 const subagentRecord = z.object({
   runId: z.string(),
@@ -137,6 +154,11 @@ export const sessionRecord = z.object({
   tombstone: z.boolean().default(false),
   branches: z.array(branchRecord).default([]),
   rewinds: z.array(rewindRecord).default([]),
+  redos: z.array(redoRecord).default([]),
+  /** The turn from which this session's file changes were undone by a later
+   *  redo. The conversation stays; the frame shows the stale banner and the
+   *  user unbinds explicitly (#37, ADR 0004). */
+  fileStateStaleFromTurnId: nullableString,
   subagentRuns: z.array(subagentRecord).default([]),
 })
 
@@ -330,6 +352,23 @@ export async function createStorageRegistry({ storageDomain, logger = console } 
     })
   }
 
+  /** A redo record is one account per source turn: a retry updates the
+   *  existing entry (a second retry is the same operation, not a new one). */
+  async function recordRedo(sessionId, entry) {
+    assertWritable()
+    return mutateMetadata(async () => {
+      const record = current(sessionId)
+      if (!record) throw new SessionError('not-found', `no such session: ${sessionId}`, { sessionId })
+      const redos = record.redos.filter(
+        (existing) => existing.sourceTurnRef.sessionId !== entry?.sourceTurnRef?.sessionId
+          || existing.sourceTurnRef.turnId !== entry?.sourceTurnRef?.turnId,
+      )
+      const next = sessionRecord.parse({ ...record, redos: [...redos, entry] })
+      await sessions.put(sessionId, next)
+      return next
+    })
+  }
+
   /** Reconcile the registry against the DSH sessions that still exist.
    *  A missing session is kept (`orphaned`); a home frame becomes a
    *  `tombstone`. A session that reappears has those flags cleared. Nothing is
@@ -398,6 +437,7 @@ export async function createStorageRegistry({ storageDomain, logger = console } 
     sessionsOnCanvas,
     recordBranch: (sessionId, entry) => appendLedger(sessionId, 'branches', entry),
     recordRewind: (sessionId, entry) => appendLedger(sessionId, 'rewinds', entry),
+    recordRedo,
     recordSubagentRun: (sessionId, entry) => appendLedger(sessionId, 'subagentRuns', entry),
     reconcile,
     forget,

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ChevronDown, ChevronLeft, ChevronRight, FilePlus2, Gauge, Lock, Minimize2, Send, Settings2, SlidersHorizontal, Square, Terminal, Unplug, X } from 'lucide-react';
+import { AlertTriangle, ChevronDown, ChevronLeft, ChevronRight, FilePlus2, Gauge, Lock, Minimize2, RotateCcw, Send, Settings2, SlidersHorizontal, Square, Terminal, Unplug, X } from 'lucide-react';
 import type { NodeProps } from '@xyflow/react';
 import type { ThoughtNode as ThoughtNodeType } from '../types';
 import type { SendDisabledReason, SessionFrameData, SessionStagedChip } from '../lib/unified/session-canvas';
@@ -36,6 +36,7 @@ const DISABLED_KEY: Record<SendDisabledReason, MessageKey> = {
   converted: 'session.composer.converted',
   lifecycle: 'session.composer.lifecycle',
   unsupported: 'session.composer.unsupported',
+  'redo-pending': 'session.composer.redoPending',
 };
 
 const runnerLabel = (provider: string): string =>
@@ -52,6 +53,12 @@ const PERMISSION_KEY: Record<PermissionMode, MessageKey> = {
 function baseName(path: string): string {
   const parts = path.split(/[\\/]/).filter(Boolean);
   return parts[parts.length - 1] ?? path;
+}
+
+/** `turn-12` → 12 for the banners; an unexpected id is shown as it is. */
+function turnNumber(turnId: string): string {
+  const match = /^turn-(\d+)$/.exec(turnId);
+  return match ? match[1] : turnId;
 }
 
 /** The chip's visible identity, localized around the source name the canvas
@@ -80,6 +87,15 @@ export default function SessionFrameNode({ data, selected }: NodeProps<ThoughtNo
   const value = data as unknown as SessionFrameData;
   const t = useT();
   const [draft, setDraft] = useState('');
+  // A redo draft arrives prefilled with the original turn's question. The
+  // canvas document owns that question; the local composer mirrors it until
+  // the person edits or sends, and never edits the sent turn itself (#37).
+  const prefilled = value.draftQuestion ?? '';
+  const [lastPrefill, setLastPrefill] = useState(prefilled);
+  if (prefilled !== lastPrefill) {
+    setLastPrefill(prefilled);
+    if (prefilled !== '') setDraft(prefilled);
+  }
   const [pathOpen, setPathOpen] = useState(false);
   const [filePath, setFilePath] = useState('');
   const [configOpen, setConfigOpen] = useState(false);
@@ -370,6 +386,135 @@ export default function SessionFrameNode({ data, selected }: NodeProps<ThoughtNo
           </div>,
           document.body,
         )}
+      {/* A redo restored files from an earlier turn: this conversation no
+          longer describes its working tree. The banner names it; only the
+          frame's existing unbind action clears it (ADR 0004, #37). */}
+      {!collapsed && value.fileStateStaleFromTurnId && (
+        <div
+          className="shrink-0 mx-3 mt-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 text-2xs text-amber-700 flex items-start gap-1.5"
+          data-session-stale
+        >
+          <AlertTriangle size={11} strokeWidth={2} className="shrink-0 mt-0.5" />
+          <span className="flex-1 leading-snug">
+            {fmt(t('session.redo.staleBanner'), { n: turnNumber(value.fileStateStaleFromTurnId) })}
+          </span>
+          {!isViewerMode && value.canUnbind && (
+            <button
+              type="button"
+              className="nodrag shrink-0 underline hover:no-underline"
+              onClick={(event) => {
+                event.stopPropagation();
+                void unbind();
+              }}
+              data-session-stale-unbind
+            >
+              {t('session.redo.staleUnbind')}
+            </button>
+          )}
+        </div>
+      )}
+      {/* The host recorded a partial redo: the child was kept, the files were
+          only partly restored. Retrying reopens the redo entry for the turn;
+          keeping the current files is the gate's other exit (#37). */}
+      {!collapsed && value.redoPartial && (
+        <div
+          className="shrink-0 mx-3 mt-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 text-2xs text-amber-700"
+          data-session-redo-partial-banner
+        >
+          <div className="flex items-start gap-1.5">
+            <RotateCcw size={11} strokeWidth={2} className="shrink-0 mt-0.5" />
+            <span className="flex-1 leading-snug">
+              {fmt(t('session.redo.partialBanner'), { n: turnNumber(value.redoPartial.turnId) })}
+            </span>
+            {!isViewerMode && (
+              <span className="shrink-0 flex gap-2">
+                <button
+                  type="button"
+                  className="nodrag underline hover:no-underline"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    value.onRedo?.(value.sessionId, value.redoPartial!.turnId);
+                  }}
+                  data-session-redo-partial-retry
+                >
+                  {t('session.redo.retry')}
+                </button>
+                <button
+                  type="button"
+                  className="nodrag underline hover:no-underline"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    value.onKeepRedo?.(value.sessionId, value.redoPartial!.turnId);
+                  }}
+                  data-session-redo-partial-keep
+                >
+                  {t('session.redo.keep')}
+                </button>
+              </span>
+            )}
+          </div>
+          {value.redoPartial.affectedFiles.length > 0 && (
+            <ul className="mt-1 max-h-20 overflow-y-auto font-mono break-all">
+              {value.redoPartial.affectedFiles.map((file) => (
+                <li key={file}>{file}</li>
+              ))}
+            </ul>
+          )}
+          {value.redoPartial.skippedLinks.length > 0 && (
+            <ul className="mt-1 max-h-20 overflow-y-auto font-mono break-all">
+              {value.redoPartial.skippedLinks.map((file) => (
+                <li key={file}>{file}</li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+      {/* This frame is the kept child of a partial redo. Its working tree does
+          not match the prefix it inherited, so it cannot take a turn until the
+          person keeps the current files or retries the rewind (#37). */}
+      {!collapsed && value.redoGate && (
+        <div
+          className="shrink-0 mx-3 mt-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 text-2xs text-amber-700"
+          data-session-redo-gate-banner
+        >
+          <div className="flex items-start gap-1.5">
+            <AlertTriangle size={11} strokeWidth={2} className="shrink-0 mt-0.5" />
+            <span className="flex-1 leading-snug">{t('session.redo.gateBanner')}</span>
+            {!isViewerMode && (
+              <span className="shrink-0 flex gap-2">
+                <button
+                  type="button"
+                  className="nodrag underline hover:no-underline"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    value.onRedo?.(
+                      value.redoGate!.sourceSessionId,
+                      value.redoGate!.sourceTurnId,
+                    );
+                  }}
+                  data-session-redo-gate-retry
+                >
+                  {t('session.redo.retry')}
+                </button>
+                <button
+                  type="button"
+                  className="nodrag underline hover:no-underline"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    value.onKeepRedo?.(
+                      value.redoGate!.sourceSessionId,
+                      value.redoGate!.sourceTurnId,
+                    );
+                  }}
+                  data-session-redo-gate-keep
+                >
+                  {t('session.redo.keep')}
+                </button>
+              </span>
+            )}
+          </div>
+        </div>
+      )}
       {!collapsed && value.status === 'tombstone' && (
         <div className="flex-1 flex items-start justify-center pt-4 text-xs text-ink-faint">
           {t('session.status.tombstoneHint')}
@@ -422,6 +567,15 @@ export default function SessionFrameNode({ data, selected }: NodeProps<ThoughtNo
                   data-session-staged-kind={chip.kind}
                 >
                   <span className="max-w-[150px] truncate">{label}</span>
+                  {chip.fromTurnIndex !== undefined && (
+                    <span
+                      className="ml-1 shrink-0 text-ink-faint"
+                      title={fmt(t('session.redo.fromTurn'), { n: chip.fromTurnIndex })}
+                      data-session-staged-from-turn={chip.fromTurnIndex}
+                    >
+                      {fmt(t('session.redo.fromTurn'), { n: chip.fromTurnIndex })}
+                    </span>
+                  )}
                   {chip.omittedReason && (
                     <span className="ml-1 shrink-0">
                       {t(`session.staged.omit.${chip.omittedReason}` as MessageKey)}

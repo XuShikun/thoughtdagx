@@ -17,6 +17,9 @@ import type {
   ImportSessionInput,
   Lease,
   NewSessionInput,
+  RedoInput,
+  RedoPreview,
+  RedoResult,
   RewindPreview,
   RewindResult,
   SessionCapabilities,
@@ -40,6 +43,8 @@ export interface CanvasSessionClient {
   fork(sessionId: string, cut: TurnCut, input?: ForkInput): Promise<ForkResult>;
   previewRewind(sessionId: string, turnId: string): Promise<RewindPreview>;
   applyRewind(sessionId: string, turnId: string): Promise<RewindResult>;
+  previewRedo(sessionId: string, turnId: string): Promise<RedoPreview>;
+  redo(sessionId: string, input: RedoInput): Promise<RedoResult>;
   reconfigureBlankSession(sessionId: string, input: BlankReconfigureInput): Promise<BlankReconfigureResult>;
   discardBlankSession(sessionId: string): Promise<void>;
   dispatchSubagent(sessionId: string, input: SubagentDispatchInput): Promise<{ runId: string }>;
@@ -102,6 +107,16 @@ export function createCanvasSessionClient(provider: SessionProvider): CanvasSess
     applyRewind(sessionId, turnId) {
       requireCapability(sessionId, 'rewindFiles', 'applyRewind');
       return provider.applyRewind(sessionId, turnId);
+    },
+
+    previewRedo(sessionId, turnId) {
+      requireCapability(sessionId, 'rewindFiles', 'previewRedo');
+      return provider.previewRedo(sessionId, turnId);
+    },
+
+    redo(sessionId, input) {
+      requireCapability(sessionId, 'rewindFiles', 'redo');
+      return provider.redo(sessionId, input);
     },
 
     reconfigureBlankSession(sessionId, input) {

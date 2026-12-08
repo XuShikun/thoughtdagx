@@ -35,6 +35,8 @@ const ROUTES = Object.freeze([
   { action: 'fork', method: 'POST', pattern: /^\/sessions\/(?<sessionId>[^/]+)\/fork$/ },
   { action: 'previewRewind', method: 'POST', pattern: /^\/sessions\/(?<sessionId>[^/]+)\/rewind\/preview$/ },
   { action: 'applyRewind', method: 'POST', pattern: /^\/sessions\/(?<sessionId>[^/]+)\/rewind\/apply$/ },
+  { action: 'previewRedo', method: 'POST', pattern: /^\/sessions\/(?<sessionId>[^/]+)\/redo\/preview$/ },
+  { action: 'redo', method: 'POST', pattern: /^\/sessions\/(?<sessionId>[^/]+)\/redo$/ },
   { action: 'reconfigureBlankSession', method: 'POST', pattern: /^\/sessions\/(?<sessionId>[^/]+)\/blank\/reconfigure$/ },
   { action: 'discardBlankSession', method: 'DELETE', pattern: /^\/sessions\/(?<sessionId>[^/]+)\/blank$/ },
   { action: 'dispatchSubagent', method: 'POST', pattern: /^\/sessions\/(?<sessionId>[^/]+)\/subagent$/ },
@@ -219,6 +221,32 @@ export function createCanvasBridge({
     async applyRewind(input) {
       const sessionId = requireSessionId(input)
       return callDriver('applyRewind', driverFor(sessionId, input), 'applyRewind', sessionId, input.turnId)
+    },
+
+    async previewRedo(input) {
+      const sessionId = requireSessionId(input)
+      return callDriver('previewRedo', driverFor(sessionId, input), 'previewRedo', sessionId, input.turnId)
+    },
+
+    async redo(input) {
+      const sessionId = requireSessionId(input)
+      const driver = driverFor(sessionId, input)
+      const result = await callDriver('redo', driver, 'redo', sessionId, {
+        turnId: input.turnId,
+        token: input.token,
+        ...(input.acknowledgeWriter === true ? { acknowledgeWriter: true } : {}),
+        ...(input.retryRewind === true ? { retryRewind: true } : {}),
+      })
+      // The child appears in the caller's canvas; its lineage and redo record
+      // were written by the driver, `remember` only adds the frame's home.
+      if (typeof result?.childSessionId === 'string') {
+        const provider = sessionProviders.get(sessionId)
+          ?? input.provider
+          ?? registry?.get?.(sessionId)?.provider
+          ?? null
+        await remember(result.childSessionId, provider, input.canvasId ?? null)
+      }
+      return result
     },
 
     async reconfigureBlankSession(input) {

@@ -330,6 +330,8 @@ try {
   const unimplemented = [
     ['previewRewind', 'POST', `/sessions/${sessionId}/rewind/preview`, { turnId }],
     ['applyRewind', 'POST', `/sessions/${sessionId}/rewind/apply`, { turnId }],
+    ['previewRedo', 'POST', `/sessions/${sessionId}/redo/preview`, { turnId }],
+    ['redo', 'POST', `/sessions/${sessionId}/redo`, { turnId, token: 'redo-x' }],
     ['reconfigureBlankSession', 'POST', `/sessions/${sessionId}/blank/reconfigure`, { cwd: '/elsewhere' }],
     ['discardBlankSession', 'DELETE', `/sessions/${sessionId}/blank`, undefined],
     ['dispatchSubagent', 'POST', `/sessions/${sessionId}/subagent`, { sourceBranchNodeId: 'node-1' }],
@@ -359,6 +361,7 @@ try {
     `${r.status} ${JSON.stringify(r.body)}`,
   );
   const all = ['create', 'read', 'events', 'send', 'cancelTurn', 'fork', 'previewRewind', 'applyRewind',
+    'previewRedo', 'redo',
     'reconfigureBlankSession', 'discardBlankSession', 'dispatchSubagent', 'importSession', 'releaseRuntime',
     'setModel', 'setPermissionMode', 'acquireLease', 'discoverSources', 'subscribe', 'scanExternalSessions',
     'importGeneration', 'recheckAndTakeOver', 'bindToCanvas', 'openSession', 'openHomeCanvas', 'migrateHome',

@@ -1,0 +1,496 @@
+// The host's redo orchestration (#37, ADR 0004).
+//
+// Redo drops turn N and everything after it by creating a new session, then
+// restores the files turn N touched to their state before its user message.
+// The provider contract keeps `fork`, `previewRewind` and `applyRewind` as
+// separate primitives; this driver composes them into the one recipe the
+// canvas calls, because only the host can bind the two dry-runs to one
+// confirmation token and own the partial record.
+//
+// Order and failure rules (ADR 0004, #23 §12):
+//   - preflight: owned, both anchors, a child-native checkpoint, no in-flight
+//     turn, unchanged cwd, shared-cwd writer, divergence;
+//   - N ≥ 2 forks before N (at turn N−1's last chain entry); N = 1 mints an
+//     empty child with the same provider and cwd;
+//   - fork failure leaves the files untouched and writes no record;
+//   - a rewind failure or any skipped link keeps the child, records `partial`
+//     and returns it — there is no automatic rollback;
+//   - the old session is never mutated. It is marked file-state stale from N
+//     so its frame can say the files no longer match the conversation.
+//
+// The file-rewind primitive is injected (`rewind.preview`, `rewind.apply`);
+// this module never invents one. Divergence has one owner (#42), and the
+// shared-cwd writer check is the #27 detector; both are consumed here.
+
+import { SessionError, messageOf, unsupported } from './contract.js'
+import { cutSeqOf } from './fork-driver.js'
+
+const keepTask = (_sessionId, task) => task()
+
+/** `turn-12` → 12, or null when the id is not a DSH turn id. */
+function turnNumberOf(turnId) {
+  if (typeof turnId !== 'string') return null
+  const match = /^turn-(\d+)$/.exec(turnId)
+  return match ? Number(match[1]) : null
+}
+
+/** A stable operation token over the turn and the previewed file set. The
+ *  second dry-run recomputes it; a different value means the preview the
+ *  person confirmed is no longer true. */
+function tokenOf(sessionId, turnId, files, skipped) {
+  const canonical = JSON.stringify({
+    sessionId,
+    turnId,
+    files: [...(files ?? [])].sort(),
+    skipped: [...(skipped ?? [])].sort(),
+  })
+  let hash = 5381
+  for (let index = 0; index < canonical.length; index++) {
+    hash = ((hash << 5) + hash + canonical.charCodeAt(index)) | 0
+  }
+  return `redo-${(hash >>> 0).toString(36)}`
+}
+
+/**
+ * @param {object} options
+ * @param {object} options.host - the DSH adapter:
+ *   sessionFacts(sessionId) -> null | { provider?, cwd?, lease?, running?, blank? },
+ *   eventsOf(sessionId) -> object[] | null,
+ *   forkSession(sessionId, { atSeq, turnId }) -> { sessionId },
+ *   createSession({ agentPreset?, cwd? }) -> { sessionId }.
+ * @param {object|null} options.rewind - the injected file-rewind primitive:
+ *   preview(sessionId, turnId) -> { files, skipped },
+ *   apply(sessionId, turnId) -> { files, skipped, partial? }.
+ *   It restores only the files the turn's main-conversation Write/Edit
+ *   touched; bash and external changes are out of scope. A missing primitive
+ *   makes `rewindFiles` false and both actions `unsupported`; the canvas never
+ *   silently degrades to a file-less branch.
+ * @param {string} [options.provider] - the provider/preset name.
+ * @param {object} [options.registry] - the authoritative host registry.
+ * @param {(sessionId: string, task: () => Promise<any>) => Promise<any>} [options.serialize]
+ * @param {(sessionId: string, turnId: string) => object|undefined|Promise<object|undefined>} [options.anchorOf]
+ *   - the turn document's two anchors and checkpoint owner. Defaults to the
+ *     registry's `loadTurnAnchor`; without an anchor the action is disabled.
+ * @param {(sessionId: string) => string|null} [options.leaseOf]
+ * @param {(cwd: string) => Promise<{ state: 'live'|'unknown'|'none' }>} [options.checkCwd]
+ *   - the shared #27 detector's shared-cwd check.
+ * @param {(sessionId: string, cut: object) => Promise<object|null>} [options.divergenceOf]
+ *   - the shared #42 predicate; a truthy result refuses the redo.
+ * @param {() => number} [options.now]
+ * @returns {object} a SessionDriver carrying `previewRedo`, `redo`, the
+ *   underlying `previewRewind`/`applyRewind` primitives and `rewindFiles`.
+ */
+export function createRedoDriver({
+  host,
+  rewind = null,
+  provider = 'claude',
+  registry = null,
+  serialize = keepTask,
+  anchorOf = (sessionId, turnId) => registry?.loadTurnAnchor?.(sessionId, turnId),
+  leaseOf = () => null,
+  checkCwd = null,
+  divergenceOf = null,
+  now = Date.now,
+} = {}) {
+  if (!host) throw new TypeError('createRedoDriver needs a DSH host adapter')
+
+  const hasRewind = typeof rewind?.preview === 'function' && typeof rewind?.apply === 'function'
+
+  function requireRewind(action) {
+    if (!hasRewind) throw unsupported(action, 'this host has no file-rewind primitive')
+  }
+
+  async function factsOf(sessionId) {
+    if (typeof host.sessionFacts !== 'function') throw unsupported('redo')
+    const facts = await host.sessionFacts(sessionId)
+    if (!facts) throw new SessionError('not-found', `no such session: ${sessionId}`, { sessionId })
+    return facts
+  }
+
+  async function readEvents(sessionId) {
+    if (typeof host.eventsOf !== 'function') {
+      throw unsupported('redo', 'this host cannot read the turn boundaries a redo needs')
+    }
+    return host.eventsOf(sessionId)
+  }
+
+  async function readAnchor(sessionId, turnId) {
+    return typeof anchorOf === 'function' ? anchorOf(sessionId, turnId) : undefined
+  }
+
+  function partialRedoOf(sessionId, turnId) {
+    const record = registry && typeof registry.get === 'function' ? registry.get(sessionId) : null
+    return (record?.redos ?? []).find(
+      (entry) => entry.sourceTurnRef?.turnId === turnId
+        && entry.sourceTurnRef?.sessionId === sessionId
+        && entry.status === 'partial'
+        && typeof entry.childSessionId === 'string',
+    ) ?? null
+  }
+
+  /**
+   * The ordered preflight. `preview` keeps the writer check advisory (ADR
+   * 0004: a preview is always allowed) and never forks; every other caller
+   * gets the refusal.
+   */
+  async function preflight(sessionId, turnId, { preview = false, acknowledgeWriter = false } = {}) {
+    const facts = await factsOf(sessionId)
+    const lease = leaseOf(sessionId) ?? facts.lease ?? 'owned'
+    if (lease !== 'owned') {
+      throw new SessionError('lease-conflict', `session ${sessionId} is ${lease}`, { sessionId, lease })
+    }
+
+    const events = await readEvents(sessionId)
+    if (events === null) {
+      throw new SessionError('not-found', `no such session: ${sessionId}`, { sessionId })
+    }
+    const index = turnNumberOf(turnId)
+    if (index === null || index < 1) {
+      throw new SessionError('bad-request', `a redo needs a turn id: ${turnId}`, { turnId })
+    }
+
+    // Both anchors: the source turn's user-message uuid for the file rewind,
+    // and (N ≥ 2) the previous turn's last chain entry for the fork cut.
+    const anchor = await readAnchor(sessionId, turnId)
+    if (!anchor || typeof anchor.rewind !== 'string' || anchor.rewind === '') {
+      throw new SessionError(
+        'invalid-state',
+        `turn ${turnId} has no rewind anchor; redo is disabled rather than downgraded to a file-less branch`,
+        { reason: 'missing-anchor', sessionId, turnId },
+      )
+    }
+    const cut = index >= 2 ? cutSeqOf(events, `turn-${index - 1}`) : null
+    if (index >= 2 && !cut) {
+      throw new SessionError(
+        'invalid-state',
+        `turn ${turnId} has no fork cut: turn ${index - 1} is missing or still open`,
+        { reason: 'missing-anchor', sessionId, turnId, cutTurnId: `turn-${index - 1}` },
+      )
+    }
+
+    // A missing checkpoint disables the action; an inherited prefix is its
+    // own reason and must never be presented as redoable.
+    if (anchor.checkpointOwner === 'inherited') {
+      throw new SessionError(
+        'inherited-no-checkpoint',
+        `turn ${turnId} inherits its file checkpoint from an earlier session; this turn has no rewindable checkpoint`,
+        { sessionId, turnId },
+      )
+    }
+    if (anchor.checkpointOwner !== 'child-native') {
+      throw new SessionError(
+        'invalid-state',
+        `turn ${turnId} has no file checkpoint; redo cannot restore its files`,
+        { reason: 'missing-checkpoint', sessionId, turnId },
+      )
+    }
+
+    if (facts.running) {
+      throw new SessionError('turn-in-progress', 'a turn is already running in this session', { sessionId })
+    }
+
+    // Only an imported session records the cwd it was bound to; a
+    // canvas-created session has no stored expectation until the runtime
+    // binding lands (#38), so this check is honest about what it can compare.
+    const record = registry && typeof registry.get === 'function' ? registry.get(sessionId) : null
+    const expectedCwd = record?.importSource?.cwd
+    if (expectedCwd && facts.cwd && facts.cwd !== expectedCwd) {
+      throw new SessionError('cwd-changed', `session ${sessionId} no longer lives in ${expectedCwd}`, {
+        sessionId,
+        cwd: facts.cwd,
+        expectedCwd,
+      })
+    }
+
+    let writer = 'clear'
+    if (typeof checkCwd === 'function' && typeof facts.cwd === 'string' && facts.cwd !== '') {
+      const liveness = await checkCwd({ cwd: facts.cwd })
+      writer = liveness?.state === 'live' ? 'busy' : liveness?.state === 'unknown' ? 'unverified' : 'clear'
+      if (!preview) {
+        if (writer === 'busy') {
+          throw new SessionError('cwd-busy', `another writer is live in ${facts.cwd}`, {
+            sessionId,
+            cwd: facts.cwd,
+          })
+        }
+        if (writer === 'unverified' && acknowledgeWriter !== true) {
+          throw new SessionError('unverified', `the writer in ${facts.cwd} cannot be confirmed`, {
+            sessionId,
+            cwd: facts.cwd,
+            requiresConfirmation: true,
+          })
+        }
+      }
+    }
+
+    if (typeof divergenceOf === 'function') {
+      const divergence = await divergenceOf(sessionId, { turnId, atSeq: cut?.atSeq ?? null })
+      if (divergence) {
+        throw new SessionError('divergence', 'the provider session moved past the anchor', {
+          sessionId,
+          turnId,
+          ...divergence,
+        })
+      }
+    }
+
+    return { facts, events, index, cut, anchor, record, writer }
+  }
+
+  async function previewFiles(sessionId, turnId) {
+    requireRewind('previewRedo')
+    const dry = await rewind.preview(sessionId, turnId)
+    return { files: [...(dry?.files ?? [])], skipped: [...(dry?.skipped ?? [])] }
+  }
+
+  /** The child's lineage and the source's sibling entry. Written as soon as
+   *  the child exists, so a crash after the fork is still accountable. */
+  async function recordLineage(sessionId, childId, turnId, facts) {
+    if (registry && typeof registry.put === 'function') {
+      await registry.put(childId, {
+        provider: facts.provider ?? provider,
+        link: 'linked',
+        lineage: { parentSessionId: sessionId, cutTurnId: turnId, kind: 'redo' },
+      })
+    }
+    if (registry && typeof registry.recordBranch === 'function') {
+      await registry.recordBranch(sessionId, {
+        childSessionId: childId,
+        cutTurnId: turnId,
+        kind: 'redo',
+        at: now(),
+      })
+    }
+  }
+
+  async function saveRedo(sessionId, turnId, patch) {
+    if (!registry || typeof registry.recordRedo !== 'function') return
+    await registry.recordRedo(sessionId, {
+      sourceTurnRef: { sessionId, turnId },
+      childSessionId: null,
+      status: 'partial',
+      skippedLinks: [],
+      failedStep: 'rewind',
+      affectedFiles: [],
+      at: now(),
+      ...patch,
+    })
+  }
+
+  /** Mark the old session stale from N. If an earlier redo already marked an
+   *  earlier turn, that earlier marker stays: the conversation is stale from
+   *  the oldest rewound turn. */
+  async function markStale(sessionId, turnId) {
+    if (!registry || typeof registry.put !== 'function') return
+    const record = registry.get(sessionId)
+    const current = record?.fileStateStaleFromTurnId
+    if (current && turnNumberOf(current) <= turnNumberOf(turnId)) return
+    await registry.put(sessionId, { fileStateStaleFromTurnId: turnId })
+  }
+
+  async function mintChild(sessionId, facts, index, turnId, cut) {
+    if (index === 1) {
+      if (typeof host.createSession !== 'function') {
+        throw unsupported('redo', 'this host cannot mint an empty child session')
+      }
+      const created = await host.createSession({
+        agentPreset: facts.provider ?? provider,
+        ...(facts.cwd ? { cwd: facts.cwd } : {}),
+      })
+      if (typeof created?.sessionId !== 'string' || created.sessionId === '') {
+        throw new SessionError('internal', 'the host minted a child without a sessionId', { sessionId })
+      }
+      return created.sessionId
+    }
+    if (typeof host.forkSession !== 'function') {
+      throw unsupported('redo', 'this host cannot fork sessions')
+    }
+    const forked = await host.forkSession(sessionId, { atSeq: cut?.atSeq ?? null, turnId })
+    if (typeof forked?.sessionId !== 'string' || forked.sessionId === '') {
+      throw new SessionError('internal', 'the host forked a session without a sessionId', { sessionId })
+    }
+    return forked.sessionId
+  }
+
+  async function previewRedo(sessionId, turnId) {
+    const pre = await preflight(sessionId, turnId, { preview: true })
+    const dry = await previewFiles(sessionId, turnId)
+    return {
+      turnId,
+      token: tokenOf(sessionId, turnId, dry.files, dry.skipped),
+      files: dry.files,
+      skipped: dry.skipped,
+      writer: pre.writer,
+      checkpointOwner: pre.anchor.checkpointOwner,
+    }
+  }
+
+  async function redo(sessionId, input = {}) {
+    const turnId = input.turnId
+    if (typeof turnId !== 'string' || turnId === '') {
+      throw new SessionError('bad-request', 'a redo needs a turnId', { sessionId })
+    }
+    if (typeof input.token !== 'string' || input.token === '') {
+      throw new SessionError('bad-request', 'a redo needs the token from its preview', { sessionId, turnId })
+    }
+    requireRewind('redo')
+    return serialize(sessionId, async () => {
+      const existing = partialRedoOf(sessionId, turnId)
+      // A retry is only meaningful for a child the first attempt already
+      // created; an explicit retry with no partial record would silently fork
+      // a second child, so it refuses instead.
+      if (input.retryRewind === true && !existing) {
+        throw new SessionError(
+          'invalid-state',
+          `no partial redo to retry for ${sessionId}/${turnId}`,
+          { reason: 'no-partial-redo', sessionId, turnId },
+        )
+      }
+
+      const pre = await preflight(sessionId, turnId, { acknowledgeWriter: input.acknowledgeWriter })
+
+      // Dry-run #1, before any session is created. The token the person saw
+      // must still describe this exact operation.
+      const first = await previewFiles(sessionId, turnId)
+      const firstToken = tokenOf(sessionId, turnId, first.files, first.skipped)
+      if (firstToken !== input.token) {
+        throw new SessionError(
+          'invalid-state',
+          'the redo preview changed; confirm the current files before retrying',
+          {
+            reason: 'token-mismatch',
+            sessionId,
+            turnId,
+            token: firstToken,
+            files: first.files,
+            skipped: first.skipped,
+          },
+        )
+      }
+
+      let childId
+      if (existing) {
+        childId = existing.childSessionId
+      } else {
+        childId = await mintChild(sessionId, pre.facts, pre.index, turnId, pre.cut)
+        await recordLineage(sessionId, childId, turnId, pre.facts)
+        // The child exists now; record the partial before the second dry-run
+        // so an interrupted operation is never invisible.
+        await saveRedo(sessionId, turnId, {
+          childSessionId: childId,
+          status: 'partial',
+          failedStep: 'rewind',
+          affectedFiles: [],
+        })
+      }
+
+      // Dry-run #2, after the child exists. The fork must not have changed
+      // the working tree, but an external writer may have.
+      const second = await previewFiles(sessionId, turnId)
+      const secondToken = tokenOf(sessionId, turnId, second.files, second.skipped)
+      if (secondToken !== firstToken) {
+        await saveRedo(sessionId, turnId, {
+          childSessionId: childId,
+          status: 'partial',
+          failedStep: 'rewind',
+          // Nothing was applied, but the person still needs to see the set the
+          // second dry-run found, including what could not be restored.
+          affectedFiles: second.files,
+          skippedLinks: second.skipped,
+        })
+        throw new SessionError(
+          'invalid-state',
+          'the file preview changed after the fork; confirm the new files before applying',
+          {
+            reason: 'preview-changed',
+            sessionId,
+            turnId,
+            token: secondToken,
+            files: second.files,
+            skipped: second.skipped,
+            childSessionId: childId,
+            cutIndex: pre.index - 1,
+          },
+        )
+      }
+
+      let applied
+      try {
+        applied = await rewind.apply(sessionId, turnId)
+      } catch (error) {
+        // A throw is not a clean no-op: the primitive may have written some
+        // files before failing, so the old conversation's files are marked
+        // stale and the last dry-run's set is what the gate shows.
+        await saveRedo(sessionId, turnId, {
+          childSessionId: childId,
+          status: 'partial',
+          failedStep: 'rewind',
+          affectedFiles: second.files,
+          skippedLinks: second.skipped,
+        })
+        await markStale(sessionId, turnId)
+        return {
+          status: 'partial',
+          turnId,
+          childSessionId: childId,
+          cutIndex: pre.index - 1,
+          files: second.files,
+          skipped: second.skipped,
+          failedStep: 'rewind',
+          error: messageOf(error),
+        }
+      }
+
+      const files = [...(applied?.files ?? second.files)]
+      const skipped = [...(applied?.skipped ?? second.skipped)]
+      const partial = applied?.partial === true || skipped.length > 0
+      await saveRedo(sessionId, turnId, {
+        childSessionId: childId,
+        status: partial ? 'partial' : 'complete',
+        failedStep: partial ? 'rewind' : null,
+        affectedFiles: files,
+        skippedLinks: skipped,
+      })
+      // Files were actually touched; the old session's conversation no longer
+      // describes its working tree.
+      if (files.length > 0 || skipped.length > 0) await markStale(sessionId, turnId)
+      return {
+        status: partial ? 'partial' : 'complete',
+        turnId,
+        childSessionId: childId,
+        cutIndex: pre.index - 1,
+        files,
+        skipped,
+        ...(partial ? { failedStep: 'rewind' } : {}),
+      }
+    })
+  }
+
+  return {
+    provider,
+
+    capabilities() {
+      return {
+        rewindFiles: hasRewind
+          && typeof host.eventsOf === 'function'
+          && (typeof host.forkSession === 'function' || typeof host.createSession === 'function'),
+      }
+    },
+
+    // The provider primitives stay callable on their own (the contract keeps
+    // them separate from the composed recipe). Without an injected rewind both
+    // refuse with `unsupported`, exactly as the capability says.
+    previewRewind(sessionId, turnId) {
+      requireRewind('previewRewind')
+      return previewFiles(sessionId, turnId)
+    },
+
+    applyRewind(sessionId, turnId) {
+      requireRewind('applyRewind')
+      return rewind.apply(sessionId, turnId)
+    },
+
+    previewRedo,
+    redo,
+  }
+}

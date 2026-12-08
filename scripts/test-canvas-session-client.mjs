@@ -48,7 +48,8 @@ try {
   console.log('The contract names every action and capability');
   const providerActions = [
     'create', 'read', 'events', 'send', 'cancelTurn', 'fork',
-    'previewRewind', 'applyRewind', 'reconfigureBlankSession', 'discardBlankSession',
+    'previewRewind', 'applyRewind', 'previewRedo', 'redo',
+    'reconfigureBlankSession', 'discardBlankSession',
     'dispatchSubagent', 'importSession', 'releaseRuntime',
     'setModel', 'setPermissionMode', 'acquireLease', 'discoverSources',
   ];

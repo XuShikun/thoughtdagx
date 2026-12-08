@@ -82,6 +82,7 @@ import { createDshProjectionHost } from './unified/dsh-projection-host.js'
 import { createDshRuntimeFactory } from './unified/dsh-turn-host.js'
 import { createProjectionDriver } from './unified/projection-driver.js'
 import { createForkDriver } from './unified/fork-driver.js'
+import { createRedoDriver } from './unified/redo-driver.js'
 import { turnBoundariesOf } from './unified/session-projection.js'
 import { createRuntimeManager, DEFAULT_CAPACITY, DEFAULT_IDLE_MS } from './unified/runtime-manager.js'
 import { createTurnDriver } from './unified/turn-driver.js'
@@ -1475,6 +1476,23 @@ export async function apply(ctx, config) {
     leaseOf: (sessionId) => registry?.get?.(sessionId)?.lease ?? null,
     linkOf: (sessionId) => registry?.get?.(sessionId)?.link ?? null,
   })
+  // The redo half (#37, ADR 0004): fork before N plus the file rewind, bound by
+  // one preview token. The rewind primitive is injected (`config.redoRewind`)
+  // because no adapter for it exists yet; without one the capability is false
+  // and both actions refuse, rather than degrading to a file-less fork. The
+  // shared writer detector (#27) is the same instance the bridge uses.
+  const claudeRedo = createRedoDriver({
+    host: { ...dshBlankHost, eventsOf: (sessionId) => eventsOfSession(ctx, sessionId) },
+    rewind: config?.redoRewind ?? null,
+    provider: 'claude',
+    registry,
+    serialize: claudeQueue,
+    leaseOf: (sessionId) => registry?.get?.(sessionId)?.lease ?? null,
+    checkCwd: (input) => liveness.checkCwd(input),
+    // Divergence has one owner (#42); until it lands, the shared predicate is
+    // absent and redo does not guess.
+    divergenceOf: config?.divergenceOf ?? null,
+  })
   // The read half (#29): the durable log projected into turn snapshots, plus
   // live harness rows. One driver per provider is the merge of all halves;
   // the blank methods stay authoritative for writes and capabilities, and the
@@ -1496,6 +1514,7 @@ export async function apply(ctx, config) {
       turnUsage: true,
       compaction: true,
       ...claudeFork.capabilities(),
+      ...claudeRedo.capabilities(),
     },
     stateOf: (sessionId) => registry?.stateOf?.(sessionId) ?? null,
     registryStatus: () => registry?.status ?? 'ok',
@@ -1504,6 +1523,11 @@ export async function apply(ctx, config) {
     // would let an unlinked child look forkable on the canvas (#36).
     linkOf: (sessionId) => registry?.get?.(sessionId)?.link ?? null,
     runtimeOf: (sessionId) => claudeRuntimes.stateOf(sessionId),
+    // Redo reads its anchors, stale marker and one-per-turn redo records from
+    // the registry, not from the provider log (#37).
+    anchorOf: (sessionId, turnId) => registry?.loadTurnAnchor?.(sessionId, turnId),
+    staleFromOf: (sessionId) => registry?.get?.(sessionId)?.fileStateStaleFromTurnId ?? null,
+    redosOf: (sessionId) => registry?.get?.(sessionId)?.redos ?? [],
   })
   const drivers = config?.sessionDrivers ?? {
     claude: {
@@ -1511,13 +1535,15 @@ export async function apply(ctx, config) {
       ...claudeBlankDriver,
       ...claudeTurns,
       ...claudeFork,
+      ...claudeRedo,
       // The merge of the halves: the read half's usage/compaction facts plus
-      // the blank and fork halves' switches (the later spread would otherwise
-      // drop the read half's declarations).
+      // the blank, fork and redo halves' switches (the later spread would
+      // otherwise drop the read half's declarations).
       capabilities: () => ({
         ...claudeProjection.capabilities(),
         ...claudeBlankDriver.capabilities(),
         ...claudeFork.capabilities(),
+        ...claudeRedo.capabilities(),
       }),
     },
   }
