@@ -172,6 +172,10 @@ _Avoid_: mirror, sync
 A node whose content has been sent in an injection; it stays read-only globally until explicitly unfrozen.
 _Avoid_: locked (a locked session is a lease state), archived
 
+**Frozen source reference**:
+The persisted record a sent turn keeps of one source it carried: source kind, source id, node or turn identity, and freeze time. Redo re-derives the payload from it; it never stores the source's content.
+_Avoid_: payload snapshot, copied context
+
 **Full reference**:
 A cross-mechanism reference that carries the source turn's whole ancestor chain Q/A; dotted, and fixed by the creation gesture.
 _Avoid_: deep reference, full edge

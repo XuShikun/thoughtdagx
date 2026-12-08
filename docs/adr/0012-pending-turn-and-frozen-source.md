@@ -10,6 +10,7 @@ Unbinding removes the frame, its turn refs and its pending refs from the documen
 
 - A reload is safe at any point of a send: before the prompt the node is a draft, after it is an idempotent retry.
 - Undo never resurrects an editable copy of content that already left the canvas, and unfreezing is always a deliberate act.
+- A send freezes exactly the source node ids the payload compiler included. A node id the app was explicitly given but cannot resolve yet stays frozen (a named source is still a source); a resolved source the compiler refuses (archived, not completed) is neither frozen nor written as a frozen ref. Frozen source refs live beside the pending ref, whose #32 shape is unchanged.
 - A send refused by the composer's own checks never becomes pending, so only the checked reasons are ever shown. A send the host rejects after submission withdraws the optimistic node (nothing durable became of it) but leaves its sources frozen; a resume failure keeps the pending node because the host may already hold the turn. Either way the person's source stays frozen until they explicitly unfreeze.
 
 **Considered and rejected**
