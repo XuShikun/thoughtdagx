@@ -405,7 +405,11 @@ function Canvas() {
     if (data.stepKind === 'frame') return undefined;
     const structural = state.edges.filter((edge) => !edge.data?.isCrossLink);
     const trail = walkUpAncestors(nodeId, state.nodes, structural).ordered
-      .filter((ancestor) => ancestor.id !== nodeId && !isContentKind(ancestor.data.stepKind))
+      .filter((ancestor) => (
+        ancestor.id !== nodeId
+        && !isContentKind(ancestor.data.stepKind)
+        && ancestor.data.archived !== true
+      ))
       .map((ancestor) => ancestor.data.question?.trim())
       .filter((question): question is string => Boolean(question));
     return {
