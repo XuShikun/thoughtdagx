@@ -263,6 +263,74 @@ try {
     await tick();
   }
 
+  console.log('\nA half-built unlinked child is repaired by a seeded replacement');
+  {
+    const storage = memoryStorage();
+    await storage.set(canvasDocumentKey('canvas-repair'), {
+      schemaVersion: 1, canvasId: 'canvas-repair',
+      frames: [
+        { frameId: 'session-frame:s1', sessionId: 's1', position: { x: 0, y: 0 }, collapsed: false },
+        {
+          frameId: 'session-frame:child',
+          sessionId: 'child',
+          position: { x: 800, y: 0 },
+          collapsed: false,
+          branchSource: { sessionId: 's1', turnId: 'turn-1', turnNodeId: 'session-turn:s1:turn-1' },
+          inheritedThroughIndex: 1,
+        },
+      ],
+      turns: [],
+    });
+    const host = branchHost({
+      s1: snapshot('s1', [completed('turn-1', 1, 'q1', 'a1')]),
+      // The half-built child exists in DSH with the inherited prefix but no
+      // provider link, which is why it cannot be used as-is.
+      child: { ...snapshot('child', [completed('turn-1', 1, 'q1', 'a1')]), link: 'unlinked' },
+      'child-2': snapshot('child-2', [completed('turn-1', 1, 'q1', 'a1')]),
+    });
+    host.forkResult = { sessionId: 'child-2', link: 'linked' };
+    const canvas = new SessionCanvas({ provider: host.provider, storage, canvasId: 'canvas-repair' });
+    await canvas.load();
+
+    const result = await canvas.repairBranch('child');
+    const fork = host.forks[0];
+    ok('the replacement forks the same source turn with an explicit DSH seed',
+      fork?.sessionId === 's1'
+      && fork?.cut?.kind === 'keep'
+      && fork?.cut?.turnId === 'turn-1'
+      && fork?.input?.seed === 'dsh-context',
+      JSON.stringify(fork));
+    ok('the caller gets the replacement child', result?.sessionId === 'child-2',
+      JSON.stringify(result));
+
+    await canvas.persist();
+    const doc = await loadCanvasDocument(storage, 'canvas-repair');
+    const replacement = doc?.frames.find((frame) => frame.sessionId === 'child-2');
+    ok('the replacement lands where the broken child was and inherits the prefix',
+      replacement?.position?.x === 800
+      && replacement?.position?.y === 0
+      && replacement?.branchSource?.turnId === 'turn-1'
+      && replacement?.inheritedThroughIndex === 1,
+      JSON.stringify(replacement));
+    ok('the broken frame is no longer on this canvas',
+      !doc?.frames.some((frame) => frame.sessionId === 'child'),
+      JSON.stringify(doc?.frames.map((frame) => frame.sessionId)));
+
+    ok('a linked child cannot be repaired again',
+      await rejectionOf(canvas.repairBranch('child-2')) === 'invalid-state'
+      && host.forks.length === 1,
+      JSON.stringify({ forks: host.forks.length }));
+    ok('a frame with no branch source is not a repair target',
+      await rejectionOf(canvas.repairBranch('s1')) === 'invalid-state'
+      && host.forks.length === 1,
+      JSON.stringify({ forks: host.forks.length }));
+    ok('an unknown frame is not a repair target',
+      await rejectionOf(canvas.repairBranch('missing')) === 'not-found');
+    canvas.dispose();
+    await tick();
+    await tick();
+  }
+
   console.log('\nA running turn blocks branching before the dialog can dead-end');
   {
     const storage = memoryStorage();

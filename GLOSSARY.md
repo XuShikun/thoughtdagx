@@ -121,7 +121,7 @@ The turns a branch child shares with its source through the cut; they exist in t
 _Avoid_: copied history, replayed prefix
 
 **Seed**:
-Creating a branch child's provider session from the source's DSH-side history instead of a provider fork; used when the source has no provider link, and as the repair path for an unlinked half-built child.
+Creating a branch child's provider session from the source's DSH-side history instead of a provider fork; used when the source has no provider link, and as the repair path for an unlinked half-built child (the canvas forks a seeded replacement and drops the broken frame, while the broken session stays in the sidebar).
 _Avoid_: copy, clone
 
 **Provider session**:

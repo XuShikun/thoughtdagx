@@ -18,6 +18,9 @@ export interface BranchTarget {
 }
 
 export interface BranchDialogResult {
+  /** The child the host created; present so a failed one can be repaired. */
+  sessionId?: string;
+  link?: Link;
   warning?: string;
 }
 
@@ -27,6 +30,9 @@ export interface BranchDialogProps {
   /** Performs the branch. The canvas creates the child frame; the dialog only
    *  reports the outcome. */
   onConfirm: (target: BranchTarget, options: { seed?: 'dsh-context' }) => Promise<BranchDialogResult>;
+  /** Replaces an unlinked half-built child with a seeded fork of the same
+   *  source turn (#36). Omitted when the canvas cannot repair. */
+  onRepair?: (sessionId: string) => Promise<BranchDialogResult>;
 }
 
 // Branch keeps the cut turn and everything before it, in a new DSH session
@@ -35,12 +41,13 @@ export interface BranchDialogProps {
 // with no provider link, requires an explicit DSH-context seed instead of
 // pretending a fork is possible.
 
-export default function BranchDialog({ target, onClose, onConfirm }: BranchDialogProps) {
+export default function BranchDialog({ target, onClose, onConfirm, onRepair }: BranchDialogProps) {
   const t = useT();
   const [seed, setSeed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [warning, setWarning] = useState<string | null>(null);
+  const [failedChildId, setFailedChildId] = useState<string | null>(null);
 
   useEffect(() => {
     if (!target) return;
@@ -48,6 +55,7 @@ export default function BranchDialog({ target, onClose, onConfirm }: BranchDialo
     setBusy(false);
     setError(null);
     setWarning(null);
+    setFailedChildId(null);
   }, [target?.sessionId, target?.turnId]);
 
   useEffect(() => {
@@ -76,9 +84,26 @@ export default function BranchDialog({ target, onClose, onConfirm }: BranchDialo
         // The provider fork failed and the DSH child could not be removed:
         // the session exists unlinked, so say so instead of closing silently.
         setWarning(result.warning);
+        setFailedChildId(result.sessionId ?? null);
         setBusy(false);
         return;
       }
+      onClose();
+    } catch (failure) {
+      setError(asSessionError(failure).message);
+      setBusy(false);
+    }
+  };
+
+  const repair = async () => {
+    if (busy || !failedChildId || !onRepair) return;
+    setBusy(true);
+    setError(null);
+    try {
+      // The canvas forks a seeded replacement from the same turn and takes
+      // the broken frame off this canvas; the session itself stays in the
+      // sidebar for an explicit cleanup.
+      await onRepair(failedChildId);
       onClose();
     } catch (failure) {
       setError(asSessionError(failure).message);
@@ -170,7 +195,10 @@ export default function BranchDialog({ target, onClose, onConfirm }: BranchDialo
         )}
         {warning && (
           <div className="text-xs text-amber-700 bg-amber-500/10 border border-amber-500/30 rounded-lg px-3 py-2 mb-3" data-session-branch-warning>
-            {warning}
+            <p>{warning}</p>
+            {failedChildId && onRepair && (
+              <p className="mt-1 text-2xs leading-relaxed">{t('session.branch.repairHint')}</p>
+            )}
           </div>
         )}
 
@@ -181,6 +209,17 @@ export default function BranchDialog({ target, onClose, onConfirm }: BranchDialo
           >
             {warning ? t('session.detail.close') : t('common.cancel')}
           </button>
+          {warning && failedChildId && onRepair && (
+            <button
+              onClick={() => { void repair(); }}
+              disabled={busy}
+              className="text-xs font-medium text-white bg-accent px-4 py-2 rounded-lg hover:opacity-90 disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-1.5"
+              data-session-branch-repair
+            >
+              {busy && <Loader2 size={12} strokeWidth={2} className="animate-spin" />}
+              {t('session.branch.repair')}
+            </button>
+          )}
           {!warning && (
             <button
               onClick={() => { void confirm(); }}

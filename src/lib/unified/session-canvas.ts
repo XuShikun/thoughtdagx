@@ -1027,6 +1027,45 @@ export class SessionCanvas {
     return result;
   }
 
+  /** Repair an unlinked half-built child (#36): fork a seeded replacement
+   *  from the frame's own branch source, then take the broken frame off this
+   *  canvas. The broken session stays in the registry and the DSH sidebar —
+   *  the canvas neither hides nor disguises it — but it stops hanging here. */
+  async repairBranch(sessionId: string): Promise<ForkResult> {
+    const frameRef = this.doc.frames.find((candidate) => candidate.sessionId === sessionId);
+    const frame = this.projection.frame(sessionId);
+    if (!frameRef || !frame) {
+      throw new SessionError('not-found', `no such frame: ${sessionId}`, { sessionId });
+    }
+    const source = frameRef.branchSource;
+    if (!source) {
+      throw new SessionError('invalid-state', `session ${sessionId} is not a branch child`, {
+        sessionId,
+        reason: 'not-a-branch-child',
+      });
+    }
+    if (frame.link === 'linked') {
+      throw new SessionError('invalid-state', `session ${sessionId} already has a provider link`, {
+        sessionId,
+        reason: 'branch-child-linked',
+      });
+    }
+    // A child with turns of its own is no longer the half-built state: a
+    // replacement would fork at the original cut and lose those turns.
+    if (this.ownTurnsOf(frame).length > 0) {
+      throw new SessionError('invalid-state', `session ${sessionId} already has its own turns`, {
+        sessionId,
+        reason: 'branch-child-has-turns',
+      });
+    }
+    const result = await this.branch(source.sessionId, source.turnId, {
+      seed: 'dsh-context',
+      position: frameRef.position,
+    });
+    await this.unbind(sessionId);
+    return result;
+  }
+
   /** Place a child frame to the right of the source turn it hangs from. */
   private branchPlacement(sourceNodeId: string): CanvasPosition {
     const source = this.doc.turns.find((turn) => turn.nodeId === sourceNodeId)

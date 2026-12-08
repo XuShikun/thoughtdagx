@@ -1580,6 +1580,8 @@ export const zh: Record<keyof typeof en, string> = {
   'session.branch.seed': '从 DSH 侧上下文播种新会话',
   'session.branch.confirm': '分叉',
   'session.branch.failed': '分叉失败：{message}',
+  'session.branch.repair': '以 DSH 侧 seed 重建 child',
+  'session.branch.repairHint': '可以从同一轮用 DSH 侧上下文重新播种一个 child。失败的会话仍留在侧边栏，本画布只移除它的 frame。',
   'session.detail.title': '第 {n} 轮详情',
   'session.detail.close': '关闭',
   'session.usage.title': '用量',

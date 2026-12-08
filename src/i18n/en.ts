@@ -1581,6 +1581,8 @@ export const en = {
   'session.branch.seed': 'Seed the new session from the DSH-side context',
   'session.branch.confirm': 'Branch',
   'session.branch.failed': 'Branch failed: {message}',
+  'session.branch.repair': 'Create a seeded replacement',
+  'session.branch.repairHint': 'A new child can be seeded from the DSH-side context at the same turn. The broken session stays in the sidebar; this canvas only drops its frame.',
   'session.detail.title': 'Turn #{n} detail',
   'session.detail.close': 'Close',
   'session.usage.title': 'Usage',

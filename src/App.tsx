@@ -2520,6 +2520,11 @@ function Canvas() {
           if (!canvas) return Promise.reject(new Error('no session canvas'));
           return canvas.branch(target.sessionId, target.turnId, options);
         }}
+        onRepair={(sessionId) => {
+          const canvas = sessionCanvasRef.current;
+          if (!canvas) return Promise.reject(new Error('no session canvas'));
+          return canvas.repairBranch(sessionId);
+        }}
       />
     </div>
   );
