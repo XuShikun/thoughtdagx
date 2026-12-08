@@ -201,6 +201,36 @@ for (const [pattern, label] of [['both', 'recorded before and after'], ['before'
   check('extracted text edited by hand is a step of its own', c.s().nodes[0].data.attachments?.[0]?.extractedText === 'machine text');
 }
 
+// ── a frozen source is not a step, and undo cannot unfreeze it ──────────
+{
+  const at = '2026-01-02T03:04:05.000Z';
+  const c = start([q('a', 'A', 'answer A')]);
+  c.ops.both(() => c.mutate((ns) => [...ns, note('n1', 'the step to undo')]));
+  // the freeze action writes frozenAt without recording a step
+  c.patch('a', { frozenAt: at });
+  c.s().undo();
+  check('freezing is not a step: undo takes back the step before it',
+    !c.s().nodes.some((n) => n.id === 'n1') && c.s().nodes.find((n) => n.id === 'a')?.data.frozenAt === at);
+  // undo all the way to the snapshot taken before the freeze
+  c.s().undo();
+  check('undoing to a pre-freeze snapshot still leaves the source frozen',
+    c.s().nodes.find((n) => n.id === 'a')?.data.frozenAt === at);
+  c.s().redo(); c.s().redo();
+  check('redo keeps the source frozen', c.s().nodes.find((n) => n.id === 'a')?.data.frozenAt === at);
+}
+{
+  const at = '2026-01-02T03:04:05.000Z';
+  const c = start([q('a', 'A', 'answer A'), q('b', 'B', 'answer B', 0, 400)]);
+  c.ops.both(() => c.patch('b', { question: 'B, edited' }));
+  c.patch('a', { frozenAt: at });
+  c.ops.both(() => c.patch('b', { question: 'B, edited again' }));
+  c.patch('a', { frozenAt: undefined }); // explicit unfreeze, also not a step
+  c.s().undo();
+  check('undoing a later step cannot re-freeze an explicitly unfrozen source',
+    c.s().nodes.find((n) => n.id === 'a')?.data.frozenAt === undefined
+    && c.s().nodes.find((n) => n.id === 'b')?.data.question === 'B, edited');
+}
+
 // ── choices for the next ask are settings, not steps ────────────────────
 {
   const c = start([q('a', 'A', 'answer A')]);

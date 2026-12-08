@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import { Archive, ArchiveRestore, BookOpen, Copy, Files, FlaskConical, GitFork, Layers, Maximize2, RefreshCw, StickyNote, Trash2 } from 'lucide-react';
+import { Archive, ArchiveRestore, BookOpen, Copy, Files, FlaskConical, GitFork, Layers, LockOpen, Maximize2, RefreshCw, StickyNote, Trash2 } from 'lucide-react';
 import { useStore } from '../store';
 import { useUiStore, confirmDialog, toast } from '../lib/ui-store';
 import { recapToNote } from '../lib/recap';
@@ -93,6 +93,13 @@ export default function NodeContextMenu({ x, y, nodeId, onClose }: {
       <button className={item} onClick={run(() => useStore.getState().duplicateNode(nodeId))}>
         <Files size={14} strokeWidth={1.75} className={icon} /> {t('ctx.duplicate')}
       </button>
+      {node.data.frozenAt && (
+        // The explicit unfreeze is the ONLY way back to editable: undo cannot
+        // lift a freeze (#32).
+        <button className={item} title={ti('frozen.badgeTitle')} onClick={run(() => useStore.getState().unfreezeSource(nodeId))}>
+          <LockOpen size={14} strokeWidth={1.75} className={icon} /> {t('ctx.unfreeze')}
+        </button>
+      )}
       <button className={item} onClick={run(() => useStore.getState().setArchived([nodeId], !node.data.archived))}>
         {node.data.archived
           ? <ArchiveRestore size={14} strokeWidth={1.75} className={icon} />

@@ -526,6 +526,9 @@ try {
     ok('a pending turn offers no cancel target until the host names it',
       pendingFrame.hasRunningTurn === true && pendingFrame.runningTurnId === undefined,
       JSON.stringify({ hasRunningTurn: pendingFrame.hasRunningTurn, runningTurnId: pendingFrame.runningTurnId }));
+    // The pending ref is written durably before the prompt (#32), so the host
+    // call lands on the next tick rather than inside sendTurn's first frame.
+    await new Promise((resolve) => setTimeout(resolve, 0));
     ok('the host receives the question and a stable idempotency key',
       calls.send.length === 1 && calls.send[0].sessionId === 's1'
       && calls.send[0].input.question === 'hello'
@@ -559,6 +562,7 @@ try {
     ok('a send on an already-live runtime does not flash resuming',
       secondFrame.runtime === 'live' && secondFrame.sending === true,
       JSON.stringify({ runtime: secondFrame.runtime, sending: secondFrame.sending }));
+    await new Promise((resolve) => setTimeout(resolve, 0)); // durable pending ref, then the prompt
     resolveSecond({ turnId: 'turn-8' });
     await secondPending;
 

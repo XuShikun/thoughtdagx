@@ -11,6 +11,8 @@ import { t, fmt } from '../../i18n';
 import type { StoreState, NodeSlice } from '../types';
 import { condenseGuard } from '../../lib/condense-guard';
 import { activeAbortControllers } from '../streaming';
+import { freezeSourceNodes, unfreezeSourceNodes } from '../../lib/frozen-source';
+import { refuseFrozen } from '../frozen-guard';
 
 // A node that goes while it is still generating takes its stream with it:
 // the Stop button went with the card, so the only way to end the call is
@@ -64,6 +66,7 @@ export const createNodeSlice: StateCreator<StoreState, [], [], NodeSlice> = (set
 
   editResponse: (nodeId: string, response: string) => {
     if (condenseGuard()) return;
+    if (refuseFrozen(get().nodes.find((n) => n.id === nodeId))) return;
     get().logEvent('edit-response', nodeId, { chars: response.length });
     get().pushHistory();
     const tokenCount = countTokens(get().nodes.find((n) => n.id === nodeId)?.data.question + response || response);
@@ -127,6 +130,7 @@ export const createNodeSlice: StateCreator<StoreState, [], [], NodeSlice> = (set
 
   setEditing: (nodeId: string, editing: boolean) => {
     if (editing && condenseGuard()) return;
+    if (editing && refuseFrozen(get().nodes.find((n) => n.id === nodeId))) return;
     set((state) => ({
       nodes: state.nodes.map((n) =>
         n.id === nodeId ? { ...n, data: { ...n.data, isEditing: editing } } : n
@@ -136,6 +140,7 @@ export const createNodeSlice: StateCreator<StoreState, [], [], NodeSlice> = (set
 
   setEditingResponse: (nodeId: string, editing: boolean) => {
     if (editing && condenseGuard()) return;
+    if (editing && refuseFrozen(get().nodes.find((n) => n.id === nodeId))) return;
     set((state) => ({
       nodes: state.nodes.map((n) =>
         n.id === nodeId ? { ...n, data: { ...n.data, isEditingResponse: editing } } : n
@@ -429,6 +434,20 @@ export const createNodeSlice: StateCreator<StoreState, [], [], NodeSlice> = (set
       ),
     }));
     get().pushHistory();
+  },
+
+  freezeSources: (nodeIds: string[], at = new Date().toISOString()) => {
+    if (nodeIds.length === 0) return;
+    // No pushHistory: freezing is a consequence of sending, not a separate
+    // thing the person made. The history slice treats frozenAt as a setting,
+    // so undo cannot bring back an editable copy (#32).
+    set((state) => ({ nodes: freezeSourceNodes(state.nodes, nodeIds, at) }));
+  },
+
+  unfreezeSource: (nodeId: string) => {
+    // Also not a step: unfreezing is an explicit metadata change that an
+    // undo of some later edit must not silently reverse.
+    set((state) => ({ nodes: unfreezeSourceNodes(state.nodes, [nodeId]) }));
   },
 
   setNodeModel: (nodeId: string, model: string | undefined) => {

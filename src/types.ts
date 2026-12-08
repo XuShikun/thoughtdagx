@@ -279,6 +279,10 @@ export interface ThoughtData extends Record<string, unknown> {
   approvals?: ApprovalRecord[];
   archived?: boolean; // pruned-but-kept: dimmed on canvas, EXCLUDED from every context walk
   archivedAt?: string; // ISO timestamp: when it was pruned (thinking-timeline raw data)
+  /** ISO timestamp: this node's content was sent into a session turn. It is
+      read-only until the person explicitly unfreezes it — undo cannot undo
+      the freeze (#32). */
+  frozenAt?: string;
   /** Provenance seed for staleness tracking: fingerprint of the exact
       context this node's current response was generated from, plus when.
       A future staleness pass compares this against the CURRENT upstream

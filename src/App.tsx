@@ -343,11 +343,17 @@ function Canvas() {
       title: frame.title,
     });
   }, []);
+  // A session turn froze its sources: the canvas nodes it read are read-only
+  // from here on (#32). This is not an undo step.
+  const freezeSessionSources = useCallback((nodeIds: string[], at: string) => {
+    useStore.getState().freezeSources(nodeIds, at);
+  }, []);
   const session = useSessionCanvas({
     canvasId: activeCanvasId,
     placement: sessionPlacement,
     onToggleCollapse: toggleSessionCollapsed,
     onConfigure: configureSession,
+    onFreezeSources: freezeSessionSources,
   });
   useEffect(() => { sessionCanvasRef.current = session.canvas; }, [session.canvas]);
   useEffect(() => {

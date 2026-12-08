@@ -328,9 +328,18 @@ export default function SessionAtlas({ onClose, onSwitched, focusSessionId, init
     const twin = useProjects.getState().projects.find((p) => p.sourceSession?.sessionId === card.sessionId);
     if (!twin || busyRel) return;
     const { confirmDialog } = await import('../lib/ui-store');
+    // The twin canvas dies with its pending turns: name the count (#32).
+    const [{ loadCanvasDocument, pendingTurnRefsOf }, { canvasDocumentStorage }] = await Promise.all([
+      import('../lib/unified/canvas-document'),
+      import('../lib/unified/idb-storage'),
+    ]);
+    const twinDoc = await loadCanvasDocument(canvasDocumentStorage, twin.id).catch(() => null);
+    const twinPending = twinDoc ? pendingTurnRefsOf(twinDoc).length : 0;
     const ok = await confirmDialog({
       title: ti('confirm.recastTitle'),
-      message: fmt(ti('confirm.recast'), { name: twin.name }),
+      message: twinPending > 0
+        ? `${fmt(ti('confirm.recast'), { name: twin.name })} ${fmt(ti('confirm.deleteCanvasPending'), { n: twinPending })}`
+        : fmt(ti('confirm.recast'), { name: twin.name }),
       confirmLabel: ti('confirm.recastTitle'),
       danger: true,
     });

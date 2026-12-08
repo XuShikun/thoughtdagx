@@ -304,6 +304,15 @@ export async function deleteProject(id: string): Promise<void> {
     else await createProject('My Canvas');
   }
   await idbDel(projectStorageKey(id));
+  // The unified canvas document (frames, turn refs, pending turns) goes with
+  // it: a deleted canvas must not leave dangling pending refs behind (#32).
+  try {
+    const [{ canvasDocumentKey }, { canvasDocumentStorage }] = await Promise.all([
+      import('../lib/unified/canvas-document'),
+      import('../lib/unified/idb-storage'),
+    ]);
+    await canvasDocumentStorage.del(canvasDocumentKey(id));
+  } catch { /* storage unavailable — the graph itself is already gone */ }
   useProjects.setState((s) => ({ projects: s.projects.filter((p) => p.id !== id) }));
   await saveMeta();
   // the why layer's copy goes with it (desktop only; a no-op elsewhere)

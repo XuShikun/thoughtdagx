@@ -59,6 +59,11 @@ export interface NodeSlice {
   setNodeModel: (nodeId: string, model: string | undefined) => void;
   /** Archive/unarchive nodes: dimmed on canvas, excluded from every context walk (undoable). */
   setArchived: (nodeIds: string[], archived: boolean) => void;
+  /** Mark nodes as sent sources: read-only until explicitly unfrozen. This is
+   *  not an undo step, and history can never reverse it (#32). */
+  freezeSources: (nodeIds: string[], at?: string) => void;
+  /** The only way to make a frozen source editable again. Not an undo step. */
+  unfreezeSource: (nodeId: string) => void;
   /** Nodes whose answers predate upstream changes (derived, not persisted). */
   staleIds: string[];
   /** the fingerprint each stale node was flagged at, so a judge's verdict can be matched to it */

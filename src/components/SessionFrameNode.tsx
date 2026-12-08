@@ -1,10 +1,11 @@
 import { useState } from 'react';
-import { ChevronDown, ChevronRight, Send, Settings2, Square, Terminal } from 'lucide-react';
+import { ChevronDown, ChevronRight, Send, Settings2, Square, Terminal, Unplug } from 'lucide-react';
 import type { NodeProps } from '@xyflow/react';
 import type { ThoughtNode as ThoughtNodeType } from '../types';
-import type { SessionFrameData } from '../lib/unified/session-canvas';
-import { useT } from '../i18n';
+import type { SendDisabledReason, SessionFrameData } from '../lib/unified/session-canvas';
+import { useT, fmt, t as ti } from '../i18n';
 import { isViewerMode } from '../lib/viewer';
+import { confirmDialog } from '../lib/ui-store';
 import type { MessageKey } from '../i18n';
 
 // A session frame is a container, not a hand-drawn annotation: it sits behind
@@ -23,6 +24,16 @@ const STATUS_VIEW: Record<SessionFrameData['status'], { key: MessageKey; tone: s
   archived: { key: 'session.status.archived', tone: 'bg-emerald-500/10 text-emerald-700 border-emerald-500/30' },
   converted: { key: 'session.status.converted', tone: 'bg-emerald-500/10 text-emerald-700 border-emerald-500/30' },
   orphaned: { key: 'session.status.orphaned', tone: 'bg-red-500/10 text-red-600 border-red-500/30' },
+};
+
+/** One line per concrete blocker; the canvas layer names the code, the UI
+ *  localizes it (#32). */
+const DISABLED_KEY: Record<SendDisabledReason, MessageKey> = {
+  'read-only': 'session.composer.readOnly',
+  'lease-conflict': 'session.composer.leaseConflict',
+  converted: 'session.composer.converted',
+  lifecycle: 'session.composer.lifecycle',
+  unsupported: 'session.composer.unsupported',
 };
 
 const runnerLabel = (provider: string): string =>
@@ -45,6 +56,22 @@ export default function SessionFrameNode({ data, selected }: NodeProps<ThoughtNo
       ? t('session.runtime.resuming')
       : null;
   const canSubmit = value.canSend && !value.sending && !value.hasRunningTurn && draft.trim() !== '';
+  // Say WHY the composer is closed: "another tab" is wrong for a converted or
+  // unreachable session, and the person needs to know what to fix (#32).
+  const disabledText = value.sendDisabledReason
+    ? t(DISABLED_KEY[value.sendDisabledReason])
+    : null;
+  const unbind = async () => {
+    const ok = await confirmDialog({
+      title: ti('confirm.unbindTitle'),
+      message: value.pendingCount > 0
+        ? fmt(ti('confirm.unbindPending'), { n: value.pendingCount })
+        : ti('confirm.unbindMsg'),
+      confirmLabel: ti('session.unbind'),
+      danger: true,
+    });
+    if (ok) value.onUnbind?.(value.sessionId);
+  };
   const sendErrorText = value.sendError === 'turn-in-progress'
     ? t('session.runtime.busy')
     : value.sendError === 'lease-conflict'
@@ -91,6 +118,19 @@ export default function SessionFrameNode({ data, selected }: NodeProps<ThoughtNo
           </span>
         )}
         <span className="flex-1" />
+        {!isViewerMode && value.canUnbind && (
+          <button
+            className="nodrag text-ink-faint hover:text-red-500 w-6 h-6 rounded flex items-center justify-center hover:bg-wash transition-colors"
+            title={t('session.unbind')}
+            data-session-unbind
+            onClick={(event) => {
+              event.stopPropagation();
+              void unbind();
+            }}
+          >
+            <Unplug size={14} strokeWidth={1.75} />
+          </button>
+        )}
         {!isViewerMode && value.canConfigure && (
           <button
             className="nodrag text-ink-faint hover:text-accent w-6 h-6 rounded flex items-center justify-center hover:bg-wash transition-colors"
@@ -119,6 +159,13 @@ export default function SessionFrameNode({ data, selected }: NodeProps<ThoughtNo
           {t('session.status.tombstoneHint')}
         </div>
       )}
+      {/* A session that cannot take a turn has no composer, but a pending node
+          the person typed must say why it is stuck (#32). */}
+      {!collapsed && !value.showComposer && value.pendingCount > 0 && value.status !== 'tombstone' && disabledText && (
+        <div className="shrink-0 px-3 pb-2 text-2xs text-ink-faint" data-session-send-reason>
+          {disabledText}
+        </div>
+      )}
       {!collapsed && value.showComposer && (
         <div className="mt-auto shrink-0 px-3 pb-2 nodrag">
           {sendErrorText && (
@@ -126,9 +173,9 @@ export default function SessionFrameNode({ data, selected }: NodeProps<ThoughtNo
               {sendErrorText}
             </div>
           )}
-          {!value.canSend && (
+          {disabledText && (
             <div className="mb-1 text-2xs text-ink-faint">
-              {t('session.composer.notWritable')}
+              {disabledText}
             </div>
           )}
           <div className="flex items-end gap-1.5 rounded-lg border border-line bg-card/95 p-1.5">

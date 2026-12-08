@@ -14,6 +14,7 @@ import { t, fmt } from '../../i18n';
 import type { StoreState, LlmSlice, AddQuestionOptions } from '../types';
 import { condenseGuard } from '../../lib/condense-guard';
 import { isNotebook, notebookContext } from '../../lib/notebook';
+import { refuseFrozen } from '../frozen-guard';
 
 export const createLlmSlice: StateCreator<StoreState, [], [], LlmSlice> = (set, get) => ({
   addQuestion: async (question: string, opts: AddQuestionOptions = {}) => {
@@ -350,6 +351,7 @@ export const createLlmSlice: StateCreator<StoreState, [], [], LlmSlice> = (set, 
 
   submitHumanTurn: (nodeId: string, question: string) => {
     if (condenseGuard()) return;
+    if (refuseFrozen(get().nodes.find((n) => n.id === nodeId))) return;
     const q = question.trim();
     if (!q) return;
     get().pushHistory();
@@ -375,6 +377,9 @@ export const createLlmSlice: StateCreator<StoreState, [], [], LlmSlice> = (set, 
 
   editQuestion: async (nodeId: string, question: string) => {
     if (condenseGuard()) return;
+    // Retry buttons call this directly, not through setEditing: the frozen
+    // refusal has to live at the entry point too (#32).
+    if (refuseFrozen(get().nodes.find((n) => n.id === nodeId))) return;
     get().pushHistory();
     get().logEvent('edit-question', nodeId, { chars: question.length });
     // Staleness seed: descendants keep answers written against the OLD

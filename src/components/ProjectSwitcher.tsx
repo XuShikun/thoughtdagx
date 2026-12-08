@@ -58,14 +58,25 @@ export default function ProjectSwitcher({ onSwitched }: { onSwitched: () => void
   // tidy vs destroy are different verbs — and the delete confirm is a
   // uniqueness detector: it says exactly what would be lost
   const confirmDelete = async (p: (typeof projects)[number]) => {
-    const { canvasUniqueness } = await import('../lib/atlas/canonical');
+    const [{ canvasUniqueness }, { loadCanvasDocument, pendingTurnRefsOf }, { canvasDocumentStorage }] = await Promise.all([
+      import('../lib/atlas/canonical'),
+      import('../lib/unified/canvas-document'),
+      import('../lib/unified/idb-storage'),
+    ]);
     const u = await canvasUniqueness(p.id);
     const msgKey = u === 'native' ? 'confirm.deleteNative' : u === 'diverged-mirror' ? 'confirm.deleteDiverged' : 'confirm.deletePristine';
+    // Unsent pending turns die with the canvas: name the count before the
+    // person confirms (#32). A failed read must not block the delete.
+    const doc = await loadCanvasDocument(canvasDocumentStorage, p.id).catch(() => null);
+    const pending = doc ? pendingTurnRefsOf(doc).length : 0;
+    const message = pending > 0
+      ? `${fmt(ti(msgKey), { name: p.name })} ${fmt(ti('confirm.deleteCanvasPending'), { n: pending })}`
+      : fmt(ti(msgKey), { name: p.name });
     const ok = await confirmDialog({
       title: ti('confirm.deleteCanvasTitle'),
-      message: fmt(ti(msgKey), { name: p.name }),
+      message,
       confirmLabel: ti('common.delete'),
-      danger: u !== 'pristine-mirror',
+      danger: u !== 'pristine-mirror' || pending > 0,
     });
     if (ok) void deleteProject(p.id).then(onSwitched);
   };

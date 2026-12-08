@@ -38,12 +38,16 @@ import {
   moveFrame,
   parseCanvasDocument,
   readCanvasDocument,
+  removePendingTurnRef,
   saveCanvasDocument,
   setFrameCollapsed,
+  unbindSession,
+  upsertPendingTurnRef,
   upsertTurnRef,
   type CanvasDocument,
   type CanvasDocumentStorage,
   type CanvasFrameRef,
+  type CanvasPendingTurnRef,
   type CanvasPosition,
   type CanvasTurnRef,
 } from './canvas-document';
@@ -82,6 +86,14 @@ export interface SessionToolView {
   result?: string;
 }
 
+/** Why the composer cannot send right now; the UI localizes each code. */
+export type SendDisabledReason =
+  | 'read-only'
+  | 'lease-conflict'
+  | 'converted'
+  | 'lifecycle'
+  | 'unsupported';
+
 export interface SessionFrameData {
   stepKind: 'session-frame';
   sessionId: string;
@@ -100,14 +112,20 @@ export interface SessionFrameData {
   /** Last send/cancel failure, shown inline until the next attempt. */
   sendError?: string;
   canSend: boolean;
+  /** The concrete blocker when `canSend` is false. */
+  sendDisabledReason?: SendDisabledReason;
   /** The frame reserves and renders its composer. */
   showComposer: boolean;
   hasRunningTurn: boolean;
   runningTurnId?: string;
+  /** Unsent turns a frame removal would discard (the confirm names the count). */
+  pendingCount: number;
+  canUnbind: boolean;
   onToggleCollapse?: (sessionId: string) => void;
   onConfigure?: (sessionId: string) => void;
   onSend?: (sessionId: string, question: string) => void;
   onCancel?: (sessionId: string, turnId: string) => void;
+  onUnbind?: (sessionId: string) => void;
 }
 
 export interface SessionTurnData {
@@ -145,11 +163,19 @@ export interface SessionCanvasOptions {
   /** Header affordances; the canvas layer stays free of React state. */
   onToggleCollapse?: (sessionId: string) => void;
   onConfigure?: (sessionId: string) => void;
+  /** Called once a send is submitted with the canvas nodes that went into
+   *  its staged context. The app freezes them: a sent source is read-only
+   *  until explicitly unfrozen (#32). */
+  onFreezeSources?: (nodeIds: string[], at: string) => void;
 }
+
+/** Either half of a frame's members: a host turn the canvas has seen, or a
+ *  pending turn the host has not named yet. Layout treats them alike. */
+type CanvasLayoutRef = CanvasTurnRef | CanvasPendingTurnRef;
 
 interface TurnLayout {
   turn: TurnProjection;
-  ref: CanvasTurnRef;
+  ref: CanvasLayoutRef;
   position: CanvasPosition;
   size: { width: number; height: number };
 }
@@ -167,6 +193,7 @@ export class SessionCanvas {
   private placement: () => CanvasPosition;
   private onToggleCollapse: ((sessionId: string) => void) | undefined;
   private onConfigure: ((sessionId: string) => void) | undefined;
+  private onFreezeSources: ((nodeIds: string[], at: string) => void) | undefined;
 
   private projection = new SessionProjection();
   private doc: CanvasDocument;
@@ -194,6 +221,7 @@ export class SessionCanvas {
     this.placement = options.placement ?? (() => ({ x: 120, y: 120 }));
     this.onToggleCollapse = options.onToggleCollapse;
     this.onConfigure = options.onConfigure;
+    this.onFreezeSources = options.onFreezeSources;
     this.doc = emptyCanvasDocument(options.canvasId);
   }
 
@@ -212,10 +240,12 @@ export class SessionCanvas {
     placement?: () => CanvasPosition;
     onToggleCollapse?: (sessionId: string) => void;
     onConfigure?: (sessionId: string) => void;
+    onFreezeSources?: (nodeIds: string[], at: string) => void;
   }): void {
     if (callbacks.placement) this.placement = callbacks.placement;
     this.onToggleCollapse = callbacks.onToggleCollapse;
     this.onConfigure = callbacks.onConfigure;
+    this.onFreezeSources = callbacks.onFreezeSources;
   }
 
   subscribe = (listener: () => void): (() => void) => {
@@ -244,6 +274,12 @@ export class SessionCanvas {
       this.doc = read.document ?? emptyCanvasDocument(this.canvasId);
       this.notify();
       await Promise.all(this.doc.frames.map((frame) => this.refresh(frame.sessionId)));
+      // Pending turns are canvas optimism: a reload must bring them back, and
+      // the ones already handed to the host are re-driven with the same
+      // idempotency key so the host returns the turn it already started (#32).
+      this.seedPendingTurns();
+      this.notify();
+      await this.resumeSubmittedTurns();
     } catch (error) {
       console.warn('[session-canvas] load failed', error);
     }
@@ -359,15 +395,19 @@ export class SessionCanvas {
           sending: this.sending.has(frame.sessionId),
           sendError: this.sendErrors.get(frame.sessionId),
           canSend: this.canSend(frame),
+          sendDisabledReason: this.sendDisabledReason(frame),
           showComposer: composer,
           hasRunningTurn: runningTurn !== undefined,
           // The host can only interrupt a turn it has named; a pending node is
           // still local optimism and must not become a cancel target.
           runningTurnId: runningTurn?.status === 'running' ? runningTurn.turnId : undefined,
+          pendingCount: this.pendingCount(frame.sessionId),
+          canUnbind: this.writable,
           onToggleCollapse: this.onToggleCollapse,
           onConfigure: this.onConfigure,
           onSend: this.handleSend,
           onCancel: this.handleCancel,
+          onUnbind: this.handleUnbind,
         },
         selected: this.selected.has(frameRef.frameId),
         draggable: true,
@@ -510,6 +550,18 @@ export class SessionCanvas {
     return this.sendable(frame) && this.writable && frame.lease === 'owned';
   }
 
+  /** `canSend` as a reason the composer can state. Checked in the order the
+   *  blocker is most useful: the tab, the session's lifecycle, then its lease. */
+  sendDisabledReason(frame: FrameProjection): SendDisabledReason | undefined {
+    if (!this.provider || typeof this.provider.send !== 'function') return 'unsupported';
+    if (!this.writable) return 'read-only';
+    if (!this.sendable(frame)) {
+      return frame.status === 'converted' ? 'converted' : 'lifecycle';
+    }
+    if (frame.lease !== 'owned') return 'lease-conflict';
+    return undefined;
+  }
+
   private hasComposer(frame: FrameProjection): boolean {
     return this.sendable(frame);
   }
@@ -522,11 +574,19 @@ export class SessionCanvas {
     void this.cancelTurn(sessionId, turnId);
   };
 
+  private readonly handleUnbind = (sessionId: string): void => {
+    void this.unbind(sessionId);
+  };
+
   /** Send one question. The canvas owns the optimistic pending node: it is
    *  inserted immediately with a stable node id, then renamed to the host's
    *  turn id once the send resolves, so the node the person is looking at is
    *  the node the stream updates (#30). */
-  async sendTurn(sessionId: string, question: string): Promise<void> {
+  async sendTurn(
+    sessionId: string,
+    question: string,
+    options?: { sourceIds?: string[] },
+  ): Promise<void> {
     const text = question.trim();
     const frame = this.projection.frame(sessionId);
     if (!text || !this.provider || !frame) return;
@@ -541,40 +601,57 @@ export class SessionCanvas {
       return;
     }
 
+    const frameRef = this.doc.frames.find((candidate) => candidate.sessionId === sessionId);
+    if (!frameRef) return;
+
     const previousRuntime = frame.runtime;
     // Only a cold or released session resumes; a live runtime serves the next
     // turn without a spawn, so the frame must not flash "Resuming…".
     const startingRuntime = previousRuntime === undefined || previousRuntime === 'released';
     const pendingTurnId = `${PENDING_TURN_PREFIX}${uniqueId()}`;
-    const index = frame.turns.reduce((max, turn) => Math.max(max, turn.index), 0) + 1;
+    const pendingNodeId = `session-turn:${sessionId}:${pendingTurnId}`;
+    const index = this.doc.turns
+      .concat(this.doc.pendingTurns)
+      .filter((turn) => turn.sessionId === sessionId)
+      .reduce((max, turn) => Math.max(max, turn.index), 0) + 1;
+    const submittedAt = new Date().toISOString();
+    this.doc = upsertPendingTurnRef(this.doc, {
+      nodeId: pendingNodeId,
+      frameId: frameRef.frameId,
+      sessionId,
+      turnId: pendingTurnId,
+      index,
+      question: text,
+      // Written before the prompt: only a submitted pending turn is resumed.
+      submittedAt,
+    });
+    // Freeze what this turn carries before the host can read it: from here
+    // the sources are read-only until explicitly unfrozen. The frozen
+    // reference itself is #34's to persist.
+    if (options?.sourceIds && options.sourceIds.length > 0) {
+      this.onFreezeSources?.(options.sourceIds, submittedAt);
+    }
     this.projection.addPendingTurn(sessionId, { turnId: pendingTurnId, index, question: text });
     if (startingRuntime) this.projection.setRuntime(sessionId, 'starting');
     this.sending.set(sessionId, { pendingTurnId });
     this.sendErrors.delete(sessionId);
-    this.ensureTurnRefs(sessionId);
     this.notify();
+    // Durable write BEFORE the host is prompted: a reload that lands mid-send
+    // still has the node and the idempotency key (#32). flush never throws.
+    await this.flush();
 
     try {
       const result = await this.provider.send(sessionId, {
         question: text,
         idempotencyKey: pendingTurnId,
       });
-      this.projection.bindPendingTurn(sessionId, pendingTurnId, result.turnId);
+      this.bindPendingTurn(sessionId, pendingTurnId, pendingNodeId, result.turnId);
       this.projection.setRuntime(sessionId, 'live');
-      const ref = this.doc.turns.find(
-        (turn) => turn.sessionId === sessionId && turn.turnId === pendingTurnId,
-      );
-      if (ref) this.doc = upsertTurnRef(this.doc, { ...ref, turnId: result.turnId });
       this.saveSoon();
     } catch (error) {
       this.projection.removePendingTurn(sessionId, pendingTurnId);
       this.projection.setRuntime(sessionId, previousRuntime);
-      if (this.provider) this.doc = {
-        ...this.doc,
-        turns: this.doc.turns.filter(
-          (turn) => !(turn.sessionId === sessionId && turn.turnId === pendingTurnId),
-        ),
-      };
+      this.doc = removePendingTurnRef(this.doc, pendingNodeId);
       // The composer maps known codes to localized copy, so a refused send
       // stores the code itself; anything else keeps the host's message.
       const failure = asSessionError(error);
@@ -589,6 +666,45 @@ export class SessionCanvas {
     }
   }
 
+  /** The host named the pending turn: the projection node keeps its place,
+   *  and the document moves the same node id from `pendingTurns` to `turns`.
+   *  A real turn that already arrived on the stream is merged by the
+   *  projection, so a reconnect never shows the turn twice. */
+  private bindPendingTurn(
+    sessionId: string,
+    pendingTurnId: string,
+    pendingNodeId: string,
+    turnId: string,
+  ): void {
+    this.projection.bindPendingTurn(sessionId, pendingTurnId, turnId);
+    const ref = this.doc.pendingTurns.find((turn) => turn.nodeId === pendingNodeId);
+    this.doc = removePendingTurnRef(this.doc, pendingNodeId);
+    if (!ref) return;
+    // Unbinding the frame while the send was in flight discards the turn too:
+    // re-adding its ref would leave a turn with no frame to live in (#32).
+    if (!this.doc.frames.some((frame) => frame.sessionId === sessionId && frame.frameId === ref.frameId)) {
+      return;
+    }
+    // The host turn may have arrived on the stream while the send was in
+    // flight, and ensureTurnRefs already gave it a ref. The pending node is
+    // the one the person is looking at, so its node id wins and the
+    // duplicate ref is dropped rather than rendering the turn twice.
+    this.doc = {
+      ...this.doc,
+      turns: this.doc.turns.filter(
+        (turn) => !(turn.sessionId === sessionId && turn.turnId === turnId),
+      ),
+    };
+    this.doc = upsertTurnRef(this.doc, {
+      nodeId: pendingNodeId,
+      frameId: ref.frameId,
+      sessionId,
+      turnId,
+      index: ref.index,
+      position: ref.position,
+    });
+  }
+
   async cancelTurn(sessionId: string, turnId: string): Promise<void> {
     if (!this.provider || typeof this.provider.cancelTurn !== 'function') return;
     // A pending node has no host turn to interrupt yet; the send owns it.
@@ -599,6 +715,37 @@ export class SessionCanvas {
     } catch (error) {
       this.sendErrors.set(sessionId, asSessionError(error).message);
     }
+    this.notify();
+  }
+
+  /** Unsent turns a frame removal would discard. */
+  pendingCount(sessionId: string): number {
+    return this.doc.pendingTurns.filter((turn) => turn.sessionId === sessionId).length;
+  }
+
+  /** Unbind a session frame: remove the frame, its turn refs and its pending
+   *  turns from this canvas, then release the runtime immediately (ADR 0011).
+   *  The DSH session is not touched: it stays in the registry and sidebar,
+   *  and binding it again re-reads it from the host. */
+  async unbind(sessionId: string): Promise<void> {
+    const frameRef = this.doc.frames.find((frame) => frame.sessionId === sessionId);
+    if (!frameRef) return;
+    this.stopFollowing(sessionId);
+    this.projection.remove(sessionId);
+    this.doc = unbindSession(this.doc, sessionId);
+    this.sending.delete(sessionId);
+    this.sendErrors.delete(sessionId);
+    this.selected.delete(frameRef.frameId);
+    const turnPrefix = `session-turn:${sessionId}:`;
+    for (const id of [...this.selected]) if (id.startsWith(turnPrefix)) this.selected.delete(id);
+    for (const id of [...this.pendingPositions.keys()]) {
+      if (id === frameRef.frameId || id.startsWith(turnPrefix)) this.pendingPositions.delete(id);
+    }
+    const provider = this.provider;
+    const released = provider && typeof provider.releaseRuntime === 'function'
+      ? Promise.resolve(provider.releaseRuntime(sessionId)).catch(() => {})
+      : Promise.resolve();
+    await Promise.all([this.flush(), released]);
     this.notify();
   }
 
@@ -659,7 +806,7 @@ export class SessionCanvas {
   /** Commit a finished drag to the document (debounced write to storage). */
   commit(): void {
     for (const frameRef of this.doc.frames) {
-      const turns = this.doc.turns.filter((turn) => turn.frameId === frameRef.frameId);
+      const turns = this.layoutRefsOf(frameRef.sessionId);
       if (turns.length === 0) {
         const pending = this.pendingPositions.get(frameRef.frameId);
         if (pending) this.doc = moveFrame(this.doc, frameRef.sessionId, pending);
@@ -668,6 +815,10 @@ export class SessionCanvas {
     for (const turn of this.doc.turns) {
       const pending = this.pendingPositions.get(turn.nodeId);
       if (pending) this.doc = upsertTurnRef(this.doc, { ...turn, position: pending });
+    }
+    for (const turn of this.doc.pendingTurns) {
+      const pending = this.pendingPositions.get(turn.nodeId);
+      if (pending) this.doc = upsertPendingTurnRef(this.doc, { ...turn, position: pending });
     }
     this.pendingPositions.clear();
     this.saveSoon();
@@ -678,7 +829,7 @@ export class SessionCanvas {
 
   private moveFrameBy(frameRef: CanvasFrameRef, next: CanvasPosition): void {
     const frame = this.projection.frame(frameRef.sessionId);
-    const turns = this.doc.turns.filter((turn) => turn.frameId === frameRef.frameId);
+    const turns = this.layoutRefsOf(frameRef.sessionId);
     if (!frame || turns.length === 0) {
       this.pendingPositions.set(frameRef.frameId, { x: next.x, y: next.y });
       return;
@@ -696,10 +847,16 @@ export class SessionCanvas {
     }
   }
 
-  private turnLayout(frame: FrameProjection, frameRef: CanvasFrameRef): TurnLayout[] {
-    const refs = this.doc.turns
-      .filter((turn) => turn.sessionId === frame.sessionId)
+  /** Every member of a frame in turn order: host-bound turns and pending
+   *  turns share the same vertical grammar. */
+  private layoutRefsOf(sessionId: string): CanvasLayoutRef[] {
+    return [...this.doc.turns, ...this.doc.pendingTurns]
+      .filter((turn) => turn.sessionId === sessionId)
       .sort((left, right) => left.index - right.index);
+  }
+
+  private turnLayout(frame: FrameProjection, frameRef: CanvasFrameRef): TurnLayout[] {
+    const refs = this.layoutRefsOf(frame.sessionId);
     const layout: TurnLayout[] = [];
     for (const ref of refs) {
       const turn = frame.turns.find((candidate) => candidate.turnId === ref.turnId);
@@ -714,13 +871,11 @@ export class SessionCanvas {
     return layout;
   }
 
-  private positionOf(turn: CanvasTurnRef, frame: FrameProjection, frameRef: CanvasFrameRef): CanvasPosition {
+  private positionOf(turn: CanvasLayoutRef, frame: FrameProjection, frameRef: CanvasFrameRef): CanvasPosition {
     const pending = this.pendingPositions.get(turn.nodeId);
     if (pending) return pending;
     if (turn.position) return turn.position;
-    const ordered = this.doc.turns
-      .filter((candidate) => candidate.sessionId === turn.sessionId)
-      .sort((left, right) => left.index - right.index);
+    const ordered = this.layoutRefsOf(turn.sessionId);
     const order = ordered.findIndex((candidate) => candidate.nodeId === turn.nodeId);
     const previous = order > 0 ? ordered[order - 1] : null;
     if (previous) {
@@ -824,7 +979,9 @@ export class SessionCanvas {
       this.doc.turns.filter((turn) => turn.sessionId === sessionId).map((turn) => turn.turnId),
     );
     for (const turn of frame.turns) {
-      if (existing.has(turn.turnId)) continue;
+      // A pending node is already a document ref; it moves from
+      // `pendingTurns` to `turns` only when the host names its turn.
+      if (existing.has(turn.turnId) || isPendingTurn(turn.turnId)) continue;
       const layout = this.turnLayout(frame, frameRef);
       const last = layout[layout.length - 1];
       const bounds = layout.length > 0
@@ -844,6 +1001,105 @@ export class SessionCanvas {
         index: turn.index,
         position,
       });
+    }
+  }
+
+  /** Rebuild the projection's pending turns from the document after a load.
+   *  A frame the host could not be read for still gets its pending node, so
+   *  the person's typed question never disappears. */
+  private seedPendingTurns(): void {
+    for (const ref of this.doc.pendingTurns) {
+      const frame = this.projection.frame(ref.sessionId);
+      if (!frame) continue;
+      if (frame.turns.some((turn) => turn.turnId === ref.turnId)) continue;
+      this.projection.addPendingTurn(ref.sessionId, {
+        turnId: ref.turnId,
+        index: ref.index,
+        question: ref.question,
+      });
+    }
+  }
+
+  /** Re-drive every pending turn that was already handed to the host before
+   *  the reload. First try to recognise the turn the host already produced;
+   *  only when it has none does the canvas prompt again, with the pending id
+   *  as the idempotency key — never a duplicate. A session that became
+   *  locked, converted or unavailable keeps its pending node and is not
+   *  prompted; the composer states why. */
+  private async resumeSubmittedTurns(): Promise<void> {
+    if (!this.provider || typeof this.provider.send !== 'function' || this.disposed) return;
+    const resumed = new Set<string>();
+    const refs = this.doc.pendingTurns
+      .filter((ref) => typeof ref.submittedAt === 'string' && ref.submittedAt !== '')
+      .sort((left, right) => left.index - right.index);
+    for (const ref of refs) {
+      if (this.disposed) return;
+      // One in-flight turn per session; a second submitted pending node would
+      // have to wait for the first anyway.
+      if (resumed.has(ref.sessionId)) continue;
+      const frame = this.projection.frame(ref.sessionId);
+      if (!frame) continue;
+      resumed.add(ref.sessionId);
+      if (this.adoptProducedTurn(ref, frame)) continue;
+      if (!this.canSend(frame) || this.sending.has(ref.sessionId)) continue;
+      await this.resumePendingTurn(ref, frame);
+    }
+  }
+
+  /** The host may already hold this turn: the send landed before the reload,
+   *  or the host restarted and lost only its in-memory idempotency table. A
+   *  host turn at the pending ref's index with the same question is that
+   *  turn, so the pending node id is bound to it instead of prompting again.
+   *  This also works for a session that is now locked or converted. */
+  private adoptProducedTurn(ref: CanvasPendingTurnRef, frame: FrameProjection): boolean {
+    const question = ref.question.trim();
+    const produced = frame.turns.find((turn) =>
+      turn.turnId !== ref.turnId
+      && turn.index === ref.index
+      && (turn.question ?? '').trim() === question);
+    if (!produced) return false;
+    this.bindPendingTurn(ref.sessionId, ref.turnId, ref.nodeId, produced.turnId);
+    // Persist the bind at once: a second reload must not re-drive the ref.
+    void this.flush();
+    return true;
+  }
+
+  private async resumePendingTurn(ref: CanvasPendingTurnRef, frame: FrameProjection): Promise<void> {
+    const provider = this.provider;
+    if (!provider || typeof provider.send !== 'function') return;
+    const previousRuntime = frame.runtime;
+    if (previousRuntime === undefined || previousRuntime === 'released') {
+      this.projection.setRuntime(ref.sessionId, 'starting');
+    }
+    this.sending.set(ref.sessionId, { pendingTurnId: ref.turnId });
+    this.sendErrors.delete(ref.sessionId);
+    this.notify();
+    try {
+      const result = await provider.send(ref.sessionId, {
+        question: ref.question,
+        idempotencyKey: ref.turnId,
+      });
+      if (this.disposed) return;
+      this.bindPendingTurn(ref.sessionId, ref.turnId, ref.nodeId, result.turnId);
+      this.projection.setRuntime(ref.sessionId, 'live');
+      // The bind moves the node out of `pendingTurns`; write that at once so
+      // a second reload does not re-drive an already-bound turn.
+      void this.flush();
+    } catch (error) {
+      if (this.disposed) return;
+      // The pending node is not discarded: the session may be temporarily
+      // unreachable, and the question stays until the person or a retry
+      // resolves it.
+      this.projection.setRuntime(ref.sessionId, previousRuntime);
+      const failure = asSessionError(error);
+      this.sendErrors.set(
+        ref.sessionId,
+        failure.code === 'turn-in-progress' ? 'turn-in-progress' : failure.message,
+      );
+      this.saveSoon();
+    } finally {
+      this.sending.delete(ref.sessionId);
+      this.notify();
     }
   }
 

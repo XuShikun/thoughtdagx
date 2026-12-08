@@ -7,6 +7,7 @@ import { toast, updateToast, useUiStore } from '../../lib/ui-store';
 import { t, fmt } from '../../i18n';
 import type { StoreState, EvaluatorSlice } from '../types';
 import { condenseGuard } from '../../lib/condense-guard';
+import { refuseFrozen } from '../frozen-guard';
 
 // Batch-replay cancellation flag — one replay at a time, module-scoped.
 let replayAborted = false;
@@ -38,6 +39,10 @@ export const createEvaluatorSlice: StateCreator<StoreState, [], [], EvaluatorSli
     const { nodes, edges } = get();
     const node = nodes.find((n) => n.id === nodeId);
     if (!node || node.data.isLoading) return;
+    // A sent source is frozen: regenerating it in place would rewrite the
+    // payload that already left the canvas (#32). Only unfreeze lifts this;
+    // automatic reruns skip silently instead of toasting per upstream change.
+    if (refuseFrozen(node, { silent: opts?.auto })) return;
     get().pushHistory();
     // In-place regenerate works for anything with a question — roots included
     // (their context is just role + question). Material/frames never generate.

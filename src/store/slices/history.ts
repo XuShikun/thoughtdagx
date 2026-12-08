@@ -28,8 +28,11 @@ import { t } from '../../i18n';
 
 /** Set while the app works, never by the person: a snapshot never brings them back. */
 const TRANSIENT: (keyof ThoughtData)[] = ['isLoading', 'isEditing', 'isEditingResponse', 'restreaming', 'pendingApprovals', 'agentTrace', 'reasoning', 'recallProgress'];
-/** Choices for the next ask (its model, search, recall): settings, not steps; they stay as the person last set them. */
-const SETTINGS: (keyof ThoughtData)[] = ['model', 'webSearch', 'scholarSearch', 'thinking', 'recall', 'recallReach', 'recallScale'];
+/** Choices for the next ask (its model, search, recall), and a source's
+ *  frozen fact: settings, not steps; they stay as the person last set them.
+ *  `frozenAt` lives here so undo/redo can never unfreeze a sent source or
+ *  re-freeze an explicitly unfrozen one (#32). */
+const SETTINGS: (keyof ThoughtData)[] = ['model', 'webSearch', 'scholarSearch', 'thinking', 'recall', 'recallReach', 'recallScale', 'frozenAt'];
 /** Written from a node's content (plaques, ladders, counts): they follow that content. */
 const DERIVED: (keyof ThoughtData)[] = ['summary', 'summaries', 'summaryTypes', 'summaryTypeConfidences', 'summaryConclusiveness', 'summaryTopics', 'summaryLadders', 'tokenCount'];
 /** What identifies an answer version while it is still streaming. */

@@ -41,11 +41,30 @@ export interface CanvasTurnRef {
   collapsed?: boolean;
 }
 
+/** A turn the composer created but the host has not named yet. The question
+ *  is the one exception to "no turn content": the pending node cannot be
+ *  re-derived from a host that does not know it yet, and a reload must show
+ *  what the person typed. `turnId` doubles as the send idempotency key.
+ *  `submittedAt` is set immediately before the prompt: only such a pending
+ *  turn is resumed on reconnect, so an unsent draft is never fired by a
+ *  reload. Staged/frozen references are #34's to persist. */
+export interface CanvasPendingTurnRef {
+  nodeId: string;
+  frameId: string;
+  sessionId: string;
+  turnId: string;
+  index: number;
+  question: string;
+  position?: CanvasPosition;
+  submittedAt?: string;
+}
+
 export interface CanvasDocument {
   schemaVersion: number;
   canvasId: string;
   frames: CanvasFrameRef[];
   turns: CanvasTurnRef[];
+  pendingTurns: CanvasPendingTurnRef[];
 }
 
 export interface CanvasFrameInput {
@@ -65,12 +84,24 @@ export interface CanvasTurnRefInput {
   collapsed?: boolean;
 }
 
+export interface CanvasPendingTurnRefInput {
+  nodeId: string;
+  frameId: string;
+  sessionId: string;
+  turnId: string;
+  index: number;
+  question: string;
+  position?: CanvasPosition;
+  submittedAt?: string;
+}
+
 export function emptyCanvasDocument(canvasId: string): CanvasDocument {
   return {
     schemaVersion: CANVAS_DOCUMENT_SCHEMA_VERSION,
     canvasId,
     frames: [],
     turns: [],
+    pendingTurns: [],
   };
 }
 
@@ -88,6 +119,7 @@ export function parseCanvasDocument(raw: unknown): CanvasDocument | null {
   if (typeof value.canvasId !== 'string' || value.canvasId.length === 0) return null;
   if (value.frames !== undefined && !Array.isArray(value.frames)) return null;
   if (value.turns !== undefined && !Array.isArray(value.turns)) return null;
+  if (value.pendingTurns !== undefined && !Array.isArray(value.pendingTurns)) return null;
 
   const frames: CanvasFrameRef[] = [];
   for (const frame of (value.frames as unknown[] | undefined) ?? []) {
@@ -99,12 +131,18 @@ export function parseCanvasDocument(raw: unknown): CanvasDocument | null {
     const ref = parseTurnRef(turn);
     if (ref) turns.push(ref);
   }
+  const pendingTurns: CanvasPendingTurnRef[] = [];
+  for (const turn of (value.pendingTurns as unknown[] | undefined) ?? []) {
+    const ref = parsePendingTurnRef(turn);
+    if (ref) pendingTurns.push(ref);
+  }
 
   return {
     schemaVersion: CANVAS_DOCUMENT_SCHEMA_VERSION,
     canvasId: value.canvasId,
     frames,
     turns,
+    pendingTurns,
   };
 }
 
@@ -144,6 +182,33 @@ function parseTurnRef(raw: unknown): CanvasTurnRef | null {
   };
   if (position) ref.position = position;
   if (value.collapsed === true) ref.collapsed = true;
+  return ref;
+}
+
+function parsePendingTurnRef(raw: unknown): CanvasPendingTurnRef | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const value = raw as Record<string, unknown>;
+  if (
+    typeof value.nodeId !== 'string'
+    || typeof value.frameId !== 'string'
+    || typeof value.sessionId !== 'string'
+    || typeof value.turnId !== 'string'
+    || typeof value.index !== 'number'
+    || typeof value.question !== 'string'
+  ) {
+    return null;
+  }
+  const ref: CanvasPendingTurnRef = {
+    nodeId: value.nodeId,
+    frameId: value.frameId,
+    sessionId: value.sessionId,
+    turnId: value.turnId,
+    index: value.index,
+    question: value.question,
+  };
+  const position = parsePosition(value.position);
+  if (position) ref.position = position;
+  if (typeof value.submittedAt === 'string' && value.submittedAt !== '') ref.submittedAt = value.submittedAt;
   return ref;
 }
 
@@ -207,6 +272,9 @@ export function rebindSession(doc: CanvasDocument, oldSessionId: string, newSess
     turns: doc.turns.map((turn) => (
       turn.sessionId === oldSessionId ? { ...turn, sessionId: newSessionId } : turn
     )),
+    pendingTurns: doc.pendingTurns.map((turn) => (
+      turn.sessionId === oldSessionId ? { ...turn, sessionId: newSessionId } : turn
+    )),
   };
 }
 
@@ -217,6 +285,7 @@ export function unbindSession(doc: CanvasDocument, sessionId: string): CanvasDoc
     ...doc,
     frames: doc.frames.filter((frame) => frame.sessionId !== sessionId),
     turns: doc.turns.filter((turn) => turn.sessionId !== sessionId),
+    pendingTurns: doc.pendingTurns.filter((turn) => turn.sessionId !== sessionId),
   };
 }
 
@@ -241,8 +310,37 @@ export function upsertTurnRef(doc: CanvasDocument, input: CanvasTurnRefInput): C
   return { ...doc, turns };
 }
 
+export function upsertPendingTurnRef(
+  doc: CanvasDocument,
+  input: CanvasPendingTurnRefInput,
+): CanvasDocument {
+  const pendingTurns = doc.pendingTurns.slice();
+  const index = pendingTurns.findIndex((turn) => turn.nodeId === input.nodeId);
+  const ref: CanvasPendingTurnRef = {
+    nodeId: input.nodeId,
+    frameId: input.frameId,
+    sessionId: input.sessionId,
+    turnId: input.turnId,
+    index: input.index,
+    question: input.question,
+  };
+  if (input.position) ref.position = { x: input.position.x, y: input.position.y };
+  if (input.submittedAt) ref.submittedAt = input.submittedAt;
+  if (index === -1) pendingTurns.push(ref);
+  else pendingTurns[index] = { ...pendingTurns[index], ...ref };
+  return { ...doc, pendingTurns };
+}
+
+export function removePendingTurnRef(doc: CanvasDocument, nodeId: string): CanvasDocument {
+  return { ...doc, pendingTurns: doc.pendingTurns.filter((turn) => turn.nodeId !== nodeId) };
+}
+
 export function turnRefsOf(doc: CanvasDocument): CanvasTurnRef[] {
   return doc.turns;
+}
+
+export function pendingTurnRefsOf(doc: CanvasDocument): CanvasPendingTurnRef[] {
+  return doc.pendingTurns;
 }
 
 /** The storage primitives the document needs; idb-keyval and the S1 memory
