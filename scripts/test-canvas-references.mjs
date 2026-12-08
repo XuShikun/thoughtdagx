@@ -188,8 +188,11 @@ try {
 
     const part = partitionContext('bypass-child', nodes, edges);
     ok('a follow-up inherits the root reference as its own context',
-      part.references.length === 1, JSON.stringify(part.references.map((ref) => ref.edge.id)));
+      part.references.length === 1, JSON.stringify(part.references.map((ref) => (ref.kind === "canvas" ? ref.edge.id : ref.edgeId))));
     const ref = part.references[0];
+    ok('the reference is the session variant, not a fabricated project node',
+      ref?.kind === 'session' && ref.source === undefined,
+      JSON.stringify({ kind: ref?.kind, hasSource: ref?.source !== undefined }));
     ok('the reference keeps its session facts',
       ref?.session?.sessionId === 's1' && ref.session.depth === 'full'
       && ref.session.turns.length === 3,
@@ -237,7 +240,7 @@ try {
 
     const part = partitionContext('bypass-child', nodes, edges);
     ok('both edges stay visible in the context tree', part.references.length === 2,
-      JSON.stringify(part.references.map((ref) => ref.edge.id)));
+      JSON.stringify(part.references.map((ref) => (ref.kind === "canvas" ? ref.edge.id : ref.edgeId))));
     ok('exactly one occurrence is the rendered one',
       part.references.filter((ref) => ref.included !== true).length === 1,
       JSON.stringify(part.references.map((ref) => ref.included)));

@@ -129,18 +129,18 @@ export default function ContextChainSection({
             <>
               <p className={groupCls}>{t('chain.references')}</p>
               {partition.references.map((ref) => {
-                const session = ref.session;
                 // A session reference is named by its DSH session and turn;
                 // an ordinary canvas reference by the question it quotes.
                 const depthKey = ref.depth === 'full'
                   ? 'chain.refDepthFull' as const
-                  : session ? 'chain.refDepthSingle' as const : 'chain.refDepthQuote' as const;
-                const label = session
+                  : ref.kind === 'session' ? 'chain.refDepthSingle' as const : 'chain.refDepthQuote' as const;
+                const label = ref.kind === 'session'
                   ? fmt(t('chain.sessionRef'), {
-                    source: session.label || t('chain.sessionFallback'),
-                    n: session.turnIndex,
+                    source: ref.session.label || t('chain.sessionFallback'),
+                    n: ref.session.turnIndex,
                   })
                   : `${ref.source.data.question.slice(0, 60)}${ref.source.data.question.length > 60 ? '…' : ''}`;
+                const included = ref.kind === 'session' && ref.included;
                 const body = (
                   <>
                     <span className="text-ink-faint shrink-0"><Quote size={13} strokeWidth={1.75} /></span>
@@ -149,12 +149,12 @@ export default function ContextChainSection({
                     </span>
                     {/* Shown, not struck through: a deeper full reference
                         already carries it, and the prompt leaves it out. */}
-                    {session && ref.included && (
+                    {included && (
                       <span className="text-2xs px-1.5 py-px rounded-full bg-wash text-ink-faint shrink-0" data-chain-ref-included>
                         {t('chain.included')}
                       </span>
                     )}
-                    {!session && staleDot(ref.source.id)}
+                    {ref.kind === 'canvas' && staleDot(ref.source.id)}
                     {/* The badge states the depth; it is not a control. Depth
                         is fixed when the edge is drawn (ADR 0006, #33, #35). */}
                     <span
@@ -163,7 +163,7 @@ export default function ContextChainSection({
                     >
                       {t(depthKey)} →—
                     </span>
-                    {!ref.included && (
+                    {!included && (
                       <span className="text-2xs text-ink-faint font-mono shrink-0">
                         {countTokens(referenceBlockContent(ref))}
                       </span>
@@ -173,8 +173,8 @@ export default function ContextChainSection({
                 // A session turn lives on the unified canvas, not in the
                 // project store, so this row states the reference instead of
                 // selecting a node that is not there.
-                return session ? (
-                  <div key={ref.edge.id} className={rowCls} data-chain-session-ref={ref.source.id}>{body}</div>
+                return ref.kind === 'session' ? (
+                  <div key={ref.edgeId} className={rowCls} data-chain-session-ref={ref.sourceNodeId}>{body}</div>
                 ) : (
                   <button key={ref.edge.id} onClick={() => jump(ref.source.id)} className={rowCls}>{body}</button>
                 );

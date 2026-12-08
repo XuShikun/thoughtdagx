@@ -1249,10 +1249,10 @@ function Canvas() {
     const ctx = new Set<string>();
     for (const n of part.mainline) if (n.id !== selectedNodeId) ctx.add(n.id);
     for (const n of part.materials) ctx.add(n.id);
-    for (const r of part.references) ctx.add(r.source.id);
+    for (const r of part.references) ctx.add(r.kind === 'canvas' ? r.source.id : r.sourceNodeId);
     const structural = edges.filter((e) => !e.data?.isCrossLink);
     const pathEdgeIds = walkUpAncestors(selectedNodeId, nodes, structural).visitedEdgeIds;
-    const refEdgeIds = new Set(part.references.map((r) => r.edge.id));
+    const refEdgeIds = new Set(part.references.map((r) => (r.kind === 'canvas' ? r.edge.id : r.edgeId)));
     const downOut = structural.filter((e) => e.source === selectedNodeId);
     return {
       ctx,

@@ -122,7 +122,12 @@ export function buildCanvasChat(nodes: ThoughtNode[], edges: ThoughtEdge[], focu
       const block = mats.map((n) => { const text = (n.data.attachments ?? []).map((a) => a.extractedText ?? '').join('\n') || n.data.question || ''; const s = `${label(n)}\n${clip(text, 900)}`; context.push({ layer: 'material', node: n.id, chars: s.length }); return s; }).join('\n');
       if (used + block.length <= budget) { parts.push(`${lang === 'zh' ? '【材料】' : '[Materials]'}\n${block}`); used += block.length; }
     }
-    const refs = p.references.map((r) => r.source).filter((n) => byId.has(n.id) && n.id !== focus.id);
+    // Canvas-chat only has aliases for project nodes; a session reference is
+    // outside this prompt surface's outline (its own prompt builder path
+    // carries those into bypass conversations).
+    const refs = p.references
+      .flatMap((r) => (r.kind === 'canvas' ? [r.source] : []))
+      .filter((n) => byId.has(n.id) && n.id !== focus.id);
     if (refs.length) {
       const block = refs.map((n) => { const s = `${label(n)}\nQ: ${clip(n.data.question ?? '', 300)}\nA: ${clip(n.data.response ?? '', 700)}`; context.push({ layer: 'reference', node: n.id, chars: s.length }); return s; }).join('\n');
       if (used + block.length <= budget) { parts.push(`${lang === 'zh' ? '【引用进来的节点】' : '[Referenced nodes]'}\n${block}`); used += block.length; }

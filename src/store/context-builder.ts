@@ -84,7 +84,7 @@ export function referenceBlockContent(ref: ContextReference): string {
   // A cross-mechanism session reference renders through the same grammar the
   // session payload uses (ADR 0007), so a bypass conversation and a session
   // turn can never disagree about a block.
-  if (ref.session) return renderStagedSessionTurn(ref.session);
+  if (ref.kind === 'session') return renderStagedSessionTurn(ref.session);
   const lines: string[] = [`[Reference: ${nodeTitle(ref.source)}]`];
   if (ref.depth === 'quote') {
     const trail = ref.chain
@@ -438,7 +438,12 @@ function compileContext(
   // reference stays visible in the tree but is carried by the deeper full
   // block, so it contributes nothing here (#35).
   for (const ref of references) {
-    if (ref.included) continue;
+    if (ref.kind === 'session') {
+      if (ref.included) continue;
+      messages.push({ role: 'user', content: referenceBlockContent(ref) });
+      sources.push({ layer: 'reference', refSourceId: ref.sourceNodeId, part: 'reference' });
+      continue;
+    }
     if (ref.source.data.archived) continue;
     messages.push({ role: 'user', content: referenceBlockContent(ref) });
     sources.push({ layer: 'reference', refSourceId: ref.source.id, part: 'reference' });
