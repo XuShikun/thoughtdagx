@@ -89,12 +89,17 @@ export function createDshBlankHost({ ctx, logger = console, workspaceRegistry = 
     const session = agent.session
     const cwd = session.header?.meta?.cwd ?? session.header?.cwd ?? null
     let blank = false
+    let running = false
     try {
       const boundary = ctx.agents.turnBoundaryOf(session)
       blank = boundary.openTurnStartSeq === null && boundary.lastTurn === 0
+      running = boundary.openTurnStartSeq !== null
     } catch (error) {
       // A boundary we cannot read is never treated as blank: refusing a
       // reconfigure is safer than rewriting a session that may have started.
+      // Nor is it treated as idle: a fork seeks a completed turn, so refusing
+      // is the safe answer there too.
+      running = true
       logger.warn?.(`[dsh-unified-canvas] could not read the turn boundary of ${sessionId}: ${messageOf(error)}`)
     }
     const titleService = service('sessionTitle')
@@ -118,6 +123,7 @@ export function createDshBlankHost({ ctx, logger = console, workspaceRegistry = 
     return {
       sessionId,
       blank,
+      running,
       cwd,
       title,
       provider,
@@ -179,6 +185,16 @@ export function createDshBlankHost({ ctx, logger = console, workspaceRegistry = 
     permissions.set(agent.session, want)
   }
 
+  /** Fork the DSH session at a completed turn's last chain entry (#36). This
+   *  is the DSH half of a branch: DSH is the only session writer (ADR 0001),
+   *  so the child exists before any provider-side fork is attempted. */
+  async function forkSession(sessionId, { atSeq } = {}) {
+    if (typeof ctx.sessionController?.fork !== 'function') {
+      throw new SessionError('unsupported', 'this harness cannot fork sessions')
+    }
+    return ctx.sessionController.fork({ sessionId, ...(atSeq !== undefined ? { atSeq } : {}) })
+  }
+
   async function archiveSession(sessionId) {
     const registry = workspaces()
     if (typeof registry?.archiveSession !== 'function') {
@@ -191,6 +207,7 @@ export function createDshBlankHost({ ctx, logger = console, workspaceRegistry = 
     resolveWorkspace: workspaceForCwd,
     createSession,
     sessionFacts,
+    forkSession,
     renameSession,
     setModel,
     setPermissionMode,

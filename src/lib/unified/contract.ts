@@ -195,6 +195,24 @@ export type TurnCut =
   | { kind: 'keep'; turnId: string } // branch: keep the cut turn
   | { kind: 'before'; turnId: string }; // redo: drop the cut turn and later
 
+export interface ForkInput {
+  /** The explicit choice to seed the child from DSH-side context when the
+   *  source has no provider link (#36). Omitted means refusal; a linked
+   *  source forks its provider session instead. */
+  seed?: 'dsh-context';
+  /** The canvas the child frame lands on; the host binds the child's home. */
+  canvasId?: string;
+}
+
+export interface ForkResult {
+  sessionId: string;
+  /** `unlinked` only for a half-built child: the provider fork failed and the
+   *  DSH child could not be removed. It may be seeded later, but the canvas
+   *  must never present it as forkable (#36). */
+  link?: Link;
+  warning?: string;
+}
+
 export interface TurnUsageRoute {
   provider: string;
   model: string;
@@ -383,7 +401,7 @@ export interface SessionProvider {
   events(sessionId: string, since?: number): AsyncIterable<ClientEvent>;
   send(sessionId: string, input: TurnInput): Promise<{ turnId: string }>;
   cancelTurn(sessionId: string, turnId: string): Promise<void>;
-  fork(sessionId: string, cut: TurnCut): Promise<{ sessionId: string }>;
+  fork(sessionId: string, cut: TurnCut, input?: ForkInput): Promise<ForkResult>;
   previewRewind(sessionId: string, turnId: string): Promise<RewindPreview>;
   applyRewind(sessionId: string, turnId: string): Promise<RewindResult>;
   reconfigureBlankSession(sessionId: string, input: BlankReconfigureInput): Promise<BlankReconfigureResult>;

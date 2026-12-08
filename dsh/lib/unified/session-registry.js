@@ -106,6 +106,11 @@ export const sessionRecord = z.object({
   sessionId: z.string(),
   provider: nullableString,
   providerSessionId: nullableString,
+  /** The provider-session mapping (ADR 0002). `unlinked` is the honest fact
+   *  for a half-built branch whose adapter fork failed and whose DSH child
+   *  could not be removed; such a session may be seeded later but is never
+   *  presented as forkable (#36). */
+  link: z.enum(['linked', 'unlinked']).default('linked'),
   /** Minted by the canvas's new-session dialog. Only these may be discarded
    *  while blank; imports/observed sessions answer `not-canvas-created`. */
   canvasCreated: z.boolean().default(false),

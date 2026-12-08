@@ -13,6 +13,7 @@
 
 import type { EdgeChange, NodeChange } from '@xyflow/react';
 import type {
+  ForkResult,
   ModelOption,
   PermissionMode,
   RuntimeState,
@@ -56,6 +57,7 @@ import {
   unbindSession,
   upsertPendingTurnRef,
   upsertTurnRef,
+  type CanvasBranchSource,
   type CanvasDocument,
   type CanvasDocumentStorage,
   type CanvasEdgeRef,
@@ -193,6 +195,9 @@ export interface SessionFrameData {
   /** Unsent turns a frame removal would discard (the confirm names the count). */
   pendingCount: number;
   canUnbind: boolean;
+  /** This frame is a branch child: its provider and cwd are inherited from the
+   *  source session and locked. The header says so; no selector is offered. */
+  inheritedLock: boolean;
   /** Items staged on the frame's unsent turn, in payload order. Only a draft
    *  can be staged into; a sent turn is frozen (#34). */
   stagedChips: SessionStagedChip[];
@@ -246,7 +251,10 @@ export interface SessionTurnData {
   transientThinking?: string;
   /** Read by the detail panel, never by the turn card's Q&A body. */
   detail: SessionTurnDetailData;
+  /** A completed turn can be branched: the child keeps this turn and later. */
+  canBranch: boolean;
   onOpenDetail?: (sessionId: string, turnId: string) => void;
+  onBranch?: (sessionId: string, turnId: string) => void;
 }
 
 export type SessionNodeData = SessionFrameData | SessionTurnData;
@@ -303,6 +311,9 @@ export interface SessionCanvasOptions {
   onFreezeSources?: (nodeIds: string[], at: string) => void;
   /** Open the read-only turn detail (usage/compaction, #45). */
   onOpenDetail?: (sessionId: string, turnId: string) => void;
+  /** Open the branch dialog for one completed turn (#36). The dialog calls
+   *  `canvas.branch`; the canvas never owns React dialog state. */
+  onBranch?: (sessionId: string, turnId: string) => void;
 }
 
 /** Either half of a frame's members: a host turn the canvas has seen, or a
@@ -331,6 +342,7 @@ export class SessionCanvas {
   private onConfigure: ((sessionId: string) => void) | undefined;
   private onFreezeSources: ((nodeIds: string[], at: string) => void) | undefined;
   private onOpenDetail: ((sessionId: string, turnId: string) => void) | undefined;
+  private onBranch: ((sessionId: string, turnId: string) => void) | undefined;
   private nodeKind: ((nodeId: string) => CanvasNodeKind | 'frame' | undefined) | undefined;
   private resolveCanvasSource: ((nodeId: string) => CanvasSourceFacts | undefined) | undefined;
   private usageDensity: UsageDensity;
@@ -368,6 +380,7 @@ export class SessionCanvas {
     this.onConfigure = options.onConfigure;
     this.onFreezeSources = options.onFreezeSources;
     this.onOpenDetail = options.onOpenDetail;
+    this.onBranch = options.onBranch;
     this.nodeKind = options.nodeKind;
     this.resolveCanvasSource = options.resolveCanvasSource;
     // Density is DSH's preference, advertised on the boot global; the canvas
@@ -393,6 +406,7 @@ export class SessionCanvas {
     onConfigure?: (sessionId: string) => void;
     onFreezeSources?: (nodeIds: string[], at: string) => void;
     onOpenDetail?: (sessionId: string, turnId: string) => void;
+    onBranch?: (sessionId: string, turnId: string) => void;
     nodeKind?: (nodeId: string) => CanvasNodeKind | 'frame' | undefined;
     resolveCanvasSource?: (nodeId: string) => CanvasSourceFacts | undefined;
   }): void {
@@ -403,6 +417,7 @@ export class SessionCanvas {
     this.onConfigure = callbacks.onConfigure;
     this.onFreezeSources = callbacks.onFreezeSources;
     this.onOpenDetail = callbacks.onOpenDetail;
+    this.onBranch = callbacks.onBranch;
   }
 
   subscribe = (listener: () => void): (() => void) => {
@@ -530,6 +545,9 @@ export class SessionCanvas {
         ? { x: bounds.x, y: bounds.y }
         : this.pendingPositions.get(frameRef.frameId) ?? frameRef.position;
       const runningTurn = frame.turns.find((turn) => turn.status === 'running' || turn.status === 'pending');
+      // A branch child draws only its own new turns; the prefix it inherits
+      // from the source stays in the source frame (#36).
+      const ownTurns = this.ownTurnsOf(frame);
       const composer = !frame.collapsed && this.hasComposer(frame);
       const height = frame.collapsed
         ? FRAME_HEADER_HEIGHT
@@ -558,8 +576,9 @@ export class SessionCanvas {
           canSwitchPermission: this.canSwitchPermission(frame),
           configError: this.configErrors.get(frame.sessionId),
           collapsed: frame.collapsed,
-          turnCount: frame.turns.length,
-          summary: sessionSummary(frame),
+          turnCount: ownTurns.length,
+          summary: sessionSummary({ ...frame, turns: ownTurns }),
+          inheritedLock: frameRef.branchSource !== undefined,
           canConfigure: this.canConfigure(frame.sessionId),
           sending: this.sending.has(frame.sessionId),
           sendError: this.sendErrors.get(frame.sessionId),
@@ -626,7 +645,9 @@ export class SessionCanvas {
                 compactedBefore: compactions.some((compaction) => compaction.betweenTurns),
               };
             })(),
+            canBranch: this.canBranchTurn(frame, entry.turn),
             onOpenDetail: this.onOpenDetail,
+            onBranch: this.onBranch,
           },
           selected: this.selected.has(entry.ref.nodeId),
           draggable: true,
@@ -919,6 +940,137 @@ export class SessionCanvas {
       await this.refresh(sessionId);
     }
     return { sessionId: outcome.result.sessionId, warning: outcome.result.warning };
+  }
+
+  // ---- branch (#36) -------------------------------------------------------
+
+  /** A completed turn in an owned, linked canvas can be branched. An unlinked
+   *  source still offers the action: the dialog asks for the explicit seed
+   *  choice instead of the canvas deciding for the person. */
+  canBranchTurn(frame: FrameProjection, turn: TurnProjection): boolean {
+    return Boolean(
+      this.provider
+      && typeof this.provider.fork === 'function'
+      && this.writable
+      && frame.lease === 'owned'
+      && frame.capabilities.forkAnchors === true
+      && !LIFECYCLE_STATUS.has(frame.status)
+      // The host fixes "no in-flight turn" as a fork precondition (#23 §12);
+      // offering the action while a later turn runs would only dead-end.
+      && !frame.turns.some((candidate) => candidate.status === 'running' || candidate.status === 'pending')
+      && turn.status === 'completed',
+    );
+  }
+
+  /** Branch from one turn: the host forks DSH and then the provider, and the
+   *  child frame appears beside the source turn. The child draws only its own
+   *  turns; the inherited prefix stays where it is. One solid line is drawn
+   *  from the source turn to the child's first own turn once that turn exists
+   *  (#36). */
+  async branch(
+    sessionId: string,
+    turnId: string,
+    options: { seed?: 'dsh-context'; position?: CanvasPosition } = {},
+  ): Promise<ForkResult> {
+    const provider = this.provider;
+    if (!provider || typeof provider.fork !== 'function') {
+      throw new SessionError('unsupported', 'this provider cannot branch');
+    }
+    if (!this.writable) {
+      throw new SessionError('invalid-state', 'the canvas is read-only', { reason: 'unregistered' });
+    }
+    const frame = this.projection.frame(sessionId);
+    const frameRef = this.doc.frames.find((candidate) => candidate.sessionId === sessionId);
+    const turn = frame?.turns.find((candidate) => candidate.turnId === turnId);
+    if (!frame || !frameRef || !turn) {
+      throw new SessionError('not-found', `no such turn: ${sessionId}/${turnId}`, { sessionId, turnId });
+    }
+    if (turn.status !== 'completed') {
+      throw new SessionError('invalid-state', `turn ${turnId} is not completed`, { sessionId, turnId });
+    }
+    if (frame.lease !== 'owned') {
+      throw new SessionError('lease-conflict', `session ${sessionId} is ${frame.lease}`, {
+        sessionId,
+        lease: frame.lease,
+      });
+    }
+    // The client gate mirrors the host's: no provider link means refusal,
+    // unless the person explicitly chose the DSH-side seed.
+    if (frame.link !== 'linked' && options.seed !== 'dsh-context') {
+      throw new SessionError('unlinked-session', `session ${sessionId} has no provider link`, {
+        sessionId,
+        link: frame.link,
+      });
+    }
+
+    const sourceNodeId = this.doc.turns.find(
+      (ref) => ref.sessionId === sessionId && ref.turnId === turnId,
+    )?.nodeId ?? `session-turn:${sessionId}:${turnId}`;
+    const branchSource: CanvasBranchSource = { sessionId, turnId, turnNodeId: sourceNodeId };
+    const result = await provider.fork(
+      sessionId,
+      { kind: 'keep', turnId },
+      { seed: options.seed, canvasId: this.canvasId },
+    );
+    this.doc = addFrame(this.doc, {
+      frameId: frameNodeId(result.sessionId),
+      sessionId: result.sessionId,
+      position: options.position ?? this.branchPlacement(sourceNodeId),
+      branchSource,
+      // The child's log starts with the same turns as the source through the
+      // cut. Those are inherited, not redrawn.
+      inheritedThroughIndex: turn.index,
+    });
+    this.saveSoon();
+    this.notify();
+    await this.refresh(result.sessionId);
+    return result;
+  }
+
+  /** Place a child frame to the right of the source turn it hangs from. */
+  private branchPlacement(sourceNodeId: string): CanvasPosition {
+    const source = this.doc.turns.find((turn) => turn.nodeId === sourceNodeId)
+      ?? this.doc.pendingTurns.find((turn) => turn.nodeId === sourceNodeId);
+    if (!source?.position) return this.placement();
+    return { x: source.position.x + SESSION_TURN_WIDTH + SESSION_TURN_GAP * 4, y: source.position.y };
+  }
+
+  /** Turns at or below a child's inherited index belong to the source prefix
+   *  and are never drawn in the child frame. */
+  private ownTurnsOf(frame: FrameProjection): TurnProjection[] {
+    const inherited = this.inheritedIndex(frame.sessionId);
+    return inherited === undefined ? frame.turns : frame.turns.filter((turn) => turn.index > inherited);
+  }
+
+  private inheritedIndex(sessionId: string): number | undefined {
+    return this.doc.frames.find((frame) => frame.sessionId === sessionId)?.inheritedThroughIndex;
+  }
+
+  private isInheritedTurn(sessionId: string, index: number): boolean {
+    const inherited = this.inheritedIndex(sessionId);
+    return inherited !== undefined && index <= inherited;
+  }
+
+  /** Draw the branch's one solid line, once the child has a bound own turn.
+   *  A pending node is not a turn yet, and a continuation never targets one;
+   *  the line appears with the first turn the host names. */
+  private ensureBranchEdge(sessionId: string): void {
+    const branch = this.doc.frames.find((frame) => frame.sessionId === sessionId)?.branchSource;
+    if (!branch) return;
+    const own = this.doc.turns
+      .filter((ref) => ref.sessionId === sessionId && !this.isInheritedTurn(sessionId, ref.index))
+      .sort((left, right) => left.index - right.index)[0];
+    if (!own) return;
+    const source = this.resolveEndpoint(branch.turnNodeId);
+    const target = this.resolveEndpoint(own.nodeId);
+    if (source?.kind !== 'session-turn' || source.pending) return;
+    if (target?.kind !== 'session-turn' || target.pending) return;
+    if (this.doc.edges.some((edge) => (
+      edge.kind === 'continuation' && edge.source === branch.turnNodeId && edge.target === own.nodeId
+    ))) {
+      return;
+    }
+    this.connectNodes(branch.turnNodeId, own.nodeId, { stroke: 'solid' });
   }
 
   setCollapsed(sessionId: string, collapsed: boolean): void {
@@ -1677,10 +1829,13 @@ export class SessionCanvas {
   }
 
   private nextTurnIndex(sessionId: string): number {
+    // A branch child's first own turn follows the inherited prefix, so the
+    // baseline is the inherited index rather than one (#36).
+    const baseline = this.inheritedIndex(sessionId) ?? 0;
     return this.doc.turns
       .concat(this.doc.pendingTurns)
       .filter((turn) => turn.sessionId === sessionId)
-      .reduce((max, turn) => Math.max(max, turn.index), 0) + 1;
+      .reduce((max, turn) => Math.max(max, turn.index), baseline) + 1;
   }
 
   /** Unbind a session frame: remove the frame, its turn refs and its pending
@@ -1946,6 +2101,9 @@ export class SessionCanvas {
       this.doc.turns.filter((turn) => turn.sessionId === sessionId).map((turn) => turn.turnId),
     );
     for (const turn of frame.turns) {
+      // The inherited prefix is part of the source frame's history, not this
+      // child's: it never becomes a node here (#36).
+      if (this.isInheritedTurn(sessionId, turn.index)) continue;
       // A pending node is already a document ref; it moves from
       // `pendingTurns` to `turns` only when the host names its turn.
       if (existing.has(turn.turnId) || isPendingTurn(turn.turnId)) continue;
@@ -1969,6 +2127,7 @@ export class SessionCanvas {
         position,
       });
     }
+    this.ensureBranchEdge(sessionId);
   }
 
   /** Rebuild the projection's pending turns from the document after a load.

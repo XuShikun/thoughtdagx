@@ -1,4 +1,4 @@
-import { Circle, CircleCheck, CircleX, Info, Loader2, Minimize2, Wrench } from 'lucide-react';
+import { Circle, CircleCheck, CircleX, GitBranch, Info, Loader2, Minimize2, Wrench } from 'lucide-react';
 import { Handle, Position, type NodeProps } from '@xyflow/react';
 import type { ThoughtNode as ThoughtNodeType } from '../types';
 import type { SessionTurnData } from '../lib/unified/session-canvas';
@@ -65,6 +65,21 @@ export default function SessionTurnNode({ data, selected }: NodeProps<ThoughtNod
           <span className="text-2xs text-ink-faint flex items-center gap-1">
             <Wrench size={11} strokeWidth={1.75} /> {value.tools.length}
           </span>
+        )}
+        {value.canBranch && (
+          <button
+            type="button"
+            className="nodrag text-ink-faint hover:text-accent w-5 h-5 rounded flex items-center justify-center hover:bg-wash transition-colors"
+            title={t('session.branch.action')}
+            aria-label={t('session.branch.action')}
+            data-session-branch
+            onClick={(event) => {
+              event.stopPropagation();
+              value.onBranch?.(value.sessionId, value.turnId);
+            }}
+          >
+            <GitBranch size={12} strokeWidth={1.75} />
+          </button>
         )}
         <button
           type="button"

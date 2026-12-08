@@ -17,6 +17,7 @@ export interface UseSessionCanvasOptions {
   onConfigure?: (sessionId: string) => void;
   onFreezeSources?: (nodeIds: string[], at: string) => void;
   onOpenDetail?: (sessionId: string, turnId: string) => void;
+  onBranch?: (sessionId: string, turnId: string) => void;
   /** Resolve a project canvas node's kind, so a drag can tell a material from
    *  a thought node. Session ids are recognised by prefix. */
   nodeKind?: (nodeId: string) => CanvasNodeKind | 'frame' | undefined;
@@ -39,6 +40,7 @@ export function useSessionCanvas({
   onConfigure,
   onFreezeSources,
   onOpenDetail,
+  onBranch,
   nodeKind,
   resolveCanvasSource,
 }: UseSessionCanvasOptions): SessionCanvasHandle {
@@ -71,11 +73,12 @@ export function useSessionCanvas({
       onConfigure,
       onFreezeSources,
       onOpenDetail,
+      onBranch,
       nodeKind,
       resolveCanvasSource,
     });
   }, [
-    canvas, placement, onToggleCollapse, onConfigure, onFreezeSources, onOpenDetail,
+    canvas, placement, onToggleCollapse, onConfigure, onFreezeSources, onOpenDetail, onBranch,
     nodeKind, resolveCanvasSource,
   ]);
 

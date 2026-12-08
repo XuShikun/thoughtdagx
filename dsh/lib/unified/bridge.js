@@ -198,9 +198,16 @@ export function createCanvasBridge({
     async fork(input) {
       const sessionId = requireSessionId(input)
       const driver = driverFor(sessionId, input)
-      const child = await callDriver('fork', driver, 'fork', sessionId, input.cut)
-      const provider = sessionProviders.get(sessionId) ?? input.provider ?? null
-      await remember(child.sessionId, provider, null)
+      // The seed choice travels with the request; without it the driver
+      // refuses an unlinked source (#36).
+      const child = await callDriver('fork', driver, 'fork', sessionId, input.cut, { seed: input.seed })
+      const provider = sessionProviders.get(sessionId)
+        ?? input.provider
+        ?? registry?.get?.(sessionId)?.provider
+        ?? null
+      // The child appears in the caller's canvas. Its lineage was written by
+      // the driver; `remember` only adds the frame's home.
+      await remember(child.sessionId, provider, input.canvasId ?? null, sessionFacts(child))
       return child
     },
 

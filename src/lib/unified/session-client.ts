@@ -12,6 +12,8 @@ import type {
   BlankReconfigureResult,
   Capability,
   ClientEvent,
+  ForkInput,
+  ForkResult,
   ImportSessionInput,
   Lease,
   NewSessionInput,
@@ -35,7 +37,7 @@ export interface CanvasSessionClient {
   events(sessionId: string, since?: number): AsyncIterable<ClientEvent>;
   send(sessionId: string, input: TurnInput): Promise<{ turnId: string }>;
   cancelTurn(sessionId: string, turnId: string): Promise<void>;
-  fork(sessionId: string, cut: TurnCut): Promise<{ sessionId: string }>;
+  fork(sessionId: string, cut: TurnCut, input?: ForkInput): Promise<ForkResult>;
   previewRewind(sessionId: string, turnId: string): Promise<RewindPreview>;
   applyRewind(sessionId: string, turnId: string): Promise<RewindResult>;
   reconfigureBlankSession(sessionId: string, input: BlankReconfigureInput): Promise<BlankReconfigureResult>;
@@ -78,16 +80,18 @@ export function createCanvasSessionClient(provider: SessionProvider): CanvasSess
       return provider.send(sessionId, input);
     },
 
-    async fork(sessionId, cut) {
+    async fork(sessionId, cut, input = {}) {
       const snapshot = await provider.read(sessionId);
-      if (snapshot.link !== 'linked') {
+      // An unlinked source has nothing safe to fork; the default is refusal.
+      // Only the caller's explicit seed choice uses DSH-side context (#36).
+      if (snapshot.link !== 'linked' && input.seed !== 'dsh-context') {
         throw new SessionError('unlinked-session', `session ${sessionId} has no provider link; fork is unavailable`, {
           sessionId,
           link: snapshot.link,
         });
       }
       requireCapability(sessionId, 'forkAnchors', 'fork');
-      return provider.fork(sessionId, cut);
+      return provider.fork(sessionId, cut, input);
     },
 
     previewRewind(sessionId, turnId) {

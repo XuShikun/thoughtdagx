@@ -11,6 +11,8 @@ import {
   type BlankReconfigureInput,
   type BlankReconfigureResult,
   type ClientEvent,
+  type ForkInput,
+  type ForkResult,
   type ImportSessionInput,
   type Lease,
   type ModelOption,
@@ -47,6 +49,9 @@ interface Envelope<T> {
 const STATIC_CAPABILITIES: SessionCapabilities = {
   blankReconfigure: true,
   blankDiscard: true,
+  // The host forks at a turn boundary (#36); the per-session snapshot carries
+  // the authoritative declaration, this is the driver-level surface.
+  forkAnchors: true,
 };
 
 function encode(value: string): string {
@@ -101,8 +106,10 @@ export function createHttpCanvasProvider(base: string): HttpCanvasProvider {
       request<{ turnId: string }>('POST', `/sessions/${encode(sessionId)}/send`, input),
     cancelTurn: (sessionId: string, turnId: string) =>
       request<void>('POST', `/sessions/${encode(sessionId)}/turns/${encode(turnId)}/cancel`),
-    fork: (sessionId: string, cut: TurnCut) =>
-      request<{ sessionId: string }>('POST', `/sessions/${encode(sessionId)}/fork`, { cut }),
+    fork: (sessionId: string, cut: TurnCut, input?: ForkInput) =>
+      // The cut, the optional explicit seed and the child's canvas travel in
+      // one body; the host binds the child's home from `canvasId` (#36).
+      request<ForkResult>('POST', `/sessions/${encode(sessionId)}/fork`, { cut, ...(input ?? {}) }),
     previewRewind: (sessionId: string, turnId: string) =>
       request<RewindPreview>('POST', `/sessions/${encode(sessionId)}/rewind/preview`, { turnId }),
     applyRewind: (sessionId: string, turnId: string) =>

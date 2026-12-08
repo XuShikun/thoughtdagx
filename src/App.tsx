@@ -68,6 +68,7 @@ import { confirmDialog, toast, useUiStore } from './lib/ui-store';
 import ConfirmDialog from './components/ui/ConfirmDialog';
 import Toaster from './components/ui/Toaster';
 import NewSessionDialog, { type EditableBlankSession } from './components/NewSessionDialog';
+import BranchDialog, { type BranchTarget } from './components/BranchDialog';
 import GlobalTooltip from './components/ui/GlobalTooltip';
 import RoleManagerModal from './components/ui/RoleManagerModal';
 import MemoryManagerModal from './components/ui/MemoryManagerModal';
@@ -322,6 +323,8 @@ function Canvas() {
   // Read-only turn detail (#45). It follows the live projection by id; when
   // the turn leaves the projection the panel closes instead of going stale.
   const [sessionDetail, setSessionDetail] = useState<{ sessionId: string; turnId: string } | null>(null);
+  // Branch dialog (#36): the source turn and the facts the dialog states.
+  const [branchTarget, setBranchTarget] = useState<BranchTarget | null>(null);
   const [legacyStorageKeys, setLegacyStorageKeys] = useState<string[]>([]);
   const sessionNodesRef = useRef<SessionFlowNode[]>([]);
   const sessionCanvasRef = useRef<SessionCanvas | null>(null);
@@ -361,6 +364,26 @@ function Canvas() {
   }, []);
   const openSessionDetail = useCallback((sessionId: string, turnId: string) => {
     setSessionDetail({ sessionId, turnId });
+  }, []);
+  // Open the branch dialog for one completed turn. The current projection is
+  // the source of the index, provider, cwd and link; `isHead` is false when
+  // later turns exist, which is the working-tree caveat (#36).
+  const openSessionBranch = useCallback((sessionId: string, turnId: string) => {
+    const frame = sessionCanvasRef.current?.frameOf(sessionId);
+    if (!frame) return;
+    const turn = frame.turns.find((candidate) => candidate.turnId === turnId);
+    if (!turn) return;
+    const head = frame.turns.reduce((max, candidate) => Math.max(max, candidate.index), 0);
+    setBranchTarget({
+      sessionId,
+      turnId,
+      turnIndex: turn.index,
+      provider: frame.provider,
+      cwd: frame.cwd,
+      title: frame.title,
+      link: frame.link,
+      isHead: turn.index === head,
+    });
   }, []);
   // Edge validation needs to tell a material from a thought node; session
   // ids are recognised by prefix and never reach the project store.
@@ -429,6 +452,7 @@ function Canvas() {
     onConfigure: configureSession,
     onFreezeSources: freezeSessionSources,
     onOpenDetail: openSessionDetail,
+    onBranch: openSessionBranch,
     nodeKind: sessionNodeKind,
     resolveCanvasSource,
   });
@@ -2485,6 +2509,16 @@ function Canvas() {
           const canvas = sessionCanvasRef.current;
           if (!canvas) return Promise.reject(new Error('no session canvas'));
           return canvas.reconfigure(sessionId, draft);
+        }}
+      />
+
+      <BranchDialog
+        target={branchTarget}
+        onClose={() => setBranchTarget(null)}
+        onConfirm={(target, options) => {
+          const canvas = sessionCanvasRef.current;
+          if (!canvas) return Promise.reject(new Error('no session canvas'));
+          return canvas.branch(target.sessionId, target.turnId, options);
         }}
       />
     </div>

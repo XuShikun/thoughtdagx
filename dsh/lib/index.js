@@ -81,6 +81,8 @@ import { createDshBlankHost } from './unified/dsh-blank-host.js'
 import { createDshProjectionHost } from './unified/dsh-projection-host.js'
 import { createDshRuntimeFactory } from './unified/dsh-turn-host.js'
 import { createProjectionDriver } from './unified/projection-driver.js'
+import { createForkDriver } from './unified/fork-driver.js'
+import { turnBoundariesOf } from './unified/session-projection.js'
 import { createRuntimeManager, DEFAULT_CAPACITY, DEFAULT_IDLE_MS } from './unified/runtime-manager.js'
 import { createTurnDriver } from './unified/turn-driver.js'
 import { createStorageRegistry } from './unified/session-registry.js'
@@ -390,23 +392,10 @@ async function sessionTitleFromHead(logPath) {
 /** The live session for an id, across the store's method spellings. */
 const liveSession = (ctx, id) => (typeof ctx.sessions.get === 'function' ? ctx.sessions.get(id) : ctx.sessions.sessionOf?.(id)) ?? undefined
 
-/** Turn boundaries of an event list: where each turn starts and ends (seq),
- *  and the id of the message a person actually sent in it. A fork can only
- *  cut at an endSeq (DSH rejects a boundary inside an open turn). */
-function turnsOf(events) {
-  const turns = new Map()
-  for (const e of events) {
-    if (!e || typeof e.type !== 'string') continue
-    const n = e.data?.turn
-    if (e.type === 'turn/start' && typeof n === 'number') turns.set(n, { turn: n, startSeq: e.seq, endSeq: null, userMessageId: null })
-    else if (e.type === 'turn/end' && typeof n === 'number' && turns.has(n)) turns.get(n).endSeq = e.seq
-    else if (e.type === 'user/message' && (e.data?.source?.kind ?? 'user') === 'user') {
-      const openTurn = [...turns.values()].reverse().find(t => t.endSeq === null)
-      if (openTurn && openTurn.userMessageId === null) openTurn.userMessageId = e.data?.id ?? null
-    }
-  }
-  return [...turns.values()]
-}
+/** Turn boundaries of an event list. A fork can only cut at an endSeq (DSH
+ *  rejects a boundary inside an open turn); `turnBoundariesOf` is shared with
+ *  the branch orchestration so the cut rule has one owner. */
+const turnsOf = turnBoundariesOf
 
 /** Events of a session by id: the live store first, else the durable log. */
 async function eventsOfSession(ctx, id) {
@@ -1473,6 +1462,19 @@ export async function apply(ctx, config) {
     serialize: claudeQueue,
     leaseOf: (sessionId) => registry?.get?.(sessionId)?.lease ?? null,
   })
+  // The fork half (#36): a branch keeps turn N, forks DSH first and the
+  // provider second, and records the sibling relation in the host registry.
+  // `eventsOf` is the same durable-log reader the other halves share; the DSH
+  // adapter supplies the fork and archival. Divergence has one owner (#42):
+  // the predicate is injected when that ticket lands, never guessed here.
+  const claudeFork = createForkDriver({
+    host: { ...dshBlankHost, eventsOf: (sessionId) => eventsOfSession(ctx, sessionId) },
+    provider: 'claude',
+    registry,
+    serialize: claudeQueue,
+    leaseOf: (sessionId) => registry?.get?.(sessionId)?.lease ?? null,
+    linkOf: (sessionId) => registry?.get?.(sessionId)?.link ?? null,
+  })
   // The read half (#29): the durable log projected into turn snapshots, plus
   // live harness rows. One driver per provider is the merge of all halves;
   // the blank methods stay authoritative for writes and capabilities, and the
@@ -1486,11 +1488,21 @@ export async function apply(ctx, config) {
     }),
     provider: 'claude',
     // The DSH log carries assistant usage and the full compaction lifecycle,
-    // so the read half declares both (#45).
-    capabilities: { ...claudeBlankDriver.capabilities(), turnUsage: true, compaction: true },
+    // so the read half declares both (#45). Fork anchors are also a fact of
+    // that log (#36): without declaring them here the snapshot would hide the
+    // branch action even though the merged driver can fork.
+    capabilities: {
+      ...claudeBlankDriver.capabilities(),
+      turnUsage: true,
+      compaction: true,
+      ...claudeFork.capabilities(),
+    },
     stateOf: (sessionId) => registry?.stateOf?.(sessionId) ?? null,
     registryStatus: () => registry?.status ?? 'ok',
     leaseOf: (sessionId) => registry?.get?.(sessionId)?.lease ?? null,
+    // The link is a registry fact (ADR 0002/0005). Defaulting it to `linked`
+    // would let an unlinked child look forkable on the canvas (#36).
+    linkOf: (sessionId) => registry?.get?.(sessionId)?.link ?? null,
     runtimeOf: (sessionId) => claudeRuntimes.stateOf(sessionId),
   })
   const drivers = config?.sessionDrivers ?? {
@@ -1498,12 +1510,14 @@ export async function apply(ctx, config) {
       ...claudeProjection,
       ...claudeBlankDriver,
       ...claudeTurns,
-      // The merge of the three halves: the read half's usage/compaction facts
-      // plus the blank half's switches (the later spread would otherwise drop
-      // the read half's declarations).
+      ...claudeFork,
+      // The merge of the halves: the read half's usage/compaction facts plus
+      // the blank and fork halves' switches (the later spread would otherwise
+      // drop the read half's declarations).
       capabilities: () => ({
         ...claudeProjection.capabilities(),
         ...claudeBlankDriver.capabilities(),
+        ...claudeFork.capabilities(),
       }),
     },
   }

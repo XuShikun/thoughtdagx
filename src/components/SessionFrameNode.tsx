@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ChevronDown, ChevronLeft, ChevronRight, FilePlus2, Gauge, Minimize2, Send, Settings2, SlidersHorizontal, Square, Terminal, Unplug, X } from 'lucide-react';
+import { ChevronDown, ChevronLeft, ChevronRight, FilePlus2, Gauge, Lock, Minimize2, Send, Settings2, SlidersHorizontal, Square, Terminal, Unplug, X } from 'lucide-react';
 import type { NodeProps } from '@xyflow/react';
 import type { ThoughtNode as ThoughtNodeType } from '../types';
 import type { SendDisabledReason, SessionFrameData, SessionStagedChip } from '../lib/unified/session-canvas';
@@ -198,6 +198,16 @@ export default function SessionFrameNode({ data, selected }: NodeProps<ThoughtNo
         {value.cwd && (
           <span className="text-2xs text-ink-muted font-mono truncate max-w-[120px]" title={value.cwd}>
             {baseName(value.cwd)}
+          </span>
+        )}
+        {value.inheritedLock && (
+          <span
+            className="text-2xs px-1.5 py-0.5 rounded border border-line bg-wash text-ink-muted shrink-0 flex items-center gap-1"
+            title={t('session.branch.inheritedLock')}
+            data-session-inherited-lock
+          >
+            <Lock size={10} strokeWidth={2} />
+            {t('session.branch.inheritedLock')}
           </span>
         )}
         <span className={`text-2xs px-1.5 py-0.5 rounded border shrink-0 ${status.tone}`}>

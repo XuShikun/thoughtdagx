@@ -23,6 +23,27 @@ export function turnIdOf(index) {
   return `turn-${index}`
 }
 
+/** Turn boundaries of a durable log: where each turn starts and ends (seq),
+ *  and the id of the user message. A fork may only cut at an endSeq (DSH
+ *  rejects a boundary inside an open turn), and the retained turn's last
+ *  chain entry — its `turn/end` — is the cut a branch keeps. */
+export function turnBoundariesOf(events) {
+  const turns = new Map()
+  for (const event of events ?? []) {
+    if (!event || typeof event.type !== 'string') continue
+    const n = event.data?.turn
+    if (event.type === 'turn/start' && typeof n === 'number') {
+      turns.set(n, { turn: n, startSeq: event.seq, endSeq: null, userMessageId: null })
+    } else if (event.type === 'turn/end' && typeof n === 'number' && turns.has(n)) {
+      turns.get(n).endSeq = event.seq
+    } else if (event.type === 'user/message' && (event.data?.source?.kind ?? 'user') === 'user') {
+      const openTurn = [...turns.values()].reverse().find((turn) => turn.endSeq === null)
+      if (openTurn && openTurn.userMessageId === null) openTurn.userMessageId = event.data?.id ?? null
+    }
+  }
+  return [...turns.values()]
+}
+
 const REASON_STATUS = Object.freeze({
   completed: 'completed',
   failed: 'failed',

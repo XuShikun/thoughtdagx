@@ -22,11 +22,26 @@ export interface CanvasPosition {
   y: number;
 }
 
+/** The turn a branch child hangs from (#36). The node id is the source turn's
+ *  canvas node, not its host turn id: the source turn may have been sent from
+ *  the composer and keep its pending-derived node id. Storing the node id makes
+ *  the solid line survive a reload without re-deriving the mapping. */
+export interface CanvasBranchSource {
+  sessionId: string;
+  turnId: string;
+  turnNodeId: string;
+}
+
 export interface CanvasFrameRef {
   frameId: string;
   sessionId: string;
   position: CanvasPosition;
   collapsed: boolean;
+  /** Present when this frame is a branch child: where its solid line starts. */
+  branchSource?: CanvasBranchSource;
+  /** Turns at or below this index are inherited from the source and are not
+   *  drawn: the child frame shows only its own new turns (#36). */
+  inheritedThroughIndex?: number;
 }
 
 /** The three strokes are the whole cross-context grammar: solid is the same
@@ -152,6 +167,8 @@ export interface CanvasFrameInput {
   sessionId: string;
   position: CanvasPosition;
   collapsed?: boolean;
+  branchSource?: CanvasBranchSource;
+  inheritedThroughIndex?: number;
 }
 
 export interface CanvasTurnRefInput {
@@ -256,12 +273,33 @@ function parseFrameRef(raw: unknown): CanvasFrameRef | null {
   if (typeof value.frameId !== 'string' || typeof value.sessionId !== 'string') return null;
   const position = parsePosition(value.position);
   if (!position) return null;
-  return {
+  const ref: CanvasFrameRef = {
     frameId: value.frameId,
     sessionId: value.sessionId,
     position,
     collapsed: value.collapsed === true,
   };
+  const branchSource = parseBranchSource(value.branchSource);
+  if (branchSource) ref.branchSource = branchSource;
+  if (typeof value.inheritedThroughIndex === 'number' && Number.isInteger(value.inheritedThroughIndex)) {
+    ref.inheritedThroughIndex = value.inheritedThroughIndex;
+  }
+  return ref;
+}
+
+/** Rebuild a branch source from its allowed keys only: a frame is display
+ *  state, and a stray provider anchor must not survive a round trip. */
+function parseBranchSource(raw: unknown): CanvasBranchSource | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const value = raw as Record<string, unknown>;
+  if (
+    typeof value.sessionId !== 'string'
+    || typeof value.turnId !== 'string'
+    || typeof value.turnNodeId !== 'string'
+  ) {
+    return undefined;
+  }
+  return { sessionId: value.sessionId, turnId: value.turnId, turnNodeId: value.turnNodeId };
 }
 
 function parseTurnRef(raw: unknown): CanvasTurnRef | null {
@@ -425,18 +463,27 @@ export function addFrame(doc: CanvasDocument, input: CanvasFrameInput): CanvasDo
   const index = frames.findIndex((frame) => frame.sessionId === input.sessionId);
   const position = { x: input.position.x, y: input.position.y };
   if (index === -1) {
-    frames.push({
+    const ref: CanvasFrameRef = {
       frameId: input.frameId,
       sessionId: input.sessionId,
       position,
       collapsed: input.collapsed === true,
-    });
+    };
+    if (input.branchSource) ref.branchSource = input.branchSource;
+    if (input.inheritedThroughIndex !== undefined) ref.inheritedThroughIndex = input.inheritedThroughIndex;
+    frames.push(ref);
   } else {
+    // A branch fact is set at attach and never rewritten by a later move.
     frames[index] = {
+      ...frames[index],
       frameId: frames[index].frameId,
       sessionId: input.sessionId,
       position,
       collapsed: input.collapsed ?? frames[index].collapsed,
+      ...(input.branchSource ? { branchSource: input.branchSource } : {}),
+      ...(input.inheritedThroughIndex !== undefined
+        ? { inheritedThroughIndex: input.inheritedThroughIndex }
+        : {}),
     };
   }
   return { ...doc, frames };
