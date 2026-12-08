@@ -1578,7 +1578,7 @@ export const en = {
   'session.home.make': 'Make home',
   'session.home.makeHint': 'Move this session’s home to this canvas; the old home becomes a link',
   'session.home.failed': 'Make home failed',
-  'session.home.missing': 'The home canvas is not open in this browser — open it from the sidebar',
+  'session.home.missing': 'The home canvas is not in this browser — use "Make home" on this canvas to take the session',
   'session.home.disabled.read-only': 'This canvas or another tab is read-only',
   'session.home.disabled.lease-conflict': 'Another window holds this session',
   'session.home.disabled.running': 'Wait for the running turn to finish',

@@ -1575,7 +1575,7 @@ export const zh: Record<keyof typeof en, string> = {
   'session.home.make': '设为归属',
   'session.home.makeHint': '把该会话的归属迁到这张画布，原归属画布将降为只读链接',
   'session.home.failed': '设置归属失败',
-  'session.home.missing': '当前浏览器没有打开归属画布——请从侧边栏打开',
+  'session.home.missing': '归属画布不在当前浏览器——可在本画布「设为归属画布」接管该会话',
   'session.home.disabled.read-only': '这张画布或另一个标签页处于只读状态',
   'session.home.disabled.lease-conflict': '另一个窗口正在占用该会话',
   'session.home.disabled.running': '请等待运行中的轮次结束',
