@@ -62,6 +62,22 @@ console.log('A durable DSH log projects ordered turn snapshots');
   const { snapshot, cursor } = projectDshEvents(events, { sessionId: 's1' });
   ok('one log becomes one session snapshot', snapshot.sessionId === 's1' && snapshot.provider === 'claude', JSON.stringify(snapshot));
   ok('the header carries the cwd and the session title', snapshot.cwd === '/work' && snapshot.title === 'Why?', JSON.stringify([snapshot.cwd, snapshot.title]));
+  const switchable = projectDshEvents(events, {
+    sessionId: 's1',
+    model: 'claude/opus',
+    permissionMode: 'allow',
+  }).snapshot;
+  ok(
+    'the snapshot carries the current model and permission mode',
+    switchable.model === 'claude/opus' && switchable.permissionMode === 'allow',
+    JSON.stringify({ model: switchable.model, permissionMode: switchable.permissionMode }),
+  );
+  const unset = projectDshEvents(events, { sessionId: 's1' }).snapshot;
+  ok(
+    'an unreported model or permission stays absent, not invented',
+    unset.model === undefined && unset.permissionMode === undefined,
+    JSON.stringify({ model: unset.model, permissionMode: unset.permissionMode }),
+  );
   ok('turns are ordered by DSH turn number', same(snapshot.turns.map((t) => t.turnId), ['turn-1', 'turn-2']), JSON.stringify(snapshot.turns.map((t) => t.turnId)));
   const first = snapshot.turns[0];
   ok('the injected user message is not the question', first.question === 'Why?', JSON.stringify(first.question));

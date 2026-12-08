@@ -58,6 +58,10 @@ export interface FrameProjection {
   provider: string;
   title?: string;
   cwd?: string;
+  /** Current `provider/model` route and canvas permission mode (#31). Both
+   *  stay switchable after the first turn; provider/cwd stay locked. */
+  model?: string;
+  permissionMode?: SessionSnapshot['permissionMode'];
   status: SessionSnapshot['status'];
   /** Host runtime lifecycle; absent means no runtime has been started. */
   runtime?: RuntimeState;
@@ -120,6 +124,8 @@ export class SessionProjection {
       provider: snapshot.provider,
       title: snapshot.title,
       cwd: snapshot.cwd,
+      model: snapshot.model,
+      permissionMode: snapshot.permissionMode,
       status: snapshot.status,
       runtime: snapshot.runtime,
       lease: snapshot.lease,
@@ -134,6 +140,9 @@ export class SessionProjection {
     frame.provider = snapshot.provider || frame.provider;
     frame.title = snapshot.title ?? frame.title;
     frame.cwd = snapshot.cwd ?? frame.cwd;
+    // A switch is a durable fact: absent means the host did not report one.
+    frame.model = snapshot.model;
+    frame.permissionMode = snapshot.permissionMode;
     frame.lease = snapshot.lease;
     frame.link = snapshot.link;
     frame.capabilities = snapshot.capabilities ?? frame.capabilities;

@@ -700,6 +700,121 @@ try {
       calls.release.length === 2 && calls.release.every((sessionId) => sessionId === 's1'),
       JSON.stringify(calls.release));
   }
+
+  console.log('\nModel and permission stay switchable after the first turn (#31)');
+  {
+    const storage = memoryStorage();
+    await storage.set(canvasDocumentKey('canvas-config'), {
+      schemaVersion: 1, canvasId: 'canvas-config',
+      frames: [{ frameId: 'frame-config', sessionId: 's1', position: { x: 0, y: 0 }, collapsed: false }],
+      turns: [],
+    });
+    let model = 'claude/sonnet';
+    let permissionMode = 'ask';
+    const calls = { models: [], set: [], permission: [] };
+    const provider = {
+      provider: 'claude',
+      capabilities: () => ({ modelSwitch: true, permissionSwitch: true }),
+      async read(sessionId) {
+        return {
+          sessionId, provider: 'claude', cwd: '/work', title: 'Config',
+          model, permissionMode, lease: 'owned', link: 'linked', status: 'idle',
+          cursor: 1, capabilities: { modelSwitch: true, permissionSwitch: true }, turns: [],
+        };
+      },
+      async *events() {},
+      async listModels(route) {
+        calls.models.push(route);
+        return [{ id: 'sonnet', name: 'Sonnet' }, { id: 'opus', name: 'Opus' }];
+      },
+      async setModel(sessionId, next) { calls.set.push([sessionId, next]); model = next; },
+      async setPermissionMode(sessionId, next) {
+        calls.permission.push([sessionId, next]);
+        permissionMode = next;
+      },
+    };
+    const canvas = new SessionCanvas({ provider, storage, canvasId: 'canvas-config' });
+    const frameNode = () => canvas.nodes().find((node) => node.data.stepKind === 'session-frame');
+    await canvas.load();
+    ok('the frame carries the current model and permission mode',
+      frameNode().data.model === 'claude/sonnet' && frameNode().data.permissionMode === 'ask',
+      JSON.stringify({ model: frameNode().data.model, permissionMode: frameNode().data.permissionMode }));
+    ok('the canvas lists only the frame provider\'s model group',
+      same(frameNode().data.models.map((option) => option.id), ['sonnet', 'opus'])
+      && calls.models.length > 0 && calls.models.every((provider) => provider === 'claude'),
+      JSON.stringify({ models: frameNode().data.models, calls: calls.models }));
+    ok('both switches are offered when the provider declares and implements them',
+      frameNode().data.canSwitchModel === true && frameNode().data.canSwitchPermission === true,
+      JSON.stringify(frameNode().data));
+
+    await canvas.setModel('s1', 'opus');
+    ok('a model switch uses the optional method as a provider/model route and refreshes the frame',
+      calls.set[0]?.join() === 's1,claude/opus' && frameNode().data.model === 'claude/opus',
+      JSON.stringify({ calls: calls.set, model: frameNode().data.model }));
+    await canvas.setPermissionMode('s1', 'allow');
+    ok('a permission switch uses the optional method and refreshes the frame',
+      calls.permission[0]?.join() === 's1,allow' && frameNode().data.permissionMode === 'allow',
+      JSON.stringify({ calls: calls.permission, mode: frameNode().data.permissionMode }));
+    canvas.dispose();
+
+    const plainStorage = memoryStorage();
+    await plainStorage.set(canvasDocumentKey('canvas-plain'), {
+      schemaVersion: 1, canvasId: 'canvas-plain',
+      frames: [{ frameId: 'frame-plain', sessionId: 's2', position: { x: 0, y: 0 }, collapsed: false }],
+      turns: [],
+    });
+    const plain = new SessionCanvas({
+      provider: {
+        provider: 'claude',
+        capabilities: () => ({ modelSwitch: true, permissionSwitch: true }),
+        async read(sessionId) {
+          return {
+            sessionId, provider: 'claude', cwd: '/work', lease: 'owned', link: 'linked',
+            status: 'idle', cursor: 1,
+            capabilities: { modelSwitch: true, permissionSwitch: true }, turns: [],
+          };
+        },
+        async *events() {},
+      },
+      storage: plainStorage, canvasId: 'canvas-plain',
+    });
+    await plain.load();
+    const plainFrame = plain.nodes().find((node) => node.data.stepKind === 'session-frame');
+    ok('a provider without the optional methods hides both entries, whatever it declares',
+      plainFrame?.data.canSwitchModel === false && plainFrame?.data.canSwitchPermission === false,
+      JSON.stringify(plainFrame?.data));
+    plain.dispose();
+
+    const observedStorage = memoryStorage();
+    await observedStorage.set(canvasDocumentKey('canvas-observed'), {
+      schemaVersion: 1, canvasId: 'canvas-observed',
+      frames: [{ frameId: 'frame-observed', sessionId: 's3', position: { x: 0, y: 0 }, collapsed: false }],
+      turns: [],
+    });
+    const observed = new SessionCanvas({
+      provider: {
+        provider: 'claude',
+        capabilities: () => ({ modelSwitch: true, permissionSwitch: true }),
+        async read(sessionId) {
+          return {
+            sessionId, provider: 'claude', cwd: '/work', lease: 'observed', link: 'linked',
+            status: 'idle', cursor: 1,
+            capabilities: { modelSwitch: true, permissionSwitch: true }, turns: [],
+          };
+        },
+        async *events() {},
+        async setModel() {},
+        async setPermissionMode() {},
+      },
+      storage: observedStorage, canvasId: 'canvas-observed',
+    });
+    await observed.load();
+    const observedFrame = observed.nodes().find((node) => node.data.stepKind === 'session-frame');
+    ok('an observed session hides both switches even when the methods exist',
+      observedFrame?.data.canSwitchModel === false && observedFrame?.data.canSwitchPermission === false,
+      JSON.stringify(observedFrame?.data));
+    observed.dispose();
+  }
 } finally {
   rmSync(tmp, { recursive: true, force: true });
 }

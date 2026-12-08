@@ -85,6 +85,7 @@ import { createRuntimeManager, DEFAULT_CAPACITY, DEFAULT_IDLE_MS } from './unifi
 import { createTurnDriver } from './unified/turn-driver.js'
 import { createStorageRegistry } from './unified/session-registry.js'
 import { createSourceLiveness } from './unified/source-liveness.js'
+import { createModelCatalog, ensureModelRoute } from './unified/model-catalog.js'
 
 export const inject = ['webServer', 'sessions', 'sessionController', 'agents', 'llm', 'attachments', 'web', 'tools', 'commands', 'systemPrompt', 'approval', 'storageDomain']
 
@@ -1078,12 +1079,15 @@ function installApprovalAnswerer(ctx) {
 // 'allow' is full access; 'ask' leaves the session as the person set it.
 // The preset is switched for the canvas's turn only and switched back when
 // the turn ends, so the session keeps its own setting in the harness.
-const CANVAS_PRESETS = { auto: 'auto', allow: 'danger-full-access' }
+// This is the per-turn overlay for canvas-native generation, not the session
+// switch (#31), whose own ask→workspace-write mapping lives in
+// dsh-blank-host.js.
+const CANVAS_TURN_PRESETS = { auto: 'auto', allow: 'danger-full-access' }
 let permissionPresets = null
 
 /** Apply the canvas's mode to one turn; returns the undo, or null. */
 function canvasPermission(ctx, agent, mode, emit) {
-  const want = CANVAS_PRESETS[mode]
+  const want = CANVAS_TURN_PRESETS[mode]
   if (!want) return null
   const presets = permissionPresets
   const session = agent?.session
@@ -1446,6 +1450,20 @@ export async function apply(ctx, config) {
     void claudeRuntimes.releaseAll('shutdown')
     claudeRuntimes.dispose()
   })
+  // The provider route and its catalog (#31). The route is the preset name, so
+  // the canvas and DSH's native view read one model group; the canvas filters
+  // to the frame's provider. When another plugin already serves the route
+  // (relay), `ensureModelRoute` leaves it alone and the catalog reads that
+  // adapter. Credentials are never copied into DSH settings: this is a catalog
+  // declaration, not a configurable provider.
+  ensureModelRoute({ llm: ctx.llm, provider: 'claude' })
+  const modelCatalog = createModelCatalog({
+    provider: 'claude',
+    llm: ctx.llm,
+    // A live runtime refreshes the cache before the next answer; no runtime
+    // is started for it. An idle host keeps the adapter/static catalog.
+    liveRuntimes: () => claudeRuntimes.liveRuntimes(),
+  })
   // The write half (#30): one in-flight turn per session, the pending node id
   // as the idempotency key, interrupt (never abort) on cancel, and release on
   // frame/canvas teardown. It shares claudeQueue with the blank half.
@@ -1476,7 +1494,18 @@ export async function apply(ctx, config) {
     runtimeOf: (sessionId) => claudeRuntimes.stateOf(sessionId),
   })
   const drivers = config?.sessionDrivers ?? {
-    claude: { ...claudeProjection, ...claudeBlankDriver, ...claudeTurns },
+    claude: {
+      ...claudeProjection,
+      ...claudeBlankDriver,
+      ...claudeTurns,
+      // The merge of the three halves: the read half's usage/compaction facts
+      // plus the blank half's switches (the later spread would otherwise drop
+      // the read half's declarations).
+      capabilities: () => ({
+        ...claudeProjection.capabilities(),
+        ...claudeBlankDriver.capabilities(),
+      }),
+    },
   }
   // The shared writer detector (#27): import, divergence and the redo/repair
   // preflight all call this one instance. It reads the provider CLI's live
@@ -1491,6 +1520,7 @@ export async function apply(ctx, config) {
     drivers,
     registry,
     liveness,
+    modelCatalog,
     listWorkspaces: () => {
       if (typeof workspaceRegistry?.list !== 'function') return []
       return workspaceRegistry.list().map((workspace) => ({
@@ -1761,7 +1791,7 @@ export async function apply(ctx, config) {
       if (path === '/permission-modes' && req.method === 'GET') {
         let names = []
         try { names = permissionPresets ? [...permissionPresets.names] : [] } catch { /* the service went away */ }
-        return sendJson(res, 200, { auto: names.includes(CANVAS_PRESETS.auto), allow: names.includes(CANVAS_PRESETS.allow) })
+        return sendJson(res, 200, { auto: names.includes(CANVAS_TURN_PRESETS.auto), allow: names.includes(CANVAS_TURN_PRESETS.allow) })
       }
       const approvalRoute = /^\/approvals\/([^/]+)$/.exec(path)
       if (approvalRoute !== null && req.method === 'POST') {

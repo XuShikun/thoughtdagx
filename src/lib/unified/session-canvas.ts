@@ -13,12 +13,14 @@
 
 import type { NodeChange } from '@xyflow/react';
 import type {
+  ModelOption,
+  PermissionMode,
   RuntimeState,
   SessionProvider,
   SessionSnapshot,
   TurnSnapshot,
 } from './contract';
-import { SessionError, asSessionError } from './contract';
+import { SessionError, asSessionError, modelRoute } from './contract';
 import {
   FRAME_HEADER_HEIGHT,
   FRAME_MIN_WIDTH,
@@ -117,6 +119,16 @@ export interface SessionFrameData {
   title?: string;
   status: FrameProjection['status'];
   runtime?: RuntimeState;
+  /** Current `provider/model` and canvas permission mode (#31). */
+  model?: string;
+  permissionMode?: PermissionMode;
+  /** The model group for this frame's provider; empty until loaded. */
+  models: ModelOption[];
+  /** Both switches survive the first turn; provider/cwd stay locked. */
+  canSwitchModel: boolean;
+  canSwitchPermission: boolean;
+  /** Last switch failure, shown in the frame's switch popover. */
+  configError?: string;
   collapsed: boolean;
   turnCount: number;
   summary: string;
@@ -144,6 +156,8 @@ export interface SessionFrameData {
   onSend?: (sessionId: string, question: string) => void;
   onCancel?: (sessionId: string, turnId: string) => void;
   onUnbind?: (sessionId: string) => void;
+  onSetModel?: (sessionId: string, model: string) => void;
+  onSetPermissionMode?: (sessionId: string, mode: string) => void;
 }
 
 /** The turn-detail block this ticket owns (#45). Timeline, approval and status
@@ -249,6 +263,10 @@ export class SessionCanvas {
   /** sessionId -> the pending node a send is waiting on. */
   private readonly sending = new Map<string, { pendingTurnId: string }>();
   private readonly sendErrors = new Map<string, string>();
+  /** provider route -> its model group; fetched once per canvas lifetime. */
+  private readonly modelsByProvider = new Map<string, ModelOption[]>();
+  private readonly modelsLoading = new Set<string>();
+  private readonly configErrors = new Map<string, string>();
 
   constructor(options: SessionCanvasOptions) {
     this.canvasId = options.canvasId;
@@ -430,6 +448,12 @@ export class SessionCanvas {
           title: frame.title,
           status: frame.status,
           runtime: frame.runtime,
+          model: frame.model,
+          permissionMode: frame.permissionMode,
+          models: this.modelsByProvider.get(frame.provider) ?? [],
+          canSwitchModel: this.canSwitchModel(frame),
+          canSwitchPermission: this.canSwitchPermission(frame),
+          configError: this.configErrors.get(frame.sessionId),
           collapsed: frame.collapsed,
           turnCount: frame.turns.length,
           summary: sessionSummary(frame),
@@ -452,6 +476,8 @@ export class SessionCanvas {
           onSend: this.handleSend,
           onCancel: this.handleCancel,
           onUnbind: this.handleUnbind,
+          onSetModel: this.handleSetModel,
+          onSetPermissionMode: this.handleSetPermissionMode,
         },
         selected: this.selected.has(frameRef.frameId),
         draggable: true,
@@ -588,6 +614,93 @@ export class SessionCanvas {
     );
   }
 
+  /** Model and permission stay switchable after the first turn (ADR 0010).
+   *  Both are optional provider surfaces: an absent method or capability hides
+   *  the entry instead of pretending the switch exists (#31). */
+  canSwitchModel(frame: FrameProjection): boolean {
+    return Boolean(
+      this.provider
+      && this.writable
+      && frame.lease === 'owned'
+      && typeof this.provider.setModel === 'function'
+      && frame.capabilities.modelSwitch === true
+      && !LIFECYCLE_STATUS.has(frame.status),
+    );
+  }
+
+  canSwitchPermission(frame: FrameProjection): boolean {
+    return Boolean(
+      this.provider
+      && this.writable
+      && frame.lease === 'owned'
+      && typeof this.provider.setPermissionMode === 'function'
+      && frame.capabilities.permissionSwitch === true
+      && !LIFECYCLE_STATUS.has(frame.status),
+    );
+  }
+
+  /** Load the current provider's model group. Snapshots are the refresh
+   *  signal, so a live runtime's newer catalog reaches a mounted canvas; only
+   *  an in-flight fetch is deduped. The canvas lists only this group; DSH's
+   *  native view keeps the global picker. */
+  private ensureModels(provider: string): void {
+    if (!this.provider || typeof this.provider.listModels !== 'function') return;
+    if (this.modelsLoading.has(provider)) return;
+    this.modelsLoading.add(provider);
+    void this.provider.listModels(provider)
+      .then((models) => {
+        this.modelsByProvider.set(provider, models);
+        this.modelsLoading.delete(provider);
+        this.notify();
+      })
+      .catch((error) => {
+        // An empty group leaves the switch usable: the person can still type
+        // nothing, but the host's current model stays visible.
+        console.warn('[session-canvas] model catalog failed', provider, error);
+        this.modelsByProvider.set(provider, []);
+        this.modelsLoading.delete(provider);
+        this.notify();
+      });
+  }
+
+  /** Switch the session's model. The host owns validation; the canvas only
+   *  gates on the declared capability and reports the failure inline. */
+  async setModel(sessionId: string, model: string): Promise<void> {
+    const frame = this.projection.frame(sessionId);
+    if (!this.provider || !frame || !model) return;
+    if (!this.canSwitchModel(frame) || typeof this.provider.setModel !== 'function') {
+      this.configErrors.set(sessionId, 'unsupported');
+      this.notify();
+      return;
+    }
+    try {
+      this.configErrors.delete(sessionId);
+      await this.provider.setModel(sessionId, modelRoute(frame.provider, model));
+      await this.refresh(sessionId);
+    } catch (error) {
+      this.configErrors.set(sessionId, asSessionError(error).message);
+      this.notify();
+    }
+  }
+
+  async setPermissionMode(sessionId: string, mode: string): Promise<void> {
+    const frame = this.projection.frame(sessionId);
+    if (!this.provider || !frame || !mode) return;
+    if (!this.canSwitchPermission(frame) || typeof this.provider.setPermissionMode !== 'function') {
+      this.configErrors.set(sessionId, 'unsupported');
+      this.notify();
+      return;
+    }
+    try {
+      this.configErrors.delete(sessionId);
+      await this.provider.setPermissionMode(sessionId, mode);
+      await this.refresh(sessionId);
+    } catch (error) {
+      this.configErrors.set(sessionId, asSessionError(error).message);
+      this.notify();
+    }
+  }
+
   /** The provider can take a turn for this frame: it implements send and the
    *  session is not in a lifecycle end state. */
   private sendable(frame: FrameProjection): boolean {
@@ -631,6 +744,14 @@ export class SessionCanvas {
 
   private readonly handleUnbind = (sessionId: string): void => {
     void this.unbind(sessionId);
+  };
+
+  private readonly handleSetModel = (sessionId: string, model: string): void => {
+    void this.setModel(sessionId, model);
+  };
+
+  private readonly handleSetPermissionMode = (sessionId: string, mode: string): void => {
+    void this.setPermissionMode(sessionId, mode);
   };
 
   /** Send one question. The canvas owns the optimistic pending node: it is
@@ -1021,6 +1142,7 @@ export class SessionCanvas {
 
   private applySnapshot(snapshot: SessionSnapshot): void {
     this.projection.applySnapshot(snapshot);
+    this.ensureModels(snapshot.provider);
     this.ensureTurnRefs(snapshot.sessionId);
     this.saveSoon();
     this.notify();

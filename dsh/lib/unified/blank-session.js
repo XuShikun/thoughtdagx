@@ -224,7 +224,22 @@ export function createBlankSessionDriver({
       return {
         blankReconfigure: typeof host.createSession === 'function' && typeof host.sessionFacts === 'function',
         blankDiscard: typeof host.archiveSession === 'function' && typeof host.sessionFacts === 'function',
+        // Model and permission remain switchable after the first turn; only
+        // the provider/cwd lock at that point (ADR 0010).
+        modelSwitch: typeof host.setModel === 'function',
+        permissionSwitch: typeof host.setPermissionMode === 'function',
       }
+    },
+
+    /** Change the model of a session that has already started. Serialized
+     *  with every other write to the same session, exactly like configure. */
+    async setModel(sessionId, model) {
+      return serialize(sessionId, () => requireMethod('setModel')(sessionId, model))
+    },
+
+    /** Change the permission preset of a session that has already started. */
+    async setPermissionMode(sessionId, mode) {
+      return serialize(sessionId, () => requireMethod('setPermissionMode')(sessionId, mode))
     },
 
     serialize,

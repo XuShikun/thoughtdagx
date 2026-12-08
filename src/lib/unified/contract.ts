@@ -12,6 +12,24 @@
 export type Lease = 'owned' | 'observed';
 export type Link = 'linked' | 'unlinked';
 
+/** The canvas's three permission selections. They map to DSH presets in the
+ *  host (`ask` → `workspace-write`); the canvas never interprets them as an
+ *  OS-level sandbox. */
+export type PermissionMode = 'ask' | 'auto' | 'allow';
+
+/** The host route naming: `provider/model`, the same name the LLM registry
+ *  uses. A bare model id belongs to the frame's provider. */
+export function modelRoute(provider: string, model: string): string {
+  return model.includes('/') ? model : `${provider}/${model}`;
+}
+
+/** The model half of a route, for matching a selector's option id. */
+export function modelIdOf(route: string | undefined): string {
+  if (!route) return '';
+  const slash = route.indexOf('/');
+  return slash === -1 ? route : route.slice(slash + 1);
+}
+
 /** Declared optional surfaces. A missing/false capability means the action is
  *  reported as `unsupported`, not silently emulated. */
 export const CAPABILITIES = [
@@ -159,7 +177,7 @@ export interface NewSessionInput {
   canvasId?: string;
   workspaceId?: string;
   model?: string;
-  permissionMode?: string;
+  permissionMode?: PermissionMode;
 }
 
 export interface TurnInput {
@@ -269,11 +287,23 @@ export interface TurnSnapshot {
  *  frame shows as resuming; `queued` is a session waiting for a host slot. */
 export type RuntimeState = 'starting' | 'queued' | 'live' | 'released';
 
+/** One model the current session's provider advertises (#31). The canvas
+ *  filters to the frame's provider; DSH's native view keeps the global list. */
+export interface ModelOption {
+  id: string;
+  name: string;
+  description?: string;
+}
+
 export interface SessionSnapshot {
   sessionId: string;
   provider: string;
   title?: string;
   cwd?: string;
+  /** The current `provider/model` route, when the host reports it. */
+  model?: string;
+  /** The current canvas permission mode. */
+  permissionMode?: PermissionMode;
   lease: Lease;
   link: Link;
   status: 'blank' | 'idle' | 'running' | 'approval' | 'archived' | 'converted' | 'orphaned' | 'unregistered' | 'tombstone' | 'unavailable';
@@ -306,7 +336,7 @@ export interface BlankReconfigureInput {
   provider?: string;
   cwd?: string;
   model?: string;
-  permissionMode?: string;
+  permissionMode?: PermissionMode;
   title?: string;
 }
 
@@ -364,6 +394,9 @@ export interface SessionProvider {
 
   setModel?(sessionId: string, model: string): Promise<void>;
   setPermissionMode?(sessionId: string, mode: string): Promise<void>;
+  /** The model group the frame's provider advertises. The canvas filters to
+   *  one provider; the native DSH view keeps its global picker. */
+  listModels?(provider: string): Promise<ModelOption[]>;
   acquireLease?(sessionId: string, lease: Lease): Promise<{ lease: Lease }>;
   discoverSources?(): Promise<SourceDescriptor[]>;
 }

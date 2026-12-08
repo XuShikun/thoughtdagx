@@ -11,7 +11,7 @@
 //     the frame (ADR 0010).
 
 import { asSessionError, SessionError } from './contract';
-import type { BlankReconfigureInput, BlankReconfigureResult, NewSessionInput, SessionProvider } from './contract';
+import type { BlankReconfigureInput, BlankReconfigureResult, NewSessionInput, PermissionMode, SessionProvider } from './contract';
 import { addFrame, rebindSession, removeSession } from './canvas-document';
 import type { CanvasDocument, CanvasFrameInput } from './canvas-document';
 
@@ -41,7 +41,7 @@ export interface NewSessionDraft {
   cwd: string;
   title: string;
   model?: string;
-  permissionMode?: string;
+  permissionMode?: PermissionMode;
 }
 
 export interface NewSessionErrors {

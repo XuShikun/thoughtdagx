@@ -23,9 +23,15 @@
 import { realpath } from 'node:fs/promises'
 import { SessionError, messageOf } from './contract.js'
 
-// The canvas' three permission modes (see the legacy turn path); 'ask' leaves
-// the session's own setting untouched, so it has no preset to write.
-const CANVAS_PRESETS = Object.freeze({ auto: 'auto', allow: 'danger-full-access' })
+// The canvas' three permission modes, mapped onto DSH's presets. Note that
+// `workspace-write` in a Claude session is an approval policy, not an
+// OS-level sandbox: the SDK gets no `SandboxSettings` in v1. The UI says so
+// beside the selector.
+const CANVAS_PRESETS = Object.freeze({
+  ask: 'workspace-write',
+  auto: 'auto',
+  allow: 'danger-full-access',
+})
 
 /**
  * Build the host adapter over an injected Cordis context.
@@ -146,9 +152,27 @@ export function createDshBlankHost({ ctx, logger = console, workspaceRegistry = 
 
   async function setPermissionMode(sessionId, mode) {
     const want = CANVAS_PRESETS[mode]
-    if (!want) return
+    if (!want) {
+      throw new SessionError('bad-request', `unknown canvas permission mode: ${mode}`, {
+        sessionId,
+        mode,
+        known: Object.keys(CANVAS_PRESETS),
+      })
+    }
     const permissions = service('permissionPresets')
-    if (typeof permissions?.set !== 'function') return
+    if (typeof permissions?.set !== 'function') {
+      throw new SessionError('unsupported', 'this harness has no permission presets', { action: 'setPermissionMode', mode })
+    }
+    const names = readOr(() => [...permissions.names], null)
+    if (Array.isArray(names) && !names.includes(want)) {
+      // `auto` is the Auto review integration and may not be installed. Report
+      // the missing preset instead of leaving the session on a different mode.
+      throw new SessionError('unsupported', `this harness has no "${want}" permission preset`, {
+        action: 'setPermissionMode',
+        mode,
+        preset: want,
+      })
+    }
     const agent = await agentOf(sessionId)
     if (!agent?.session) throw new SessionError('not-found', `no such session: ${sessionId}`, { sessionId })
     if (typeof permissions.current === 'function' && permissions.current(agent.session) === want) return

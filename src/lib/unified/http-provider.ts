@@ -13,6 +13,7 @@ import {
   type ClientEvent,
   type ImportSessionInput,
   type Lease,
+  type ModelOption,
   type NewSessionInput,
   type RewindPreview,
   type RewindResult,
@@ -120,6 +121,13 @@ export function createHttpCanvasProvider(base: string): HttpCanvasProvider {
       request<void>('PATCH', `/sessions/${encode(sessionId)}/model`, { model }),
     setPermissionMode: (sessionId: string, mode: string) =>
       request<void>('PATCH', `/sessions/${encode(sessionId)}/permission`, { mode }),
+    listModels: async (provider: string) => {
+      const answer = await request<{ provider?: string; models?: ModelOption[] }>(
+        'GET',
+        `/models?provider=${encode(provider)}`,
+      );
+      return answer.models ?? [];
+    },
     acquireLease: (sessionId: string, lease: Lease) =>
       request<{ lease: Lease }>('POST', `/sessions/${encode(sessionId)}/lease`, { lease }),
     discoverSources: () => request<SourceDescriptor[]>('GET', '/sources'),

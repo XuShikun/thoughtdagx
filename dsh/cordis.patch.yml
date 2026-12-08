@@ -15,3 +15,9 @@
         whyTools: true
         # A short system-prompt section telling the model when to ask why.
         whyPrompt: true
+        # Plugin-owned runtime parameters. They belong to this Cordis config,
+        # never to DSH settings (ADR 0013).
+        # Host-wide live-runtime cap; turns queue at the cap (default 4).
+        # runtimeCapacity: 4
+        # Idle time before a runtime is released (default 10 minutes).
+        # runtimeIdleMs: 600000

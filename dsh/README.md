@@ -81,6 +81,46 @@ built with a relative base and relative API paths for the same reason.
 `trustedHosts` adds extra authorities to the API's Host-header fence;
 `localhost` and `127.0.0.1` are always accepted.
 
+## Models, permissions, credentials
+
+Once a canvas session has started, its provider and working folder are locked,
+but its model and permission mode stay switchable from the frame's header
+(ADR 0013). Both are optional surfaces: a host that cannot perform the switch
+hides the entry rather than offering a failing control.
+
+- The canvas lists only the current session provider's model group. The
+  catalog starts from the static aliases `sonnet`, `opus`, `haiku` — no
+  resident probe is started for it — and a live runtime refreshes the cache
+  through `supportedModels()`. DSH's native session view keeps its global
+  model picker.
+- The provider route is registered with the DSH LLM registry under the same
+  name as the agent preset (`claude`). An already-registered route (the relay
+  plugin's, for instance) is not replaced.
+- Permission modes `ask` / `auto` / `allow` map to the DSH presets
+  `workspace-write` / `auto` / `danger-full-access`. **`workspace-write` is an
+  approval policy, not an OS-level sandbox**: it controls what Claude changes
+  without asking, and it does not put Claude's tools under the DSH shell
+  sandbox. v1 passes no SDK `SandboxSettings`.
+- Credentials stay with Claude Code's own local mechanism (local login,
+  `ANTHROPIC_API_KEY`, `apiKeyHelper`, cloud-provider environment). The plugin
+  does not register a configurable provider and copies no credential into DSH
+  settings.
+- The plugin's runtime parameters live in its own Cordis `config`, never in
+  DSH settings:
+
+  ```yaml
+  config:
+    # Host-wide live-runtime cap (default 4).
+    runtimeCapacity: 4
+    # Idle time before a runtime is released (default 10 minutes).
+    runtimeIdleMs: 600000
+  ```
+
+  When the cap is reached, the least-recently-used idle runtime is evicted;
+  if every runtime is busy, the turn waits in its session's queue. That
+  queue-at-cap behavior is the plugin's backpressure policy — turns are never
+  rejected because of the cap (ADR 0011).
+
 ## Verified (2026-12)
 
 - `npm run dsh:build && node dsh/scripts/smoke.mjs` opens an empty canvas in a

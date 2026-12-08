@@ -393,6 +393,10 @@ export function projectDshEvents(events, facts = {}) {
       provider: facts.provider ?? 'claude',
       ...(title ? { title } : {}),
       ...(cwd ? { cwd } : {}),
+      // Model and permission stay switchable after the first turn (#31); the
+      // frame needs their current values to render the selectors.
+      ...(typeof facts.model === 'string' ? { model: facts.model } : {}),
+      ...(typeof facts.permissionMode === 'string' ? { permissionMode: facts.permissionMode } : {}),
       lease: facts.lease ?? 'owned',
       link: facts.link ?? 'linked',
       status,

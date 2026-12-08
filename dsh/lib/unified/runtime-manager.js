@@ -315,6 +315,18 @@ export function createRuntimeManager({
     return entry.state === 'new' ? 'released' : entry.state
   }
 
+  /** The live runtimes, for a model catalog refresh (#31). Reading this never
+   *  starts a runtime: an idle session has no entry to report. The caller
+   *  owns asking `runtime.supportedModels()` and ignoring its failure. */
+  function liveRuntimes() {
+    const out = []
+    for (const entry of entries.values()) {
+      if (entry.state !== 'live' || !entry.runtime) continue
+      out.push({ sessionId: entry.sessionId, runtime: entry.runtime })
+    }
+    return out
+  }
+
   let timer = null
   if (autoSweep && idleMs > 0) {
     timer = setInterval(() => {
@@ -338,6 +350,7 @@ export function createRuntimeManager({
     unhold,
     sweep,
     stateOf,
+    liveRuntimes,
     activeCount: liveCount,
     dispose,
   }

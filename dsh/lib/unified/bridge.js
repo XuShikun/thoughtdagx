@@ -87,6 +87,9 @@ export function createCanvasBridge({
   // redo/repair preflight (#37/#38) call the same instance; the bridge itself
   // never probes on its own.
   liveness = null,
+  // The model catalog (#31). Absent means this host cannot answer `listModels`
+  // (the action stays in the surface and answers `unsupported`).
+  modelCatalog = null,
 } = {}) {
   const driverMap = drivers ?? {}
   const sessionProviders = new Map()
@@ -334,6 +337,28 @@ export function createCanvasBridge({
       if (typeof listWorkspaces !== 'function') throw unsupported('listWorkspaces')
       const workspaces = await listWorkspaces()
       return { workspaces: Array.isArray(workspaces) ? workspaces : [] }
+    },
+
+    /** The model group the canvas may offer for one provider. The native DSH
+     *  view keeps its global selector; the canvas filters to the current
+     *  session's provider so a frame never offers another runner's models. */
+    async listModels(input) {
+      if (!modelCatalog || typeof modelCatalog.listModels !== 'function') throw unsupported('listModels')
+      let provider = typeof input?.provider === 'string' && input.provider !== '' ? input.provider : null
+      if (!provider && typeof input?.sessionId === 'string' && input.sessionId !== '') {
+        provider = sessionProviders.get(input.sessionId) ?? null
+      }
+      if (!provider) {
+        const values = Object.entries(driverMap)
+        provider = values.length === 1 ? values[0][1]?.provider ?? values[0][0] : null
+      }
+      if (!provider) {
+        throw new SessionError('bad-request', 'listModels needs a provider or a known sessionId', {
+          sessionId: input?.sessionId ?? null,
+          provider: input?.provider ?? null,
+        })
+      }
+      return modelCatalog.listModels(provider)
     },
 
     async releaseCanvas(input) {

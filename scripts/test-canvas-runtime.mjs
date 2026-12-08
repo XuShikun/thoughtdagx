@@ -109,6 +109,16 @@ function fakeRuntime(sessionId) {
   };
 }
 
+console.log('A live runtime can refresh the model catalog');
+{
+  const manager = createRuntimeManager({ factory: fakeFactory(), clock: manualClock().now });
+  await manager.acquire('models');
+  const runtimes = manager.liveRuntimes();
+  ok('the manager lists the live runtime for catalog refresh', runtimes.length === 1 && runtimes[0].sessionId === 'models', JSON.stringify(runtimes.map((entry) => entry.sessionId)));
+  ok('an idle manager lists no live runtime to probe', createRuntimeManager({ factory: fakeFactory() }).liveRuntimes().length === 0);
+  await manager.releaseAll('test');
+}
+
 console.log('A runtime starts only on the first turn, and resumes after a release');
 {
   const clock = manualClock();
@@ -356,7 +366,11 @@ console.log('\nThe DSH factory resolves lazily, prompts with the request id and 
   const hub = eventHub();
   const calls = { prompt: [], resolve: [], cancel: [] };
   const session = { id: 'dsh-s' };
-  const agent = { session, cancel: (request) => calls.cancel.push(request) };
+  const agent = {
+    session,
+    cancel: (request) => calls.cancel.push(request),
+    model: { current: () => ({ provider: 'claude', model: 'opus' }) },
+  };
   let live = false;
   let boundary = 2;
   const ctx = {
@@ -369,6 +383,12 @@ console.log('\nThe DSH factory resolves lazily, prompts with the request id and 
       resolveAgent: async (sessionId) => { calls.resolve.push(sessionId); live = true; return { agent } },
       prompt: async (request, signal) => { calls.prompt.push({ request, signal: signal instanceof AbortSignal }); },
     },
+    llm: {
+      listModels: async (provider) => {
+        calls.models = [...(calls.models ?? []), provider];
+        return [{ id: 'live-opus', name: 'Live Opus' }];
+      },
+    },
   };
   const factory = createDshRuntimeFactory({ ctx, sdkVersion: () => '0.3.335' });
   ok('the factory reports the harness SDK version', factory.sdkVersion() === '0.3.335', factory.sdkVersion());
@@ -377,6 +397,10 @@ console.log('\nThe DSH factory resolves lazily, prompts with the request id and 
   ok('the cold session was resolved through the controller', calls.resolve.length === 1 && runtime.sessionId === 'dsh-s', JSON.stringify(calls.resolve));
   ok('the runtime carries the resume and checkpoint facts', runtime.resumed === false && runtime.checkpointing === true, JSON.stringify({ resumed: runtime.resumed, checkpointing: runtime.checkpointing }));
   ok('the next turn comes from the harness boundary', await runtime.nextTurnIndex() === 3, String(await runtime.nextTurnIndex()));
+  const supported = await runtime.supportedModels();
+  ok('the live runtime reports its route\'s models for the catalog refresh',
+    supported.map((model) => model.id).join() === 'live-opus' && calls.models.join() === 'claude',
+    JSON.stringify({ supported, calls: calls.models }));
 
   const ends = [];
   const offEnd = runtime.onTurnEnd(3, (outcome) => ends.push(outcome), 'req-1');

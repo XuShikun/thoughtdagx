@@ -143,6 +143,24 @@ export function createDshRuntimeFactory({
         resumed: options.resume === true,
         checkpointing: options.enableFileCheckpointing === true,
 
+        /** The models this live agent's route advertises (#31). The host's
+         *  registry is the authority; a failure keeps the cached catalog. */
+        async supportedModels() {
+          let provider = null
+          try {
+            provider = agent.model?.current?.()?.provider ?? null
+          } catch {
+            // The agent may have no model selection yet.
+          }
+          if (!provider || typeof ctx.llm?.listModels !== 'function') return []
+          try {
+            const models = await ctx.llm.listModels(provider)
+            return Array.isArray(models) ? models : []
+          } catch {
+            return []
+          }
+        },
+
         async nextTurnIndex() {
           return nextIndex(agent)
         },

@@ -1,8 +1,10 @@
-import { useState } from 'react';
-import { ChevronDown, ChevronRight, Gauge, Minimize2, Send, Settings2, Square, Terminal, Unplug } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { ChevronDown, ChevronRight, Gauge, Minimize2, Send, Settings2, SlidersHorizontal, Square, Terminal, Unplug } from 'lucide-react';
 import type { NodeProps } from '@xyflow/react';
 import type { ThoughtNode as ThoughtNodeType } from '../types';
 import type { SendDisabledReason, SessionFrameData } from '../lib/unified/session-canvas';
+import { modelIdOf, type PermissionMode } from '../lib/unified/contract';
 import { useT, fmt, t as ti } from '../i18n';
 import { isViewerMode } from '../lib/viewer';
 import { confirmDialog } from '../lib/ui-store';
@@ -39,6 +41,14 @@ const DISABLED_KEY: Record<SendDisabledReason, MessageKey> = {
 const runnerLabel = (provider: string): string =>
   provider === 'claude' ? 'Claude Code' : provider;
 
+const PERMISSION_MODES: readonly PermissionMode[] = ['ask', 'auto', 'allow'];
+
+const PERMISSION_KEY: Record<PermissionMode, MessageKey> = {
+  ask: 'session.permission.ask',
+  auto: 'session.permission.auto',
+  allow: 'session.permission.allow',
+};
+
 function baseName(path: string): string {
   const parts = path.split(/[\\/]/).filter(Boolean);
   return parts[parts.length - 1] ?? path;
@@ -48,7 +58,50 @@ export default function SessionFrameNode({ data, selected }: NodeProps<ThoughtNo
   const value = data as unknown as SessionFrameData;
   const t = useT();
   const [draft, setDraft] = useState('');
+  const [configOpen, setConfigOpen] = useState(false);
+  const [configAnchor, setConfigAnchor] = useState<{ top: number; left: number } | null>(null);
+  const configButton = useRef<HTMLButtonElement>(null);
+  const configPanel = useRef<HTMLDivElement>(null);
+  const showConfigSwitches = value.canSwitchModel || value.canSwitchPermission;
   const collapsed = value.collapsed;
+
+  // The frame clips its contents and sits behind its turn cards, so the
+  // switch panel rides a portal anchored to the header button instead of an
+  // absolutely positioned child.
+  useEffect(() => {
+    if (!configOpen) return;
+    const close = (event: MouseEvent) => {
+      const target = event.target as Node | null;
+      if (!target) return;
+      if (configPanel.current?.contains(target) || configButton.current?.contains(target)) return;
+      setConfigOpen(false);
+    };
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setConfigOpen(false);
+    };
+    document.addEventListener('mousedown', close);
+    document.addEventListener('keydown', escape);
+    return () => {
+      document.removeEventListener('mousedown', close);
+      document.removeEventListener('keydown', escape);
+    };
+  }, [configOpen]);
+
+  const toggleConfig = () => {
+    if (configOpen) {
+      setConfigOpen(false);
+      return;
+    }
+    const rect = configButton.current?.getBoundingClientRect();
+    const width = 300;
+    setConfigAnchor(rect
+      ? {
+        top: rect.bottom + 6,
+        left: Math.max(8, Math.min(rect.right - width, window.innerWidth - width - 8)),
+      }
+      : { top: 80, left: 80 });
+    setConfigOpen(true);
+  };
   const status = STATUS_VIEW[value.status];
   const runtimeLabel = value.runtime === 'queued'
     ? t('session.runtime.queued')
@@ -146,6 +199,22 @@ export default function SessionFrameNode({ data, selected }: NodeProps<ThoughtNo
             </span>
           </span>
         )}
+        {!isViewerMode && showConfigSwitches && (
+          <button
+            ref={configButton}
+            className={`nodrag w-6 h-6 rounded flex items-center justify-center hover:bg-wash transition-colors ${
+              configOpen ? 'text-accent' : 'text-ink-faint hover:text-ink'
+            }`}
+            title={t('session.config.title')}
+            data-session-config
+            onClick={(event) => {
+              event.stopPropagation();
+              toggleConfig();
+            }}
+          >
+            <SlidersHorizontal size={14} strokeWidth={1.75} />
+          </button>
+        )}
         {!isViewerMode && value.canUnbind && (
           <button
             className="nodrag text-ink-faint hover:text-red-500 w-6 h-6 rounded flex items-center justify-center hover:bg-wash transition-colors"
@@ -182,6 +251,77 @@ export default function SessionFrameNode({ data, selected }: NodeProps<ThoughtNo
           {collapsed ? <ChevronRight size={15} strokeWidth={1.75} /> : <ChevronDown size={15} strokeWidth={1.75} />}
         </button>
       </div>
+      {!collapsed && !isViewerMode && showConfigSwitches && configOpen && configAnchor
+        && createPortal(
+          <div
+            ref={configPanel}
+            className="nodrag nowheel fixed z-50 rounded-lg border border-line bg-card shadow-lg p-2.5 text-xs"
+            style={{ top: configAnchor.top, left: configAnchor.left, width: 300 }}
+            data-session-config-panel
+            onMouseDown={(event) => event.stopPropagation()}
+          >
+          <div className="flex items-center justify-between mb-2">
+            <span className="text-2xs font-semibold uppercase tracking-wide text-ink-muted">
+              {t('session.config.title')}
+            </span>
+            <button
+              type="button"
+              className="text-2xs text-ink-faint hover:text-ink px-1.5 py-0.5 rounded hover:bg-wash"
+              onClick={() => setConfigOpen(false)}
+            >
+              {t('session.detail.close')}
+            </button>
+          </div>
+          {value.canSwitchModel && (
+            <label className="flex items-center gap-2 mb-2">
+              <span className="w-20 shrink-0 text-ink-muted">{t('session.config.model')}</span>
+              <select
+                className="nodrag flex-1 min-w-0 rounded border border-line bg-card px-1.5 py-1 text-xs text-ink focus:outline-none focus:ring-1 focus:ring-accent/40"
+                value={modelIdOf(value.model)}
+                onChange={(event) => value.onSetModel?.(value.sessionId, event.target.value)}
+                aria-label={t('session.config.model')}
+              >
+                {value.models.length === 0 && (
+                  <option value={modelIdOf(value.model)}>{modelIdOf(value.model) || t('session.config.modelEmpty')}</option>
+                )}
+                {value.models.map((model) => (
+                  <option key={model.id} value={model.id} title={model.description}>
+                    {model.name || model.id}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          {value.canSwitchPermission && (
+            <label className="flex items-center gap-2">
+              <span className="w-20 shrink-0 text-ink-muted">{t('session.config.permission')}</span>
+              <select
+                className="nodrag flex-1 min-w-0 rounded border border-line bg-card px-1.5 py-1 text-xs text-ink focus:outline-none focus:ring-1 focus:ring-accent/40"
+                value={value.permissionMode && PERMISSION_MODES.includes(value.permissionMode)
+                  ? value.permissionMode
+                  : 'ask'}
+                onChange={(event) => value.onSetPermissionMode?.(value.sessionId, event.target.value)}
+                aria-label={t('session.config.permission')}
+              >
+                {PERMISSION_MODES.map((mode) => (
+                  <option key={mode} value={mode}>{t(PERMISSION_KEY[mode])}</option>
+                ))}
+              </select>
+            </label>
+          )}
+          {value.canSwitchPermission && (
+            <p className="mt-2 text-2xs leading-snug text-ink-faint" data-session-permission-hint>
+              {t('session.config.permissionHint')}
+            </p>
+          )}
+          {value.configError && (
+            <p className="mt-2 text-2xs text-red-600 dark:text-red-400 break-words" title={value.configError}>
+              {value.configError === 'unsupported' ? t('session.config.unsupported') : value.configError}
+            </p>
+          )}
+          </div>,
+          document.body,
+        )}
       {!collapsed && value.status === 'tombstone' && (
         <div className="flex-1 flex items-start justify-center pt-4 text-xs text-ink-faint">
           {t('session.status.tombstoneHint')}

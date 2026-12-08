@@ -35,6 +35,8 @@ const { createBlankSessionDriver } =
   await import(pathToFileURL(join(ROOT, 'dsh', 'lib', 'unified', 'blank-session.js')).href);
 const { createDshBlankHost } =
   await import(pathToFileURL(join(ROOT, 'dsh', 'lib', 'unified', 'dsh-blank-host.js')).href);
+const { createModelCatalog, ensureModelRoute } =
+  await import(pathToFileURL(join(ROOT, 'dsh', 'lib', 'unified', 'model-catalog.js')).href);
 const { createMemoryRegistry } =
   await import(pathToFileURL(join(ROOT, 'dsh', 'lib', 'unified', 'registry.js')).href);
 
@@ -343,13 +345,19 @@ try {
     ['registerWorkspace', 'POST', '/workspaces/register', { path: '/work' }],
     ['pickDirectory', 'POST', '/pick-directory', {}],
     ['answerApproval', 'POST', '/approvals/approval-1', { decision: 'allow' }],
-    ['listModels', 'GET', '/models', undefined],
     ['generateCanvas', 'POST', '/generate', { prompt: 'hi' }],
   ];
   for (const [action, method, path, body] of unimplemented) {
     const res = await call(method, path, body);
     ok(`${action}: 501 unsupported names the action`, res.status === 501 && code(res) === 'unsupported' && res.body.error.detail?.action === action, `${res.status} ${JSON.stringify(res.body)}`);
   }
+  r = await call('GET', '/models');
+  ok(
+    'listModels answers the sole provider group without a query',
+    r.status === 200 && result(r)?.provider === 'claude'
+      && result(r)?.models?.map((model) => model.id).join(',') === 'sonnet,opus,haiku',
+    `${r.status} ${JSON.stringify(r.body)}`,
+  );
   const all = ['create', 'read', 'events', 'send', 'cancelTurn', 'fork', 'previewRewind', 'applyRewind',
     'reconfigureBlankSession', 'discardBlankSession', 'dispatchSubagent', 'importSession', 'releaseRuntime',
     'setModel', 'setPermissionMode', 'acquireLease', 'discoverSources', 'subscribe', 'scanExternalSessions',
@@ -958,13 +966,84 @@ console.log('\nThe DSH blank host reads blankness, facts and the workspace from 
   await host.setPermissionMode('session-live', 'allow');
   await host.setPermissionMode('session-live', 'auto');
   await host.setPermissionMode('session-live', 'ask');
-  ok('setPermissionMode maps allow/auto to harness presets and leaves ask alone', calls.permission.join(',') === 'danger-full-access,auto', JSON.stringify(calls.permission));
+  ok(
+    'setPermissionMode maps every canvas mode onto its DSH preset',
+    calls.permission.join(',') === 'danger-full-access,auto,workspace-write',
+    JSON.stringify(calls.permission),
+  );
+  permissionPreset = 'workspace-write';
+  const askFacts = await host.sessionFacts('session-live');
+  ok('workspace-write reads back as the canvas ask mode', askFacts?.permissionMode === 'ask', JSON.stringify(askFacts));
+  services.permissionPresets.names = ['danger-full-access', 'workspace-write'];
+  const unavailable = await rejectsWith(host.setPermissionMode('session-live', 'auto'), (error) => error?.code === 'unsupported');
+  ok('a mode whose preset this host does not have is unsupported, not silent', Boolean(unavailable) && !unavailable.unexpected, JSON.stringify(unavailable));
   services.agentPresets.presetForSession = () => null;
   session.header.agentPreset = 'stale';
   const noPreset = await host.sessionFacts('session-live');
   ok('a missing preset projection is null, never the creation-time header', noPreset?.provider === null, JSON.stringify(noPreset));
   await host.archiveSession('session-live');
   ok('archive goes through the workspace registry', calls.archive[0] === 'session-live', JSON.stringify(calls.archive));
+}
+
+console.log('\nModel and permission switching are optional driver capabilities');
+{
+  const host = fakeBlankHost();
+  host.seed('session-switch');
+  const driver = createBlankSessionDriver({ host });
+  const caps = driver.capabilities();
+  ok('a host with both writers declares both switches', caps.modelSwitch === true && caps.permissionSwitch === true, JSON.stringify(caps));
+
+  await driver.setModel('session-switch', 'claude/opus');
+  await driver.setPermissionMode('session-switch', 'allow');
+  ok(
+    'the driver forwards model and permission to the host',
+    host.calls.model.at(-1)?.[1] === 'claude/opus' && host.calls.permission.at(-1)?.[1] === 'allow',
+    JSON.stringify({ model: host.calls.model, permission: host.calls.permission }),
+  );
+
+  const noWriters = { ...fakeBlankHost(), setModel: undefined, setPermissionMode: undefined };
+  const readOnlyCaps = createBlankSessionDriver({ host: noWriters }).capabilities();
+  ok(
+    'a host without the writers declares neither switch',
+    readOnlyCaps.modelSwitch === false && readOnlyCaps.permissionSwitch === false,
+    JSON.stringify(readOnlyCaps),
+  );
+
+  const capableBridge = createCanvasBridge({
+    drivers: {
+      claude: {
+        provider: 'claude',
+        capabilities: () => ({ modelSwitch: true, permissionSwitch: true }),
+        async setModel(sessionId, model) { host.calls.model.push([sessionId, model]); },
+        async setPermissionMode(sessionId, mode) { host.calls.permission.push([sessionId, mode]); },
+      },
+    },
+  });
+  await capableBridge.invoke('setModel', { sessionId: 'session-switch', model: 'claude/haiku' });
+  await capableBridge.invoke('setPermissionMode', { sessionId: 'session-switch', mode: 'ask' });
+  ok(
+    'the bridge routes a capable switch to the driver',
+    host.calls.model.at(-1)?.[1] === 'claude/haiku' && host.calls.permission.at(-1)?.[1] === 'ask',
+    JSON.stringify({ model: host.calls.model, permission: host.calls.permission }),
+  );
+
+  const gatedBridge = createCanvasBridge({
+    drivers: {
+      claude: {
+        provider: 'claude',
+        capabilities: () => ({}),
+        async setModel() { throw new Error('must not run without the capability'); },
+        async setPermissionMode() { throw new Error('must not run without the capability'); },
+      },
+    },
+  });
+  const model = await rejectsWith(gatedBridge.invoke('setModel', { sessionId: 's', model: 'x' }), (error) => error?.code === 'unsupported');
+  const permission = await rejectsWith(gatedBridge.invoke('setPermissionMode', { sessionId: 's', mode: 'ask' }), (error) => error?.code === 'unsupported');
+  ok(
+    'an undeclared switch is hidden as unsupported even when the method exists',
+    Boolean(model) && !model.unexpected && Boolean(permission) && !permission.unexpected,
+    JSON.stringify({ model, permission }),
+  );
 }
 
 console.log('\nThe plugin mounts the registry over ctx.storageDomain');
@@ -1004,6 +1083,176 @@ ok('read stays available under a set-aside registry', degradedRead?.provider ===
 const degradedFocus = await degradedBridge.invoke('focusFrame', { sessionId: 'session-x' });
 ok('focusFrame navigates without treating absence as fact', degradedFocus.frameId === 'session-x', JSON.stringify(degradedFocus));
 await degraded.close();
+
+console.log('\nThe model catalog: static aliases, the adapter catalog, live-runtime refresh');
+{
+  const catalog = createModelCatalog({ provider: 'claude' });
+  const seed = await catalog.listModels('claude');
+  ok(
+    'with no adapter or runtime the catalog is the static alias table',
+    seed.provider === 'claude' && seed.models.map((model) => model.id).join(',') === 'sonnet,opus,haiku',
+    JSON.stringify(seed),
+  );
+  ok(
+    'every seed entry names its provider route',
+    seed.models.every((model) => model.provider === 'claude' && typeof model.name === 'string' && model.name.length > 0),
+    JSON.stringify(seed.models),
+  );
+
+  const adapterBacked = createModelCatalog({
+    provider: 'claude',
+    llm: {
+      listModels: async (provider) => [
+        { provider, id: 'claude-sonnet-4-5', name: 'Claude Sonnet 4.5' },
+      ],
+    },
+  });
+  const fromAdapter = await adapterBacked.listModels('claude');
+  ok(
+    'an adapter catalog wins over the static aliases',
+    fromAdapter.models.map((model) => model.id).join(',') === 'claude-sonnet-4-5',
+    JSON.stringify(fromAdapter),
+  );
+
+  await adapterBacked.refresh('claude', [
+    { value: 'sonnet[1m]', displayName: 'Sonnet 1M' },
+    { id: 'haiku', name: 'Haiku live' },
+  ]);
+  const refreshed = await adapterBacked.listModels('claude');
+  ok(
+    'a live runtime refresh replaces the cached catalog',
+    refreshed.models.map((model) => model.id).join(',') === 'sonnet[1m],haiku'
+      && refreshed.models[0].name === 'Sonnet 1M',
+    JSON.stringify(refreshed),
+  );
+
+  const unknown = await createModelCatalog({ provider: 'claude' }).listModels('other');
+  ok('an unknown provider route has no model group', unknown.provider === 'other' && unknown.models.length === 0, JSON.stringify(unknown));
+}
+
+console.log('\nThe provider route is registered under the preset name exactly once');
+{
+  const calls = { adapters: [] };
+  const llm = {
+    listProviders: () => [],
+    registerAdapter: (providers, adapter) => {
+      calls.adapters.push({ providers: [...providers], adapter });
+      return () => {};
+    },
+  };
+  const result = ensureModelRoute({ llm, provider: 'claude' });
+  const registration = calls.adapters[0];
+  ok(
+    'an absent adapter is registered for the preset route',
+    result.registered === true && registration?.providers.join(',') === 'claude',
+    JSON.stringify({ result, calls: calls.adapters.map((entry) => entry.providers) }),
+  );
+  ok(
+    'the registered adapter preserves the route id in its provider metadata',
+    registration?.adapter.providerInfo('claude')?.id === 'claude',
+    JSON.stringify(registration?.adapter.providerInfo?.('claude')),
+  );
+  const models = await registration?.adapter.listModels('claude');
+  ok(
+    'the registered adapter advertises the static aliases',
+    models?.map((model) => model.id).join(',') === 'sonnet,opus,haiku',
+    JSON.stringify(models),
+  );
+
+  const already = { listProviders: () => [{ id: 'claude', name: 'Claude Code' }], registerAdapter: () => { throw new Error('must not replace'); } };
+  const second = ensureModelRoute({ llm: already, provider: 'claude' });
+  ok('an existing adapter is never replaced', second.registered === false, JSON.stringify(second));
+
+  // A faithful registry dispatches `listModels` to the adapter it holds. The
+  // catalog adapter must not call back into it, or the route recurses.
+  const faithful = {
+    adapters: [],
+    listProviders() { return this.adapters.flatMap((entry) => entry.providers.map((id) => ({ id }))) },
+    registerAdapter(providers, adapter) { this.adapters.push({ providers: [...providers], adapter }); return () => {} },
+    async listModels(route) {
+      const entry = this.adapters.find((candidate) => candidate.providers.includes(route));
+      return entry ? entry.adapter.listModels(route) : [];
+    },
+  };
+  ok('the faithful registry accepts the route', ensureModelRoute({ llm: faithful, provider: 'claude' }).registered === true);
+  const throughRegistry = await faithful.listModels('claude');
+  ok(
+    'a registry round-trip terminates at the static aliases',
+    throughRegistry.map((model) => model.id).join(',') === 'sonnet,opus,haiku',
+    JSON.stringify(throughRegistry.map((model) => model.id)),
+  );
+  const overRegistry = await createModelCatalog({ provider: 'claude', llm: faithful }).listModels('claude');
+  ok(
+    'a canvas catalog over the same registry also terminates',
+    overRegistry.models.map((model) => model.id).join(',') === 'sonnet,opus,haiku',
+    JSON.stringify(overRegistry.models.map((model) => model.id)),
+  );
+}
+
+console.log('\nA live runtime refreshes the catalog without starting one');
+{
+  const asked = [];
+  const catalog = createModelCatalog({
+    provider: 'claude',
+    liveRuntimes: () => [
+      { sessionId: 'live', runtime: { async supportedModels() { asked.push('claude'); return [{ id: 'live-opus', displayName: 'Live Opus' }]; } } },
+    ],
+  });
+  const live = await catalog.listModels('claude');
+  ok(
+    'supportedModels replaces the cached group',
+    asked.join() === 'claude' && live.models.map((model) => model.id).join(',') === 'live-opus' && live.models[0].name === 'Live Opus',
+    JSON.stringify({ asked, live }),
+  );
+  const other = await catalog.listModels('other');
+  ok('a different route is not refreshed from this provider runtime', asked.join() === 'claude' && other.models.length === 0, JSON.stringify({ asked, other }));
+
+  const failing = createModelCatalog({
+    provider: 'claude',
+    liveRuntimes: () => [{ runtime: { async supportedModels() { throw new Error('no catalog'); } } }],
+  });
+  const fallback = await failing.listModels('claude');
+  ok('a failed live refresh keeps the static table', fallback.models.map((model) => model.id).join(',') === 'sonnet,opus,haiku', JSON.stringify(fallback));
+}
+
+console.log('\nThe bridge lists only the current session provider model group');
+{
+  const asked = [];
+  const modelCatalog = {
+    async listModels(provider) {
+      asked.push(provider);
+      return { provider, models: [{ provider, id: `${provider}/sonnet`, name: 'Sonnet' }] };
+    },
+  };
+  const capable = {
+    ...fakeDriver(),
+    provider: 'claude',
+    capabilities() { return { modelSwitch: true }; },
+    async listModels() {},
+  };
+  const bridge = createCanvasBridge({
+    drivers: { claude: capable, other: { provider: 'other', capabilities: () => ({}), read: async (id) => ({ sessionId: id, provider: 'other' }) } },
+    modelCatalog,
+  });
+  const named = await bridge.invoke('listModels', { provider: 'claude' });
+  ok('an explicit provider selects that group', named.provider === 'claude' && named.models[0]?.id === 'claude/sonnet', JSON.stringify(named));
+  ok('the bridge forwards the provider exactly once', asked.join(',') === 'claude', JSON.stringify(asked));
+
+  const created = await bridge.invoke('create', { provider: 'claude', cwd: '/work' });
+  const bySession = await bridge.invoke('listModels', { sessionId: created.sessionId });
+  ok('a known canvas session derives its provider', bySession.provider === 'claude' && asked.at(-1) === 'claude', JSON.stringify({ bySession, asked }));
+
+  const oneDriver = createCanvasBridge({
+    drivers: { claude: capable },
+    modelCatalog,
+  });
+  const sole = await oneDriver.invoke('listModels', {});
+  ok('a sole driver supplies the group when the caller names none', sole.provider === 'claude', JSON.stringify(sole));
+
+  let missing = null;
+  try { await bridge.invoke('listModels', { sessionId: 'never-seen' }); } catch (error) { missing = error; }
+  ok('an unknown session without a named provider is a bad request', missing?.code === 'bad-request', JSON.stringify(missing && { code: missing.code, message: missing.message }));
+}
 
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);
