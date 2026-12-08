@@ -50,6 +50,10 @@ export interface CanvasEdgeRef {
   stroke: CanvasEdgeStroke;
   kind: CanvasEdgeKind;
   contextDepth?: 'full';
+  /** Position of this injection in the pending turn's staged order. Absent =
+   *  the edge's document order. Reordering chips writes it; depth never
+   *  changes (#34). */
+  contextOrder?: number;
   createdAt: string;
 }
 
@@ -65,13 +69,58 @@ export interface CanvasTurnRef {
   collapsed?: boolean;
 }
 
+/** What a staged or frozen source is. A `file` is a pointer (a path), never
+ *  copied content; the rest name a node or a session turn by id. */
+export type CanvasSourceKind = 'session-turn' | 'canvas-node' | 'note' | 'file' | 'link';
+
+/** One explicitly staged source on a pending turn. Edge-drawn injections are
+ *  recorded on the edge itself; this array carries only items that have no
+ *  edge (today: a bare file path typed into the composer). It holds refs and
+ *  order, never content (ADR 0005), and sits beside `pendingTurns` rather
+ *  than inside a pending ref so that ref's #32 shape stays unchanged. */
+export interface CanvasStagedSourceRef {
+  /** The pending turn these sources belong to. */
+  turnNodeId: string;
+  /** Target session, so unbinding that session drops the staged refs. */
+  sessionId: string;
+  kind: CanvasSourceKind;
+  sourceId: string;
+  order: number;
+  sourceNodeId?: string;
+  sourceSessionId?: string;
+  sourceTurnId?: string;
+  /** `file` only: the absolute path injected as a bare `@path`. */
+  path?: string;
+  /** `file` only: the display name. */
+  name?: string;
+}
+
+/** A source a sent turn carried. Its minimal shape is the ADR 0012 contract:
+ *  source kind, source id, the session/turn or node identity, and `frozenAt`.
+ *  It sits beside the turn ref it belongs to (`turnNodeId` is stable across
+ *  the pending → turn bind) so redo can re-derive the payload instead of
+ *  re-sending a stored copy. */
+export interface CanvasFrozenSourceRef {
+  turnNodeId: string;
+  frameId: string;
+  sessionId: string;
+  frozenAt: string;
+  order: number;
+  sourceKind: CanvasSourceKind;
+  sourceId: string;
+  sourceSessionId?: string;
+  sourceTurnId?: string;
+  sourceNodeId?: string;
+}
+
 /** A turn the composer created but the host has not named yet. The question
  *  is the one exception to "no turn content": the pending node cannot be
  *  re-derived from a host that does not know it yet, and a reload must show
  *  what the person typed. `turnId` doubles as the send idempotency key.
  *  `submittedAt` is set immediately before the prompt: only such a pending
  *  turn is resumed on reconnect, so an unsent draft is never fired by a
- *  reload. Staged/frozen references are #34's to persist. */
+ *  reload. Staged and frozen source refs live beside this array, never inside
+ *  the pending ref (#34). */
 export interface CanvasPendingTurnRef {
   nodeId: string;
   frameId: string;
@@ -92,6 +141,10 @@ export interface CanvasDocument {
   /** Cross-context edges are the only record of a reference or injection:
    *  no canvas node stores a reference list (ADR 0006). */
   edges: CanvasEdgeRef[];
+  /** Explicit staged refs (those with no edge), beside the pending refs. */
+  stagedSources: CanvasStagedSourceRef[];
+  /** Sources already sent, beside the turn refs they belong to (#34). */
+  frozenSources: CanvasFrozenSourceRef[];
 }
 
 export interface CanvasFrameInput {
@@ -130,6 +183,8 @@ export function emptyCanvasDocument(canvasId: string): CanvasDocument {
     turns: [],
     pendingTurns: [],
     edges: [],
+    stagedSources: [],
+    frozenSources: [],
   };
 }
 
@@ -149,6 +204,8 @@ export function parseCanvasDocument(raw: unknown): CanvasDocument | null {
   if (value.turns !== undefined && !Array.isArray(value.turns)) return null;
   if (value.pendingTurns !== undefined && !Array.isArray(value.pendingTurns)) return null;
   if (value.edges !== undefined && !Array.isArray(value.edges)) return null;
+  if (value.stagedSources !== undefined && !Array.isArray(value.stagedSources)) return null;
+  if (value.frozenSources !== undefined && !Array.isArray(value.frozenSources)) return null;
 
   const frames: CanvasFrameRef[] = [];
   for (const frame of (value.frames as unknown[] | undefined) ?? []) {
@@ -170,6 +227,16 @@ export function parseCanvasDocument(raw: unknown): CanvasDocument | null {
     const ref = parseEdgeRef(edge);
     if (ref) edges.push(ref);
   }
+  const stagedSources: CanvasStagedSourceRef[] = [];
+  for (const source of (value.stagedSources as unknown[] | undefined) ?? []) {
+    const ref = parseStagedSourceRef(source);
+    if (ref) stagedSources.push(ref);
+  }
+  const frozenSources: CanvasFrozenSourceRef[] = [];
+  for (const source of (value.frozenSources as unknown[] | undefined) ?? []) {
+    const ref = parseFrozenSourceRef(source);
+    if (ref) frozenSources.push(ref);
+  }
 
   return {
     schemaVersion: CANVAS_DOCUMENT_SCHEMA_VERSION,
@@ -178,6 +245,8 @@ export function parseCanvasDocument(raw: unknown): CanvasDocument | null {
     turns,
     pendingTurns,
     edges,
+    stagedSources,
+    frozenSources,
   };
 }
 
@@ -247,6 +316,68 @@ function parsePendingTurnRef(raw: unknown): CanvasPendingTurnRef | null {
   return ref;
 }
 
+const SOURCE_KINDS = new Set<CanvasSourceKind>(['session-turn', 'canvas-node', 'note', 'file', 'link']);
+
+/** A staged ref is rebuilt from its allowed keys only. Content (a note body,
+ *  a fetched page) never lives here. */
+function parseStagedSourceRef(raw: unknown): CanvasStagedSourceRef | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const value = raw as Record<string, unknown>;
+  if (
+    typeof value.turnNodeId !== 'string'
+    || typeof value.sessionId !== 'string'
+    || typeof value.kind !== 'string'
+    || !SOURCE_KINDS.has(value.kind as CanvasSourceKind)
+    || typeof value.sourceId !== 'string'
+    || typeof value.order !== 'number'
+  ) {
+    return null;
+  }
+  const ref: CanvasStagedSourceRef = {
+    turnNodeId: value.turnNodeId,
+    sessionId: value.sessionId,
+    kind: value.kind as CanvasSourceKind,
+    sourceId: value.sourceId,
+    order: value.order,
+  };
+  if (typeof value.sourceNodeId === 'string') ref.sourceNodeId = value.sourceNodeId;
+  if (typeof value.sourceSessionId === 'string') ref.sourceSessionId = value.sourceSessionId;
+  if (typeof value.sourceTurnId === 'string') ref.sourceTurnId = value.sourceTurnId;
+  if (typeof value.path === 'string') ref.path = value.path;
+  if (typeof value.name === 'string') ref.name = value.name;
+  return ref;
+}
+
+function parseFrozenSourceRef(raw: unknown): CanvasFrozenSourceRef | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const value = raw as Record<string, unknown>;
+  if (
+    typeof value.turnNodeId !== 'string'
+    || typeof value.frameId !== 'string'
+    || typeof value.sessionId !== 'string'
+    || typeof value.frozenAt !== 'string'
+    || typeof value.order !== 'number'
+    || typeof value.sourceKind !== 'string'
+    || !SOURCE_KINDS.has(value.sourceKind as CanvasSourceKind)
+    || typeof value.sourceId !== 'string'
+  ) {
+    return null;
+  }
+  const ref: CanvasFrozenSourceRef = {
+    turnNodeId: value.turnNodeId,
+    frameId: value.frameId,
+    sessionId: value.sessionId,
+    frozenAt: value.frozenAt,
+    order: value.order,
+    sourceKind: value.sourceKind as CanvasSourceKind,
+    sourceId: value.sourceId,
+  };
+  if (typeof value.sourceSessionId === 'string') ref.sourceSessionId = value.sourceSessionId;
+  if (typeof value.sourceTurnId === 'string') ref.sourceTurnId = value.sourceTurnId;
+  if (typeof value.sourceNodeId === 'string') ref.sourceNodeId = value.sourceNodeId;
+  return ref;
+}
+
 const EDGE_STROKES = new Set<CanvasEdgeStroke>(['solid', 'dashed', 'dotted']);
 const EDGE_KINDS = new Set<CanvasEdgeKind>(['reference', 'injection', 'continuation']);
 
@@ -275,6 +406,7 @@ function parseEdgeRef(raw: unknown): CanvasEdgeRef | null {
     createdAt: typeof value.createdAt === 'string' ? value.createdAt : '',
   };
   if (value.contextDepth === 'full') ref.contextDepth = 'full';
+  if (typeof value.contextOrder === 'number') ref.contextOrder = value.contextOrder;
   return ref;
 }
 
@@ -348,6 +480,27 @@ export function rebindSession(doc: CanvasDocument, oldSessionId: string, newSess
       source: rebindNodeId(edge.source, oldSessionId, newSessionId),
       target: rebindNodeId(edge.target, oldSessionId, newSessionId),
     })),
+    stagedSources: doc.stagedSources.map((source) => (
+      source.sessionId === oldSessionId
+        ? {
+          ...source,
+          sessionId: newSessionId,
+          turnNodeId: rebindNodeId(source.turnNodeId, oldSessionId, newSessionId),
+        }
+        : source
+    )),
+    // A blank session has no sent turns, but binding state must stay
+    // internally consistent if a ref ever exists.
+    frozenSources: doc.frozenSources.map((source) => (
+      source.sessionId === oldSessionId
+        ? {
+          ...source,
+          sessionId: newSessionId,
+          frameId: source.frameId === `session-frame:${oldSessionId}` ? `session-frame:${newSessionId}` : source.frameId,
+          turnNodeId: rebindNodeId(source.turnNodeId, oldSessionId, newSessionId),
+        }
+        : source
+    )),
   };
 }
 
@@ -371,6 +524,8 @@ export function unbindSession(doc: CanvasDocument, sessionId: string): CanvasDoc
     turns: doc.turns.filter((turn) => turn.sessionId !== sessionId),
     pendingTurns: doc.pendingTurns.filter((turn) => turn.sessionId !== sessionId),
     edges: doc.edges.filter((edge) => !touchesSession(edge.source) && !touchesSession(edge.target)),
+    stagedSources: doc.stagedSources.filter((source) => source.sessionId !== sessionId),
+    frozenSources: doc.frozenSources.filter((source) => source.sessionId !== sessionId),
   };
 }
 
@@ -416,8 +571,51 @@ export function upsertPendingTurnRef(
   return { ...doc, pendingTurns };
 }
 
+/** The explicitly staged refs of one pending turn, in staged order. */
+export function stagedSourcesOf(doc: CanvasDocument, turnNodeId: string): CanvasStagedSourceRef[] {
+  return doc.stagedSources
+    .filter((source) => source.turnNodeId === turnNodeId)
+    .sort((left, right) => left.order - right.order);
+}
+
+/** Replace every explicitly staged source on one pending turn. */
+export function replaceStagedSources(
+  doc: CanvasDocument,
+  turnNodeId: string,
+  refs: readonly CanvasStagedSourceRef[],
+): CanvasDocument {
+  const others = doc.stagedSources.filter((source) => source.turnNodeId !== turnNodeId);
+  return { ...doc, stagedSources: [...others, ...refs] };
+}
+
+/** The frozen refs one sent turn carries, in payload order. */
+export function frozenSourcesOf(doc: CanvasDocument, turnNodeId: string): CanvasFrozenSourceRef[] {
+  return doc.frozenSources
+    .filter((source) => source.turnNodeId === turnNodeId)
+    .sort((left, right) => left.order - right.order);
+}
+
+/** Replace one turn's frozen refs. A retry keeps the first freeze: the refs
+ *  were written before the prompt, so re-sending must not restamp them. */
+export function replaceFrozenSources(
+  doc: CanvasDocument,
+  turnNodeId: string,
+  refs: readonly CanvasFrozenSourceRef[],
+): CanvasDocument {
+  const others = doc.frozenSources.filter((source) => source.turnNodeId !== turnNodeId);
+  return { ...doc, frozenSources: [...others, ...refs] };
+}
+
+export function removeFrozenSources(doc: CanvasDocument, turnNodeId: string): CanvasDocument {
+  return { ...doc, frozenSources: doc.frozenSources.filter((source) => source.turnNodeId !== turnNodeId) };
+}
+
 export function removePendingTurnRef(doc: CanvasDocument, nodeId: string): CanvasDocument {
-  return { ...doc, pendingTurns: doc.pendingTurns.filter((turn) => turn.nodeId !== nodeId) };
+  return {
+    ...doc,
+    pendingTurns: doc.pendingTurns.filter((turn) => turn.nodeId !== nodeId),
+    stagedSources: doc.stagedSources.filter((source) => source.turnNodeId !== nodeId),
+  };
 }
 
 /** Add or replace one edge by id. Replacing is only for CRUD bookkeeping;
@@ -433,6 +631,20 @@ export function addCanvasEdge(doc: CanvasDocument, edge: CanvasEdgeRef): CanvasD
 
 export function removeCanvasEdge(doc: CanvasDocument, edgeId: string): CanvasDocument {
   return { ...doc, edges: doc.edges.filter((edge) => edge.edgeId !== edgeId) };
+}
+
+/** Reorder staged injection chips: only `contextOrder` changes, never depth. */
+export function setCanvasEdgeContextOrders(
+  doc: CanvasDocument,
+  orders: ReadonlyMap<string, number>,
+): CanvasDocument {
+  if (orders.size === 0) return doc;
+  return {
+    ...doc,
+    edges: doc.edges.map((edge) => (
+      orders.has(edge.edgeId) ? { ...edge, contextOrder: orders.get(edge.edgeId) } : edge
+    )),
+  };
 }
 
 export function removeCanvasEdges(doc: CanvasDocument, edgeIds: Iterable<string>): CanvasDocument {

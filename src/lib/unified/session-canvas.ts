@@ -38,15 +38,21 @@ import {
   addFrame,
   canvasDocumentKey,
   emptyCanvasDocument,
+  frozenSourcesOf,
   moveFrame,
   parseCanvasDocument,
   readCanvasDocument,
   removeCanvasEdge,
   removeCanvasEdges,
   removeCanvasEdgesTouching,
+  removeFrozenSources,
   removePendingTurnRef,
+  replaceFrozenSources,
+  replaceStagedSources,
   saveCanvasDocument,
+  setCanvasEdgeContextOrders,
   setFrameCollapsed,
+  stagedSourcesOf,
   unbindSession,
   upsertPendingTurnRef,
   upsertTurnRef,
@@ -54,10 +60,22 @@ import {
   type CanvasDocumentStorage,
   type CanvasEdgeRef,
   type CanvasFrameRef,
+  type CanvasFrozenSourceRef,
   type CanvasPendingTurnRef,
   type CanvasPosition,
+  type CanvasStagedSourceRef,
   type CanvasTurnRef,
 } from './canvas-document';
+import {
+  compileTurnPayload,
+  isSensitivePath,
+  stagedSourceDetail,
+  type CanvasSourceFacts,
+  type PayloadEstimate,
+  type PayloadOmitReason,
+  type StagedSource,
+  type StagedSourceKind,
+} from './payload';
 import {
   edgeForGesture,
   parseSessionTurnNodeId,
@@ -123,6 +141,21 @@ export type SendDisabledReason =
   | 'lifecycle'
   | 'unsupported';
 
+/** One staged item on the unsent turn, as the composer's chip list sees it.
+ *  `omittedReason` marks a source the payload will leave out (and why);
+ *  `sensitivePath` warns about a bare `@path` without blocking it (#34). */
+export interface SessionStagedChip {
+  sourceId: string;
+  kind: StagedSourceKind;
+  /** The source-specific name (session label, node title, file name, host).
+   *  The composer localizes the kind and turn wording around it. */
+  detail?: string;
+  turnIndex?: number;
+  sensitivePath?: string;
+  omittedReason?: PayloadOmitReason;
+  fileStateStale?: boolean;
+}
+
 export interface SessionFrameData {
   stepKind: 'session-frame';
   sessionId: string;
@@ -160,6 +193,11 @@ export interface SessionFrameData {
   /** Unsent turns a frame removal would discard (the confirm names the count). */
   pendingCount: number;
   canUnbind: boolean;
+  /** Items staged on the frame's unsent turn, in payload order. Only a draft
+   *  can be staged into; a sent turn is frozen (#34). */
+  stagedChips: SessionStagedChip[];
+  /** Display-only payload estimate; the canvas never truncates or blocks. */
+  estimatePayload?: (sessionId: string, question: string) => PayloadEstimate;
   /** Latest completed turn's context footprint, or the unreported fact. */
   usage: FrameUsageHeader;
   /** Latest completed compaction, if the provider reports compaction. */
@@ -176,6 +214,12 @@ export interface SessionFrameData {
   onUnbind?: (sessionId: string) => void;
   onSetModel?: (sessionId: string, model: string) => void;
   onSetPermissionMode?: (sessionId: string, mode: string) => void;
+  /** Remove a staged item from the unsent turn. */
+  onUnstageSource?: (sessionId: string, sourceId: string) => void;
+  /** Move a staged item one place up (`-1`) or down (`1`). */
+  onMoveStagedSource?: (sessionId: string, sourceId: string, delta: -1 | 1) => void;
+  /** Stage a local file by absolute path; content is never copied. */
+  onStageFilePath?: (sessionId: string, path: string) => void;
 }
 
 /** The turn-detail block this ticket owns (#45). Timeline, approval and status
@@ -250,6 +294,9 @@ export interface SessionCanvasOptions {
   /** Resolve a project canvas node's kind for edge validation. Session ids are
    *  recognised by prefix without asking. Unknown nodes read as canvas nodes. */
   nodeKind?: (nodeId: string) => CanvasNodeKind | 'frame' | undefined;
+  /** Resolve the facts a project canvas node contributes to a staged payload.
+   *  Content is read at freeze time; the canvas document only keeps refs. */
+  resolveCanvasSource?: (nodeId: string) => CanvasSourceFacts | undefined;
   /** Called once a send is submitted with the canvas nodes that went into
    *  its staged context. The app freezes them: a sent source is read-only
    *  until explicitly unfrozen (#32). */
@@ -285,6 +332,7 @@ export class SessionCanvas {
   private onFreezeSources: ((nodeIds: string[], at: string) => void) | undefined;
   private onOpenDetail: ((sessionId: string, turnId: string) => void) | undefined;
   private nodeKind: ((nodeId: string) => CanvasNodeKind | 'frame' | undefined) | undefined;
+  private resolveCanvasSource: ((nodeId: string) => CanvasSourceFacts | undefined) | undefined;
   private usageDensity: UsageDensity;
 
   private projection = new SessionProjection();
@@ -321,6 +369,7 @@ export class SessionCanvas {
     this.onFreezeSources = options.onFreezeSources;
     this.onOpenDetail = options.onOpenDetail;
     this.nodeKind = options.nodeKind;
+    this.resolveCanvasSource = options.resolveCanvasSource;
     // Density is DSH's preference, advertised on the boot global; the canvas
     // never grows a setting of its own (ADR 0009).
     this.usageDensity = injectedUsageDensity();
@@ -345,9 +394,11 @@ export class SessionCanvas {
     onFreezeSources?: (nodeIds: string[], at: string) => void;
     onOpenDetail?: (sessionId: string, turnId: string) => void;
     nodeKind?: (nodeId: string) => CanvasNodeKind | 'frame' | undefined;
+    resolveCanvasSource?: (nodeId: string) => CanvasSourceFacts | undefined;
   }): void {
     if (callbacks.placement) this.placement = callbacks.placement;
     if (callbacks.nodeKind) this.nodeKind = callbacks.nodeKind;
+    this.resolveCanvasSource = callbacks.resolveCanvasSource;
     this.onToggleCollapse = callbacks.onToggleCollapse;
     this.onConfigure = callbacks.onConfigure;
     this.onFreezeSources = callbacks.onFreezeSources;
@@ -521,6 +572,8 @@ export class SessionCanvas {
           runningTurnId: runningTurn?.status === 'running' ? runningTurn.turnId : undefined,
           pendingCount: this.pendingCount(frame.sessionId),
           canUnbind: this.writable,
+          stagedChips: this.stagedChipsFor(frame.sessionId),
+          estimatePayload: this.estimatePayload,
           usage: frameUsageHeader(frame.turns, frame.capabilities),
           compaction: frameCompactionHeader(frame.compactions, frame.capabilities),
           onToggleCollapse: this.onToggleCollapse,
@@ -532,6 +585,9 @@ export class SessionCanvas {
           onUnbind: this.handleUnbind,
           onSetModel: this.handleSetModel,
           onSetPermissionMode: this.handleSetPermissionMode,
+          onUnstageSource: this.handleUnstageSource,
+          onMoveStagedSource: this.handleMoveStagedSource,
+          onStageFilePath: this.handleStageFilePath,
         },
         selected: this.selected.has(frameRef.frameId),
         draggable: true,
@@ -1030,6 +1086,356 @@ export class SessionCanvas {
     void this.setPermissionMode(sessionId, mode);
   };
 
+  private readonly handleUnstageSource = (sessionId: string, sourceId: string): void => {
+    this.unstageSource(sessionId, sourceId);
+  };
+
+  private readonly handleMoveStagedSource = (sessionId: string, sourceId: string, delta: -1 | 1): void => {
+    this.moveStagedSource(sessionId, sourceId, delta);
+  };
+
+  private readonly handleStageFilePath = (sessionId: string, path: string): void => {
+    this.stageFilePath(sessionId, path);
+  };
+
+  /** Stage a local file by absolute path on the frame's unsent turn. Only the
+   *  pointer is kept; the file's content is never read or copied (#34). */
+  stageFilePath(sessionId: string, path: string): void {
+    const trimmed = path.trim();
+    if (!trimmed || !this.writable) return;
+    const created = this.composeTurn(sessionId);
+    if (!created) return;
+    const draft = this.draftOf(sessionId);
+    if (!draft) return;
+    const sourceId = `file:${trimmed}`;
+    const staged = stagedSourcesOf(this.doc, draft.nodeId);
+    if (staged.some((ref) => ref.sourceId === sourceId)) return;
+    const order = this.nextStagedOrder(draft.nodeId, staged);
+    this.doc = replaceStagedSources(this.doc, draft.nodeId, [
+      ...staged,
+      {
+        turnNodeId: draft.nodeId,
+        sessionId,
+        kind: 'file',
+        sourceId,
+        order,
+        path: trimmed,
+        name: basename(trimmed),
+      },
+    ]);
+    this.saveSoon();
+    this.notify();
+  }
+
+  /** Remove a staged item. An edge-sourced item loses the edge; an explicit
+   *  file ref is dropped from the pending turn's staged list. */
+  unstageSource(sessionId: string, sourceId: string): void {
+    const draft = this.draftOf(sessionId);
+    if (!draft || !this.writable) return;
+    const doomed: string[] = [];
+    for (const [position, edge] of this.doc.edges.entries()) {
+      if (edge.kind !== 'injection' || edge.target !== draft.nodeId) continue;
+      const source = this.stagedSourceOfNode(edge.source, edge.contextOrder ?? position);
+      if (source?.sourceId === sourceId) doomed.push(edge.edgeId);
+    }
+    let doc = removeCanvasEdges(this.doc, doomed);
+    for (const edgeId of doomed) this.selectedEdges.delete(edgeId);
+    const staged = stagedSourcesOf(doc, draft.nodeId);
+    const remaining = staged.filter((ref) => ref.sourceId !== sourceId);
+    if (remaining.length !== staged.length) {
+      doc = replaceStagedSources(doc, draft.nodeId, remaining);
+    }
+    if (doc === this.doc) return;
+    this.doc = doc;
+    this.saveSoon();
+    this.notify();
+  }
+
+  /** Reorder staged items. Only the shared order fields change; edge depth,
+   *  kinds and sources stay untouched (#34). */
+  moveStagedSource(sessionId: string, sourceId: string, delta: -1 | 1): void {
+    const draft = this.draftOf(sessionId);
+    if (!draft || !this.writable) return;
+    const entries: {
+      sourceId: string;
+      edgeId?: string;
+      staged?: CanvasStagedSourceRef;
+      order: number;
+    }[] = [];
+    for (const [position, edge] of this.doc.edges.entries()) {
+      if (edge.kind !== 'injection' || edge.target !== draft.nodeId) continue;
+      const source = this.stagedSourceOfNode(edge.source, edge.contextOrder ?? position);
+      if (!source) continue;
+      entries.push({ sourceId: source.sourceId, edgeId: edge.edgeId, order: edge.contextOrder ?? position });
+    }
+    for (const [position, ref] of stagedSourcesOf(this.doc, draft.nodeId).entries()) {
+      entries.push({ sourceId: ref.sourceId, staged: ref, order: ref.order ?? position });
+    }
+    entries.sort((left, right) => left.order - right.order || left.sourceId.localeCompare(right.sourceId));
+    const index = entries.findIndex((entry) => entry.sourceId === sourceId);
+    const target = index + delta;
+    if (index === -1 || target < 0 || target >= entries.length) return;
+    [entries[index], entries[target]] = [entries[target], entries[index]];
+    const edgeOrders = new Map<string, number>();
+    const staged: CanvasStagedSourceRef[] = [];
+    entries.forEach((entry, order) => {
+      if (entry.edgeId) edgeOrders.set(entry.edgeId, order);
+      if (entry.staged) staged.push({ ...entry.staged, order });
+    });
+    let doc = setCanvasEdgeContextOrders(this.doc, edgeOrders);
+    doc = replaceStagedSources(doc, draft.nodeId, staged);
+    this.doc = doc;
+    this.saveSoon();
+    this.notify();
+  }
+
+  /** The display estimate, recomputed from the live staged items. Never
+   *  truncates: it is a readout, not a budget (#34). */
+  estimatePayload = (sessionId: string, question: string): PayloadEstimate => {
+    const draft = this.draftOf(sessionId);
+    const sources = draft ? this.collectStagedSources(draft.nodeId) : [];
+    return compileTurnPayload(sources, question).estimate;
+  };
+
+  /** The node ids a pending turn carries: injection edges into it plus every
+   *  source the caller named. Freezing is by node id, independent of whether
+   *  the payload compiler can read the node's facts. */
+  private injectionSources(pendingNodeId: string, explicit?: readonly string[]): string[] {
+    const sources = new Set(explicit ?? []);
+    for (const edge of this.doc.edges) {
+      if (edge.kind === 'injection' && edge.target === pendingNodeId) sources.add(edge.source);
+    }
+    return [...sources];
+  }
+
+  private draftOf(sessionId: string): CanvasPendingTurnRef | undefined {
+    return this.doc.pendingTurns.find(
+      (turn) => turn.sessionId === sessionId && turn.submittedAt === undefined,
+    );
+  }
+
+  private nextStagedOrder(pendingNodeId: string, staged: readonly CanvasStagedSourceRef[]): number {
+    let order = -1;
+    for (const [position, edge] of this.doc.edges.entries()) {
+      if (edge.kind === 'injection' && edge.target === pendingNodeId) {
+        order = Math.max(order, edge.contextOrder ?? position);
+      }
+    }
+    for (const ref of staged) order = Math.max(order, ref.order);
+    return order + 1;
+  }
+
+  /** Every source an unsent turn would carry, in staged order. Injection
+   *  edges into the draft come first, then explicitly staged file refs and
+   *  caller-named sources. */
+  private collectStagedSources(
+    pendingNodeId: string,
+    explicit?: readonly string[],
+  ): StagedSource[] {
+    const sources: StagedSource[] = [];
+    const seen = new Set<string>();
+    let nextOrder = 0;
+    for (const [position, edge] of this.doc.edges.entries()) {
+      if (edge.kind !== 'injection' || edge.target !== pendingNodeId) continue;
+      if (seen.has(edge.source)) continue;
+      seen.add(edge.source);
+      const order = edge.contextOrder ?? position;
+      nextOrder = Math.max(nextOrder, order + 1);
+      const source = this.stagedSourceOfNode(edge.source, order);
+      if (source) sources.push(source);
+    }
+    for (const ref of stagedSourcesOf(this.doc, pendingNodeId)) {
+      if (ref.kind === 'file') {
+        const source = this.fileSourceFromStagedRef(ref, nextOrder);
+        nextOrder = Math.max(nextOrder, ref.order + 1);
+        if (source) sources.push(source);
+        continue;
+      }
+      const nodeId = ref.sourceNodeId ?? ref.sourceId;
+      const source = this.stagedSourceOfNode(nodeId, ref.order);
+      if (source) sources.push(source);
+    }
+    for (const nodeId of explicit ?? []) {
+      if (seen.has(nodeId)) continue;
+      seen.add(nodeId);
+      const source = this.stagedSourceOfNode(nodeId, nextOrder++);
+      if (source) sources.push(source);
+    }
+    return sources;
+  }
+
+  private fileSourceFromStagedRef(
+    ref: Pick<CanvasStagedSourceRef, 'kind' | 'sourceId' | 'order' | 'path' | 'name' | 'sourceNodeId'>,
+    fallbackOrder: number,
+  ): StagedSource | undefined {
+    if (ref.sourceNodeId) {
+      const facts = this.resolveCanvasSource?.(ref.sourceNodeId);
+      if (facts?.kind === 'file') return this.sourceFromFacts(facts, ref.order);
+    }
+    const path = ref.path ?? (ref.sourceId.startsWith('file:') ? ref.sourceId.slice('file:'.length) : undefined);
+    if (!path) return undefined;
+    return {
+      kind: 'file',
+      sourceId: ref.sourceId,
+      order: ref.order ?? fallbackOrder,
+      name: ref.name ?? basename(path),
+      path,
+    };
+  }
+
+  /** A canvas node or session turn as a staged source. A session turn in a
+   *  lifecycle state the payload refuses is still returned: the chip states
+   *  why it is left out, rather than the item silently vanishing. */
+  private stagedSourceOfNode(nodeId: string, order: number): StagedSource | undefined {
+    if (nodeId.startsWith('session-frame:')) return undefined;
+    const parsed = parseSessionTurnNodeId(nodeId);
+    if (parsed) {
+      const endpoint = this.resolveEndpoint(nodeId);
+      if (!endpoint || endpoint.kind !== 'session-turn') return undefined;
+      const frame = this.projection.frame(parsed.sessionId);
+      const turnId = endpoint.turnId;
+      const position = frame?.turns.findIndex((turn) => turn.turnId === turnId) ?? -1;
+      if (!frame || position === -1) {
+        return {
+          kind: 'session-turn',
+          sourceId: `turn:${parsed.sessionId}:${turnId}`,
+          order,
+          sessionId: parsed.sessionId,
+          turnIndex: endpoint.index,
+          depth: 'full',
+          turns: [],
+          status: endpoint.status,
+        };
+      }
+      const chain = frame.turns
+        .slice(0, position + 1)
+        .filter((turn) => turn.status === 'completed' || turn.turnId === turnId);
+      return {
+        kind: 'session-turn',
+        sourceId: `turn:${parsed.sessionId}:${turnId}`,
+        order,
+        sessionId: parsed.sessionId,
+        label: frame.title,
+        turnIndex: frame.turns[position].index,
+        depth: 'full',
+        turns: chain.map((turn) => ({
+          turnId: turn.turnId,
+          question: turn.question ?? '',
+          answer: turn.answer,
+        })),
+        status: endpoint.status,
+        archived: frame.status === 'archived',
+      };
+    }
+    const facts = this.resolveCanvasSource?.(nodeId);
+    if (!facts) return undefined;
+    return this.sourceFromFacts(facts, order);
+  }
+
+  private sourceFromFacts(facts: CanvasSourceFacts, order: number): StagedSource | undefined {
+    if (facts.kind === 'file') {
+      return {
+        kind: 'file',
+        sourceId: facts.path ? `file:${facts.path}` : `file:${facts.nodeId}`,
+        order,
+        nodeId: facts.nodeId,
+        name: facts.name,
+        path: facts.path,
+        fingerprint: facts.fingerprint,
+        archived: facts.archived,
+      };
+    }
+    if (facts.kind === 'note') {
+      return {
+        kind: 'note',
+        sourceId: `note:${facts.nodeId}`,
+        order,
+        nodeId: facts.nodeId,
+        text: facts.text,
+        archived: facts.archived,
+      };
+    }
+    if (facts.kind === 'link') {
+      return {
+        kind: 'link',
+        sourceId: `link:${facts.nodeId}`,
+        order,
+        nodeId: facts.nodeId,
+        url: facts.url,
+        capturedAt: facts.capturedAt,
+        text: facts.text,
+        archived: facts.archived,
+      };
+    }
+    return {
+      kind: 'canvas-node',
+      sourceId: `node:${facts.nodeId}`,
+      order,
+      nodeId: facts.nodeId,
+      title: facts.title,
+      question: facts.question,
+      answer: facts.answer,
+      trail: facts.trail,
+      archived: facts.archived,
+    };
+  }
+
+  /** A persisted frozen ref back into the source facts a retry compiles from.
+   *  The ref names the source; its content is re-read from that source. */
+  private stagedSourceFromFrozen(ref: CanvasFrozenSourceRef): StagedSource | undefined {
+    if (ref.sourceKind === 'file' && !ref.sourceNodeId) {
+      const path = ref.sourceId.startsWith('file:') ? ref.sourceId.slice('file:'.length) : undefined;
+      if (!path) return undefined;
+      return this.fileSourceFromStagedRef(
+        { kind: 'file', sourceId: ref.sourceId, order: ref.order, path, name: basename(path) },
+        ref.order,
+      );
+    }
+    if (ref.sourceKind === 'session-turn') {
+      if (!ref.sourceSessionId || !ref.sourceTurnId) return undefined;
+      return this.stagedSourceOfNode(
+        `session-turn:${ref.sourceSessionId}:${ref.sourceTurnId}`,
+        ref.order,
+      );
+    }
+    if (!ref.sourceNodeId) return undefined;
+    const facts = this.resolveCanvasSource?.(ref.sourceNodeId);
+    if (!facts || facts.kind !== ref.sourceKind) return undefined;
+    return this.sourceFromFacts(facts, ref.order);
+  }
+
+  private stagedChipsFor(sessionId: string): SessionStagedChip[] {
+    const draft = this.draftOf(sessionId);
+    if (!draft) return [];
+    const sources = this.collectStagedSources(draft.nodeId);
+    if (sources.length === 0) return [];
+    const compilation = compileTurnPayload(sources, '');
+    const omitted = new Map(compilation.omitted.map((entry) => [entry.sourceId, entry.reason]));
+    const seen = new Set<string>();
+    const chips: SessionStagedChip[] = [];
+    for (const source of [...sources].sort(
+      (left, right) => left.order - right.order || left.sourceId.localeCompare(right.sourceId),
+    )) {
+      if (seen.has(source.sourceId)) continue;
+      seen.add(source.sourceId);
+      const { detail, turnIndex } = stagedSourceDetail(source);
+      const chip: SessionStagedChip = {
+        sourceId: source.sourceId,
+        kind: source.kind,
+        ...(detail ? { detail } : {}),
+        ...(turnIndex !== undefined ? { turnIndex } : {}),
+      };
+      const reason = omitted.get(source.sourceId);
+      if (reason) chip.omittedReason = reason;
+      if (source.kind === 'file' && source.path && isSensitivePath(source.path)) {
+        chip.sensitivePath = source.path;
+      }
+      if (source.kind === 'session-turn' && source.fileStateStale) chip.fileStateStale = true;
+      chips.push(chip);
+    }
+    return chips;
+  }
+
   /** The composer's first keystroke creates the optimistic pending node, so a
    *  canvas node can be dragged into it before the question is sent (#33).
    *  Only one unsent draft exists per frame; a submitted pending turn, or one
@@ -1129,13 +1535,45 @@ export class SessionCanvas {
       // Written before the prompt: only a submitted pending turn is resumed.
       submittedAt,
     });
-    // Freeze what this turn carries before the host can read it: from here
-    // the sources are read-only until explicitly unfrozen. Everything an
-    // injection edge points from is carried, whether or not the caller also
-    // named it. The frozen reference itself is #34's to persist.
-    const sources = this.injectionSources(pendingNodeId, options?.sourceIds);
-    if (sources.length > 0) {
-      this.onFreezeSources?.(sources, submittedAt);
+    // Compile and freeze what this turn carries before the host can read it:
+    // from here the sources are read-only until explicitly unfrozen. The
+    // compiled payload is derived from the frozen refs on a retry, so later
+    // upstream edits cannot change an already sent turn (#34).
+    const stagedSources = this.collectStagedSources(pendingNodeId, options?.sourceIds);
+    const compilation = compileTurnPayload(stagedSources, text);
+    const payload = compilation.payload;
+    const included = new Set(compilation.included);
+    const frozenRefs: CanvasFrozenSourceRef[] = stagedSources
+      .filter((source) => included.has(source.sourceId))
+      .map((source) => ({
+        turnNodeId: pendingNodeId,
+        frameId: frameRef.frameId,
+        sessionId,
+        frozenAt: submittedAt,
+        order: source.order,
+        sourceKind: source.kind,
+        sourceId: source.sourceId,
+        ...(source.kind === 'session-turn'
+          ? {
+            sourceSessionId: source.sessionId,
+            sourceTurnId: source.turns[source.turns.length - 1]?.turnId
+              ?? source.sourceId.slice(`turn:${source.sessionId}:`.length),
+          }
+          : {}),
+        ...('nodeId' in source && source.nodeId ? { sourceNodeId: source.nodeId } : {}),
+      }));
+    this.doc = replaceFrozenSources(this.doc, pendingNodeId, frozenRefs);
+    // Freeze the node ids that actually entered the payload, plus named nodes
+    // the app cannot resolve yet: a named source is still a source the person
+    // staged (#32), while a resolved source the compiler refused (archived,
+    // not completed) must stay editable.
+    const freezeNodeIds = this.injectionSources(pendingNodeId, options?.sourceIds)
+      .filter((nodeId) => {
+        const source = this.stagedSourceOfNode(nodeId, 0);
+        return source === undefined || included.has(source.sourceId);
+      });
+    if (freezeNodeIds.length > 0) {
+      this.onFreezeSources?.(freezeNodeIds, submittedAt);
     }
     // `addPendingTurn` appends, so replace the composed projection entry
     // rather than leaving two nodes for one pending turn.
@@ -1153,14 +1591,18 @@ export class SessionCanvas {
       const result = await this.provider.send(sessionId, {
         question: text,
         idempotencyKey: pendingTurnId,
+        payload,
       });
       this.bindPendingTurn(sessionId, pendingTurnId, pendingNodeId, result.turnId);
       this.projection.setRuntime(sessionId, 'live');
-      this.saveSoon();
+      // The bind moves the pending node into `turns`; write it with the frozen
+      // refs at once so a reload can always redo or adopt the sent turn.
+      await this.flush();
     } catch (error) {
       this.projection.removePendingTurn(sessionId, pendingTurnId);
       this.projection.setRuntime(sessionId, previousRuntime);
       this.doc = removePendingTurnRef(this.doc, pendingNodeId);
+      this.doc = removeFrozenSources(this.doc, pendingNodeId);
       // The node the person drew into is gone; its edges must go with it.
       this.doc = removeCanvasEdgesTouching(this.doc, (nodeId) => nodeId === pendingNodeId);
       // The composer maps known codes to localized copy, so a refused send
@@ -1239,16 +1681,6 @@ export class SessionCanvas {
       .concat(this.doc.pendingTurns)
       .filter((turn) => turn.sessionId === sessionId)
       .reduce((max, turn) => Math.max(max, turn.index), 0) + 1;
-  }
-
-  /** Everything a pending turn carries: the injection edges drawn into it
-   *  plus any sources the caller named. */
-  private injectionSources(pendingNodeId: string, explicit?: readonly string[]): string[] {
-    const sources = new Set(explicit ?? []);
-    for (const edge of this.doc.edges) {
-      if (edge.kind === 'injection' && edge.target === pendingNodeId) sources.add(edge.source);
-    }
-    return [...sources];
   }
 
   /** Unbind a session frame: remove the frame, its turn refs and its pending
@@ -1608,11 +2040,21 @@ export class SessionCanvas {
     }
     this.sending.set(ref.sessionId, { pendingTurnId: ref.turnId });
     this.sendErrors.delete(ref.sessionId);
+    // Re-derive the payload from the frozen source refs, never from the live
+    // staged items: the turn was already submitted with that set (#34).
+    const frozen = frozenSourcesOf(this.doc, ref.nodeId);
+    const sources = frozen.length > 0
+      ? frozen
+        .map((source) => this.stagedSourceFromFrozen(source))
+        .filter((source): source is StagedSource => source !== undefined)
+      : this.collectStagedSources(ref.nodeId);
+    const payload = compileTurnPayload(sources, ref.question).payload;
     this.notify();
     try {
       const result = await provider.send(ref.sessionId, {
         question: ref.question,
         idempotencyKey: ref.turnId,
+        payload,
       });
       if (this.disposed) return;
       this.bindPendingTurn(ref.sessionId, ref.turnId, ref.nodeId, result.turnId);
@@ -1762,6 +2204,13 @@ function injectedUsageDensity(): UsageDensity {
     __DSH_UNIFIED_CANVAS__?: { performanceUsage?: unknown };
   }).__DSH_UNIFIED_CANVAS__;
   return usageDensityOf(advertisement?.performanceUsage);
+}
+
+/** The last path segment, for a staged file's display name. */
+function basename(path: string): string {
+  const trimmed = path.replace(/[\\/]+$/, '');
+  const index = Math.max(trimmed.lastIndexOf('/'), trimmed.lastIndexOf('\\'));
+  return (index === -1 ? trimmed : trimmed.slice(index + 1)) || trimmed;
 }
 
 /** The collapsed frame's one line: its title, else the first question. */

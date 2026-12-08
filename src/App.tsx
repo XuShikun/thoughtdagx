@@ -52,7 +52,7 @@ import { isContentKind, spawnContentNode, ingestFiles, fetchLinkIntoNode, clipbo
 import { generateId, isImeComposing } from './utils';
 import { recapToNote, recapCamera } from './lib/recap';
 import type { Attachment, ThoughtNode as ThoughtNodeType, ThoughtEdge } from './types';
-import { processFile, FILE_INPUT_ACCEPT } from './lib/attachments';
+import { attachmentFingerprint, processFile, FILE_INPUT_ACCEPT } from './lib/attachments';
 import { walkUpAncestors, partitionContext } from './lib/graph';
 import { buildContext } from './store/context-builder';
 import { exportActiveParadigm, exportActiveProjectJson, exportEventLogCsv } from './lib/export';
@@ -105,6 +105,7 @@ import { useStore as useRfStore, useReactFlow } from '@xyflow/react';
 import { useSessionCanvas } from './lib/unified/use-session-canvas';
 import type { SessionCanvas, SessionFlowNode, SessionTurnData } from './lib/unified/session-canvas';
 import type { CanvasNodeKind, EdgeRejectionReason } from './lib/unified/canvas-edges';
+import type { CanvasSourceFacts } from './lib/unified/payload';
 import { cleanupLegacyCanvasStorage, legacyCanvasStorageKeys } from './lib/unified/canvas-document';
 import { canvasDocumentStorage } from './lib/unified/idb-storage';
 
@@ -369,6 +370,54 @@ function Canvas() {
     if (node.data.stepKind === 'frame') return 'frame';
     return isContentKind(node.data.stepKind) ? 'material' : 'canvas-node';
   }, []);
+  // What a canvas node contributes when staged into a turn (#34). The canvas
+  // document keeps only this source's ref, never the content itself.
+  const resolveCanvasSource = useCallback((nodeId: string): CanvasSourceFacts | undefined => {
+    const state = useStore.getState();
+    const node = state.nodes.find((candidate) => candidate.id === nodeId);
+    if (!node) return undefined;
+    const data = node.data;
+    const archived = data.archived === true;
+    if (data.stepKind === 'note') {
+      return { kind: 'note', nodeId, text: data.question, archived };
+    }
+    if (data.stepKind === 'file') {
+      const attachment = data.attachments?.[0];
+      return {
+        kind: 'file',
+        nodeId,
+        name: attachment?.name ?? (data.question.split('\n')[0].trim() || nodeId),
+        path: attachment?.path,
+        fingerprint: attachment ? attachmentFingerprint(attachment) : undefined,
+        archived,
+      };
+    }
+    if (data.stepKind === 'link') {
+      return {
+        kind: 'link',
+        nodeId,
+        url: data.linkUrl ?? '',
+        capturedAt: data.linkFetchedAt,
+        text: data.question,
+        archived,
+      };
+    }
+    if (data.stepKind === 'frame') return undefined;
+    const structural = state.edges.filter((edge) => !edge.data?.isCrossLink);
+    const trail = walkUpAncestors(nodeId, state.nodes, structural).ordered
+      .filter((ancestor) => ancestor.id !== nodeId && !isContentKind(ancestor.data.stepKind))
+      .map((ancestor) => ancestor.data.question?.trim())
+      .filter((question): question is string => Boolean(question));
+    return {
+      kind: 'canvas-node',
+      nodeId,
+      title: data.summary || data.question,
+      question: data.question,
+      answer: data.responseIndex >= 0 ? data.responses?.[data.responseIndex] : data.response,
+      trail,
+      archived,
+    };
+  }, []);
   const session = useSessionCanvas({
     canvasId: activeCanvasId,
     placement: sessionPlacement,
@@ -377,6 +426,7 @@ function Canvas() {
     onFreezeSources: freezeSessionSources,
     onOpenDetail: openSessionDetail,
     nodeKind: sessionNodeKind,
+    resolveCanvasSource,
   });
   useEffect(() => { sessionCanvasRef.current = session.canvas; }, [session.canvas]);
   useEffect(() => {

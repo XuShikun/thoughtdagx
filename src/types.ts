@@ -7,6 +7,10 @@ export interface Attachment {
   type: string; // MIME type
   size: number;
   addedAt?: string; // ISO timestamp: when this material entered the canvas (thinking-timeline raw data)
+  /** Absolute on-disk path, when the host exposes one (Electron's File.path).
+      Canvas injection uses it as a bare `@path` pointer; it is never used to
+      copy content (#34). Browser file pickers leave it undefined. */
+  path?: string;
   content: string; // base64 for images, raw text for text files; '' for vaulted PDFs
   /** Bulky payload lives in the attachment vault (IndexedDB), not here —
       read through loadAttachmentContent(). Exports inline it back. */

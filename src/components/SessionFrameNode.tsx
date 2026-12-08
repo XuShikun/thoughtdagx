@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ChevronDown, ChevronRight, Gauge, Minimize2, Send, Settings2, SlidersHorizontal, Square, Terminal, Unplug } from 'lucide-react';
+import { ChevronDown, ChevronLeft, ChevronRight, FilePlus2, Gauge, Minimize2, Send, Settings2, SlidersHorizontal, Square, Terminal, Unplug, X } from 'lucide-react';
 import type { NodeProps } from '@xyflow/react';
 import type { ThoughtNode as ThoughtNodeType } from '../types';
-import type { SendDisabledReason, SessionFrameData } from '../lib/unified/session-canvas';
+import type { SendDisabledReason, SessionFrameData, SessionStagedChip } from '../lib/unified/session-canvas';
 import { modelIdOf, type PermissionMode } from '../lib/unified/contract';
 import { useT, fmt, t as ti } from '../i18n';
 import { isViewerMode } from '../lib/viewer';
@@ -54,10 +54,34 @@ function baseName(path: string): string {
   return parts[parts.length - 1] ?? path;
 }
 
+/** The chip's visible identity, localized around the source name the canvas
+ *  supplies (#34). */
+function stagedChipLabel(
+  chip: SessionStagedChip,
+  t: (key: MessageKey) => string,
+): string {
+  if (chip.kind === 'session-turn') {
+    return fmt(t('session.staged.chip.reference'), {
+      source: chip.detail ?? t('session.staged.chip.session'),
+      n: chip.turnIndex ?? 0,
+    });
+  }
+  if (chip.kind === 'canvas-node') {
+    return fmt(t('session.staged.chip.node'), { source: chip.detail ?? '' });
+  }
+  if (chip.kind === 'note') return t('session.staged.chip.note');
+  if (chip.kind === 'file') {
+    return fmt(t('session.staged.chip.file'), { source: chip.detail ?? '' });
+  }
+  return fmt(t('session.staged.chip.link'), { source: chip.detail ?? '' });
+}
+
 export default function SessionFrameNode({ data, selected }: NodeProps<ThoughtNodeType>) {
   const value = data as unknown as SessionFrameData;
   const t = useT();
   const [draft, setDraft] = useState('');
+  const [pathOpen, setPathOpen] = useState(false);
+  const [filePath, setFilePath] = useState('');
   const [configOpen, setConfigOpen] = useState(false);
   const [configAnchor, setConfigAnchor] = useState<{ top: number; left: number } | null>(null);
   const configButton = useRef<HTMLButtonElement>(null);
@@ -135,6 +159,20 @@ export default function SessionFrameNode({ data, selected }: NodeProps<ThoughtNo
     if (!canSubmit) return;
     value.onSend?.(value.sessionId, draft);
     setDraft('');
+  };
+
+  const staged = value.stagedChips ?? [];
+  // Display-only: the payload is never truncated or blocked by this number.
+  const estimate = value.estimatePayload?.(value.sessionId, draft);
+  const stagePath = () => {
+    const path = filePath.trim();
+    if (!path) return;
+    // Staging a path needs a draft to attach to; typing in the composer is
+    // what creates the pending turn (#33).
+    if (draft === '') value.onCompose?.(value.sessionId);
+    value.onStageFilePath?.(value.sessionId, path);
+    setFilePath('');
+    setPathOpen(false);
   };
 
   return (
@@ -346,6 +384,131 @@ export default function SessionFrameNode({ data, selected }: NodeProps<ThoughtNo
               {disabledText}
             </div>
           )}
+          {staged.length > 0 && (
+            <ul className="mb-1 flex flex-wrap gap-1" data-session-staged>
+              {staged.map((chip, index) => {
+                const label = stagedChipLabel(chip, t);
+                return (
+                <li
+                  key={chip.sourceId}
+                  className={`flex items-center gap-0.5 rounded border px-1 py-0.5 text-2xs ${
+                    chip.omittedReason
+                      ? 'border-line bg-wash text-ink-faint line-through'
+                      : chip.sensitivePath
+                        ? 'border-amber-500/40 bg-amber-500/10 text-amber-700'
+                        : 'border-line bg-card text-ink-muted'
+                  }`}
+                  title={[
+                    label,
+                    chip.sensitivePath ? t('session.staged.sensitive') : '',
+                    chip.fileStateStale ? t('session.staged.stale') : '',
+                  ].filter(Boolean).join('\n')}
+                  data-session-staged-chip={chip.sourceId}
+                  data-session-staged-kind={chip.kind}
+                >
+                  <span className="max-w-[150px] truncate">{label}</span>
+                  {chip.omittedReason && (
+                    <span className="ml-1 shrink-0">
+                      {t(`session.staged.omit.${chip.omittedReason}` as MessageKey)}
+                    </span>
+                  )}
+                  {chip.sensitivePath && <span className="ml-1 shrink-0">⚠</span>}
+                  {chip.fileStateStale && <span className="ml-1 shrink-0">•</span>}
+                  <button
+                    type="button"
+                    className="nodrag ml-0.5 rounded p-0.5 text-ink-faint hover:bg-wash hover:text-ink disabled:opacity-30"
+                    title={t('session.staged.moveUp')}
+                    disabled={index === 0}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      value.onMoveStagedSource?.(value.sessionId, chip.sourceId, -1);
+                    }}
+                  >
+                    <ChevronLeft size={10} strokeWidth={2.25} />
+                  </button>
+                  <button
+                    type="button"
+                    className="nodrag rounded p-0.5 text-ink-faint hover:bg-wash hover:text-ink disabled:opacity-30"
+                    title={t('session.staged.moveDown')}
+                    disabled={index === staged.length - 1}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      value.onMoveStagedSource?.(value.sessionId, chip.sourceId, 1);
+                    }}
+                  >
+                    <ChevronRight size={10} strokeWidth={2.25} />
+                  </button>
+                  <button
+                    type="button"
+                    className="nodrag rounded p-0.5 text-ink-faint hover:bg-wash hover:text-red-500"
+                    title={t('session.staged.remove')}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      value.onUnstageSource?.(value.sessionId, chip.sourceId);
+                    }}
+                  >
+                    <X size={10} strokeWidth={2.25} />
+                  </button>
+                </li>
+                );
+              })}
+            </ul>
+          )}
+          {estimate && (
+            <div className="mb-1 text-2xs text-ink-faint font-mono" data-session-estimate>
+              {fmt(t('session.staged.estimate'), {
+                context: estimate.context,
+                question: estimate.question,
+                items: estimate.items,
+              })}
+            </div>
+          )}
+          <div className="mb-1 flex items-center gap-1.5">
+            {pathOpen ? (
+              <>
+                <input
+                  autoFocus
+                  value={filePath}
+                  onChange={(event) => setFilePath(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter') {
+                      event.preventDefault();
+                      stagePath();
+                    } else if (event.key === 'Escape') {
+                      setPathOpen(false);
+                      setFilePath('');
+                    }
+                  }}
+                  placeholder={t('session.staged.filePathPlaceholder')}
+                  aria-label={t('session.staged.filePath')}
+                  className="nodrag nowheel flex-1 min-w-0 rounded border border-line bg-card px-1.5 py-0.5 text-2xs font-mono text-ink placeholder:text-ink-faint focus:outline-none focus:ring-1 focus:ring-accent/40"
+                />
+                <button
+                  type="button"
+                  className="nodrag shrink-0 rounded px-1.5 py-0.5 text-2xs text-accent hover:bg-accent/10 disabled:opacity-40"
+                  disabled={filePath.trim() === ''}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    stagePath();
+                  }}
+                >
+                  {t('session.staged.addPath')}
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                className="nodrag flex items-center gap-1 rounded px-1.5 py-0.5 text-2xs text-ink-faint hover:bg-wash hover:text-ink"
+                onClick={(event) => {
+                  event.stopPropagation();
+                  setPathOpen(true);
+                }}
+              >
+                <FilePlus2 size={11} strokeWidth={1.75} />
+                {t('session.staged.filePath')}
+              </button>
+            )}
+          </div>
           <div className="flex items-end gap-1.5 rounded-lg border border-line bg-card/95 p-1.5">
             <textarea
               rows={1}

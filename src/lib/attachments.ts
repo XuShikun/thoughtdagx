@@ -42,7 +42,10 @@ export function attachmentFingerprint(att: Attachment): string {
 // Read a File into an Attachment (no server round-trip). Returns null for
 // unsupported types. PDF content is raw base64; extraction happens in processFile.
 export function readFileToAttachment(file: File): Promise<Attachment | null> {
-  return new Promise((resolve) => {
+  // Electron exposes the picked file's absolute path (File.path); the browser
+  // does not. The path becomes a bare `@path` canvas injection target later.
+  const path = (file as File & { path?: string }).path;
+  const read = new Promise<Attachment | null>((resolve) => {
     const id = generateId();
     const addedAt = new Date().toISOString();
     const isImage = file.type.startsWith('image/');
@@ -101,6 +104,7 @@ export function readFileToAttachment(file: File): Promise<Attachment | null> {
       resolve(null);
     }
   });
+  return path ? read.then((attachment) => (attachment ? { ...attachment, path } : attachment)) : read;
 }
 
 // Open a base64 PDF with pdfjs in the browser (worker configured by the import).

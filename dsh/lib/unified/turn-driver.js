@@ -177,10 +177,16 @@ export function createTurnDriver({
       runtimes.beginTurn(sessionId)
       remember(sessionId, key, turnId)
       try {
+        // The compiled payload is what the model must see: staged context
+        // blocks, `[Question]`, then the question. When the canvas sends no
+        // staged items the payload equals the question (#34).
+        const text = typeof input.payload === 'string' && input.payload !== ''
+          ? input.payload
+          : input.question
         const prompted = runtime.prompt({
           requestId: promptId,
-          text: input.question,
-          content: [{ type: 'text', text: input.question }],
+          text,
+          content: [{ type: 'text', text }],
           payload: input.payload,
           stagedContext: input.stagedContext,
           images: input.images,

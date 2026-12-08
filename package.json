@@ -42,8 +42,9 @@
     "test:canvas-usage": "node scripts/test-canvas-usage.mjs",
     "test:canvas-runtime": "node scripts/test-canvas-runtime.mjs",
     "test:canvas-edges": "node scripts/test-canvas-edges.mjs",
+    "test:canvas-payload": "node scripts/test-canvas-payload.mjs",
     "test:source-liveness": "node scripts/test-source-liveness.mjs",
-    "test:canvas-contract": "node scripts/test-canvas-session-client.mjs && node scripts/test-canvas-projection.mjs && node scripts/test-canvas-usage.mjs && node scripts/test-canvas-bridge.mjs && node scripts/test-canvas-projection-host.mjs && node scripts/test-canvas-runtime.mjs && node scripts/test-source-liveness.mjs && node scripts/test-canvas-pending.mjs && node scripts/test-canvas-edges.mjs && node scripts/test-plugin-mount.mjs",
+    "test:canvas-contract": "node scripts/test-canvas-session-client.mjs && node scripts/test-canvas-projection.mjs && node scripts/test-canvas-usage.mjs && node scripts/test-canvas-bridge.mjs && node scripts/test-canvas-projection-host.mjs && node scripts/test-canvas-runtime.mjs && node scripts/test-source-liveness.mjs && node scripts/test-canvas-pending.mjs && node scripts/test-canvas-edges.mjs && node scripts/test-canvas-payload.mjs && node scripts/test-plugin-mount.mjs",
     "dsh:smoke": "node dsh/scripts/smoke.mjs"
   },
   "dependencies": {

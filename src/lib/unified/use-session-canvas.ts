@@ -8,6 +8,7 @@ import { canvasDocumentStorage } from './idb-storage';
 import { createHttpCanvasProvider, resolveCanvasBridgeBase, type HttpCanvasProvider } from './http-provider';
 import { SessionCanvas, type SessionFlowEdge, type SessionFlowNode } from './session-canvas';
 import type { CanvasNodeKind } from './canvas-edges';
+import type { CanvasSourceFacts } from './payload';
 
 export interface UseSessionCanvasOptions {
   canvasId: string | null;
@@ -19,6 +20,9 @@ export interface UseSessionCanvasOptions {
   /** Resolve a project canvas node's kind, so a drag can tell a material from
    *  a thought node. Session ids are recognised by prefix. */
   nodeKind?: (nodeId: string) => CanvasNodeKind | 'frame' | undefined;
+  /** Resolve a project canvas node's staged-payload facts. Content is read
+   *  when the send freezes it, never persisted in the canvas document (#34). */
+  resolveCanvasSource?: (nodeId: string) => CanvasSourceFacts | undefined;
 }
 
 export interface SessionCanvasHandle {
@@ -36,6 +40,7 @@ export function useSessionCanvas({
   onFreezeSources,
   onOpenDetail,
   nodeKind,
+  resolveCanvasSource,
 }: UseSessionCanvasOptions): SessionCanvasHandle {
   // Build-time capability: the plugin sets VITE_DSH_BRIDGE; a plain web build
   // has no session host, so the feature is simply absent.
@@ -67,8 +72,12 @@ export function useSessionCanvas({
       onFreezeSources,
       onOpenDetail,
       nodeKind,
+      resolveCanvasSource,
     });
-  }, [canvas, placement, onToggleCollapse, onConfigure, onFreezeSources, onOpenDetail, nodeKind]);
+  }, [
+    canvas, placement, onToggleCollapse, onConfigure, onFreezeSources, onOpenDetail,
+    nodeKind, resolveCanvasSource,
+  ]);
 
   const subscribe = useCallback(
     (listener: () => void) => (canvas ? canvas.subscribe(listener) : () => {}),
