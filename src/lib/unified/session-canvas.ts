@@ -77,6 +77,7 @@ import {
   type PayloadOmitReason,
   type StagedSource,
   type StagedSourceKind,
+  type StagedSessionTurnSource,
 } from './payload';
 import {
   edgeForGesture,
@@ -86,6 +87,9 @@ import {
   type EdgeEndpoint,
   type EdgeRejectionReason,
 } from './canvas-edges';
+import type {
+  CrossContextSessionReference,
+} from './session-reference-resolver';
 import { reconfigureBlankFrame, type NewSessionDraft } from './new-session';
 import {
   compactionsForTurn,
@@ -314,6 +318,10 @@ export interface SessionCanvasOptions {
   /** Open the branch dialog for one completed turn (#36). The dialog calls
    *  `canvas.branch`; the canvas never owns React dialog state. */
   onBranch?: (sessionId: string, turnId: string) => void;
+  /** The node plus its upstream structural canvas nodes. The grammar uses this
+   *  closure to refuse an injection that would feed a session content derived
+   *  from that same session (#35). */
+  upstreamOf?: (nodeId: string) => readonly string[];
 }
 
 /** Either half of a frame's members: a host turn the canvas has seen, or a
@@ -345,6 +353,7 @@ export class SessionCanvas {
   private onBranch: ((sessionId: string, turnId: string) => void) | undefined;
   private nodeKind: ((nodeId: string) => CanvasNodeKind | 'frame' | undefined) | undefined;
   private resolveCanvasSource: ((nodeId: string) => CanvasSourceFacts | undefined) | undefined;
+  private upstreamOf: ((nodeId: string) => readonly string[]) | undefined;
   private usageDensity: UsageDensity;
 
   private projection = new SessionProjection();
@@ -383,6 +392,7 @@ export class SessionCanvas {
     this.onBranch = options.onBranch;
     this.nodeKind = options.nodeKind;
     this.resolveCanvasSource = options.resolveCanvasSource;
+    this.upstreamOf = options.upstreamOf;
     // Density is DSH's preference, advertised on the boot global; the canvas
     // never grows a setting of its own (ADR 0009).
     this.usageDensity = injectedUsageDensity();
@@ -409,10 +419,12 @@ export class SessionCanvas {
     onBranch?: (sessionId: string, turnId: string) => void;
     nodeKind?: (nodeId: string) => CanvasNodeKind | 'frame' | undefined;
     resolveCanvasSource?: (nodeId: string) => CanvasSourceFacts | undefined;
+    upstreamOf?: (nodeId: string) => readonly string[];
   }): void {
     if (callbacks.placement) this.placement = callbacks.placement;
     if (callbacks.nodeKind) this.nodeKind = callbacks.nodeKind;
     this.resolveCanvasSource = callbacks.resolveCanvasSource;
+    this.upstreamOf = callbacks.upstreamOf;
     this.onToggleCollapse = callbacks.onToggleCollapse;
     this.onConfigure = callbacks.onConfigure;
     this.onFreezeSources = callbacks.onFreezeSources;
@@ -726,6 +738,7 @@ export class SessionCanvas {
       stroke: options?.stroke,
       existing: this.doc.edges,
       turnIndex: (nodeId) => this.turnIndexOfNode(nodeId),
+      upstreamIds: this.upstreamOf,
     });
     if (!result.ok) return { ok: false, reason: result.reason };
     this.doc = addCanvasEdge(this.doc, result.edge);
@@ -736,6 +749,92 @@ export class SessionCanvas {
     this.saveSoon();
     this.notify();
     return { ok: true, edge: result.edge };
+  }
+
+  /** Every reference edge feeding one of these project canvas nodes, with
+   *  the DSH turn facts it carries (#35). The project prompt builder reads
+   *  this through `session-reference-resolver`; depth comes from the edge, ancestry
+   *  from the DSH session's turn sequence — never from canvas structure. */
+  referenceSourcesInto(targetNodeIds: readonly string[]): CrossContextSessionReference[] {
+    const targets = new Set(targetNodeIds);
+    if (targets.size === 0) return [];
+    const refs: CrossContextSessionReference[] = [];
+    for (const [position, edge] of this.doc.edges.entries()) {
+      if (edge.kind !== 'reference' || !targets.has(edge.target)) continue;
+      // contextOrder is the reference layer's reordering fact (ADR 0007);
+      // document position is its default creation order.
+      const source = this.sessionReferenceSourceOfEdge(edge, edge.contextOrder ?? position);
+      if (!source) continue;
+      refs.push({
+        edgeId: edge.edgeId,
+        sourceNodeId: edge.source,
+        targetNodeId: edge.target,
+        depth: edge.contextDepth === 'full' ? 'full' : 'single',
+        source,
+      });
+    }
+    return refs;
+  }
+
+  private sessionReferenceSourceOfEdge(
+    edge: CanvasEdgeRef,
+    order: number,
+  ): StagedSessionTurnSource | undefined {
+    const nodeId = edge.source;
+    const parsed = parseSessionTurnNodeId(nodeId);
+    if (!parsed) return undefined;
+    const endpoint = this.resolveEndpoint(nodeId);
+    if (!endpoint || endpoint.kind !== 'session-turn') return undefined;
+    const frame = this.projection.frame(parsed.sessionId);
+    const turnId = endpoint.turnId;
+    const position = frame?.turns.findIndex((turn) => turn.turnId === turnId) ?? -1;
+    // Depth is an edge fact, so an edge whose source is temporarily absent
+    // still reports the depth it was drawn with.
+    const depth: 'full' | 'single' = edge.contextDepth === 'full' ? 'full' : 'single';
+    if (!frame || position === -1) {
+      return {
+        kind: 'session-turn',
+        sourceId: `turn:${parsed.sessionId}:${turnId}`,
+        order,
+        sessionId: parsed.sessionId,
+        turnIndex: endpoint.index,
+        depth,
+        turns: [],
+        status: endpoint.status,
+      };
+    }
+    const sourceTurn = frame.turns[position];
+    const completedBefore = frame.turns
+      .slice(0, position)
+      .filter((turn) => turn.status === 'completed');
+    const chain = depth === 'full'
+      ? frame.turns
+        .slice(0, position + 1)
+        .filter((turn) => turn.status === 'completed' || turn.turnId === turnId)
+      : [sourceTurn];
+    return {
+      kind: 'session-turn',
+      sourceId: `turn:${parsed.sessionId}:${turnId}`,
+      order,
+      sessionId: parsed.sessionId,
+      label: frame.title,
+      turnIndex: sourceTurn.index,
+      depth,
+      turns: chain.map((turn) => ({
+        turnId: turn.turnId,
+        question: turn.question ?? '',
+        answer: turn.answer,
+      })),
+      ...(depth === 'single'
+        ? {
+          trail: completedBefore
+            .map((turn) => (turn.question ?? '').replace(/\s+/g, ' ').trim())
+            .filter((question) => question !== ''),
+        }
+        : {}),
+      status: endpoint.status,
+      archived: frame.status === 'archived',
+    };
   }
 
   removeEdge(edgeId: string): void {

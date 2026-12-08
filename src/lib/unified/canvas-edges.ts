@@ -47,6 +47,7 @@ export type EdgeRejectionReason =
   | 'not-same-context'
   | 'duplicate'
   | 'already-included'
+  | 'semantic-cycle'
   | 'read-only';
 
 export interface EdgeGestureOptions {
@@ -57,6 +58,9 @@ export interface EdgeGestureOptions {
   existing?: readonly CanvasEdgeRef[];
   /** Session turn node id → 1-based turn index, used for depth absorption. */
   turnIndex?: (nodeId: string) => number | undefined;
+  /** The node plus its upstream structural canvas nodes, used to refuse an
+   *  injection that would feed a session content derived from that session. */
+  upstreamIds?: (nodeId: string) => readonly string[] | undefined;
   now?: () => string;
 }
 
@@ -109,13 +113,20 @@ export function edgeForGesture(
     if (target.kind === 'canvas-node') {
       return referenceEdge(source, target, options.alt === true, existing, options.turnIndex, now);
     }
-    if (isSessionTurn(target)) return { ok: false, reason: 'invalid-target' };
+    if (isSessionTurn(target)) {
+      // ADR 0007: a session turn may be injected directly into another
+      // session's pending turn, always at full depth. Within one session the
+      // solid chain already carries it, so a second wire would duplicate it.
+      if (!target.pending) return { ok: false, reason: 'invalid-target' };
+      if (target.sessionId === source.sessionId) return { ok: false, reason: 'same-mechanism' };
+      return directInjectionEdge(source, target, existing, now);
+    }
   }
 
   if (source.kind === 'canvas-node' || source.kind === 'material') {
     if (isSessionTurn(target)) {
       if (!target.pending) return { ok: false, reason: 'target-not-pending' };
-      return injectionEdge(source, target, existing, now);
+      return injectionEdge(source, target, existing, now, options.upstreamIds);
     }
     // Canvas → canvas is the project canvas's own mainline/reference grammar.
     return { ok: false, reason: 'same-mechanism' };
@@ -180,23 +191,58 @@ function injectionEdge(
   target: Extract<EdgeEndpoint, { kind: 'session-turn' }>,
   existing: readonly CanvasEdgeRef[],
   now: () => string,
+  upstreamIds: ((nodeId: string) => readonly string[] | undefined) | undefined,
 ): EdgeGestureResult {
-  const edgeId = edgeIdFor('injection', source.nodeId, target.nodeId, 'full');
-  if (existing.some((edge) => edge.edgeId === edgeId)) {
-    return { ok: false, reason: 'duplicate' };
+  const edge = injectionEdgeFor(source.nodeId, target.nodeId, existing, now);
+  if (!edge) return { ok: false, reason: 'duplicate' };
+  // Semantic cycle: the node's upstream closure already draws content from
+  // the target session, so injecting it back would feed the session its own
+  // output. A closure of materials only is not a cycle.
+  if (upstreamIds) {
+    const closure = new Set<string>([source.nodeId, ...(upstreamIds(source.nodeId) ?? [])]);
+    const cyclic = existing.some((existingEdge) => (
+      existingEdge.kind === 'reference'
+      && closure.has(existingEdge.target)
+      && sessionOfTurnNode(existingEdge.source) === target.sessionId
+    ));
+    if (cyclic) return { ok: false, reason: 'semantic-cycle' };
   }
+  return { ok: true, edge, absorbed: [] };
+}
+
+/** A session turn handed directly to another session's pending turn. It is
+ *  always full depth: the payload compiler reads the source session's DSH
+ *  turn sequence, never a canvas chain. */
+function directInjectionEdge(
+  source: Extract<EdgeEndpoint, { kind: 'session-turn' }>,
+  target: Extract<EdgeEndpoint, { kind: 'session-turn' }>,
+  existing: readonly CanvasEdgeRef[],
+  now: () => string,
+): EdgeGestureResult {
+  const edge = injectionEdgeFor(source.nodeId, target.nodeId, existing, now);
+  if (!edge) return { ok: false, reason: 'duplicate' };
+  return { ok: true, edge, absorbed: [] };
+}
+
+/** The edge an injection always draws; null when it already exists. Both
+ *  shapes (canvas content → turn, turn → turn) share the same dotted,
+ *  full-depth wire (ADR 0007). */
+function injectionEdgeFor(
+  sourceNodeId: string,
+  targetNodeId: string,
+  existing: readonly CanvasEdgeRef[],
+  now: () => string,
+): CanvasEdgeRef | null {
+  const edgeId = edgeIdFor('injection', sourceNodeId, targetNodeId, 'full');
+  if (existing.some((edge) => edge.edgeId === edgeId)) return null;
   return {
-    ok: true,
-    edge: {
-      edgeId,
-      source: source.nodeId,
-      target: target.nodeId,
-      stroke: 'dotted',
-      kind: 'injection',
-      contextDepth: 'full',
-      createdAt: now(),
-    },
-    absorbed: [],
+    edgeId,
+    source: sourceNodeId,
+    target: targetNodeId,
+    stroke: 'dotted',
+    kind: 'injection',
+    contextDepth: 'full',
+    createdAt: now(),
   };
 }
 

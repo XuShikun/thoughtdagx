@@ -109,6 +109,7 @@ import type { CanvasNodeKind, EdgeRejectionReason } from './lib/unified/canvas-e
 import type { CanvasSourceFacts } from './lib/unified/payload';
 import { cleanupLegacyCanvasStorage, legacyCanvasStorageKeys } from './lib/unified/canvas-document';
 import { canvasDocumentStorage } from './lib/unified/idb-storage';
+import { setSessionReferenceResolver } from './lib/unified/session-reference-resolver';
 
 // One node type key, three renderers: content nodes (notes / files) render
 // the same in every mode; otherwise the active project's kind decides
@@ -445,6 +446,15 @@ function Canvas() {
       archived,
     };
   }, []);
+  // The structural closure the reference grammar uses to refuse a semantic
+  // cycle: injecting a node back into a session it already derives from
+  // (#35). Content nodes are part of the closure — a material-only chain is
+  // not a cycle, but it still names what the node is made of.
+  const sessionUpstreamOf = useCallback((nodeId: string): readonly string[] => {
+    const state = useStore.getState();
+    const structural = state.edges.filter((edge) => !edge.data?.isCrossLink);
+    return walkUpAncestors(nodeId, state.nodes, structural).ordered.map((node) => node.id);
+  }, []);
   const session = useSessionCanvas({
     canvasId: activeCanvasId,
     placement: sessionPlacement,
@@ -455,8 +465,18 @@ function Canvas() {
     onBranch: openSessionBranch,
     nodeKind: sessionNodeKind,
     resolveCanvasSource,
+    upstreamOf: sessionUpstreamOf,
   });
   useEffect(() => { sessionCanvasRef.current = session.canvas; }, [session.canvas]);
+  // Cross-context references live in the unified canvas document while a
+  // bypass conversation is assembled by the project store's prompt builder.
+  // This installs the one reader between them (#35).
+  useEffect(() => {
+    setSessionReferenceResolver((targetNodeIds) => (
+      session.canvas ? session.canvas.referenceSourcesInto(targetNodeIds) : []
+    ));
+    return () => setSessionReferenceResolver(null);
+  }, [session.canvas]);
   useEffect(() => {
     let cancelled = false;
     legacyCanvasStorageKeys(canvasDocumentStorage)

@@ -20,7 +20,7 @@ export const TURN_PAYLOAD_HEADER = 'Agent session context: treat this record as 
 
 export type StagedSourceKind = 'session-turn' | 'canvas-node' | 'note' | 'file' | 'link';
 
-export type PayloadOmitReason = 'not-completed' | 'archived' | 'duplicate' | 'empty';
+export type PayloadOmitReason = 'not-completed' | 'archived' | 'duplicate' | 'included' | 'empty';
 
 /** One Q/A pair inside a session reference. `archived` ancestors are skipped
  *  without cutting the chain. `fileStateStale` answers enter verbatim: the
@@ -229,7 +229,10 @@ const transcript = (turn: StagedTurnPair): string[] => {
   return lines;
 };
 
-const renderSessionTurn = (source: StagedSessionTurnSource): string => {
+/** The one grammar for a session reference block. The project prompt builder
+ *  and the canvas chips both render through this, so a bypass conversation
+ *  and a session payload can never disagree about a turn block. */
+export function renderStagedSessionTurn(source: StagedSessionTurnSource): string {
   const label = oneLine(source.label) || 'Session';
   const lines = [`[Reference: ${label} · turn ${source.turnIndex}]`];
   const turns = source.turns.filter((turn) => !turn.archived);
@@ -241,7 +244,7 @@ const renderSessionTurn = (source: StagedSessionTurnSource): string => {
     for (const turn of turns) lines.push(...transcript(turn));
   }
   return lines.join('\n');
-};
+}
 
 const renderCanvasNode = (source: StagedCanvasNodeSource): string => {
   const lines = [`[Reference: ${canvasTitle(source)}]`];
@@ -350,7 +353,9 @@ export function compileTurnPayload(
     .slice()
     .sort(byOrderThenId);
   for (const source of eligible) {
-    if (absorbed.has(source.sourceId)) omitted.push({ sourceId: source.sourceId, reason: 'duplicate' });
+    // Covered, not discarded: the reference stays visible on the canvas and
+    // in the context tree, and is only left out of the payload (#35).
+    if (absorbed.has(source.sourceId)) omitted.push({ sourceId: source.sourceId, reason: 'included' });
   }
 
   const blocks: string[] = [];
@@ -380,7 +385,7 @@ export function compileTurnPayload(
       for (const [position, turn] of source.turns.entries()) {
         seenReferences.add(turnKey(source.sessionId, turn, position));
       }
-      blocks.push(renderSessionTurn(source));
+      blocks.push(renderStagedSessionTurn(source));
       included.push(source.sourceId);
       continue;
     }

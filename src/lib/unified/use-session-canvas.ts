@@ -24,6 +24,9 @@ export interface UseSessionCanvasOptions {
   /** Resolve a project canvas node's staged-payload facts. Content is read
    *  when the send freezes it, never persisted in the canvas document (#34). */
   resolveCanvasSource?: (nodeId: string) => CanvasSourceFacts | undefined;
+  /** The node plus its upstream structural canvas nodes, used to refuse an
+   *  injection that would feed a session content derived from it (#35). */
+  upstreamOf?: (nodeId: string) => readonly string[];
 }
 
 export interface SessionCanvasHandle {
@@ -43,6 +46,7 @@ export function useSessionCanvas({
   onBranch,
   nodeKind,
   resolveCanvasSource,
+  upstreamOf,
 }: UseSessionCanvasOptions): SessionCanvasHandle {
   // Build-time capability: the plugin sets VITE_DSH_BRIDGE; a plain web build
   // has no session host, so the feature is simply absent.
@@ -76,10 +80,11 @@ export function useSessionCanvas({
       onBranch,
       nodeKind,
       resolveCanvasSource,
+      upstreamOf,
     });
   }, [
     canvas, placement, onToggleCollapse, onConfigure, onFreezeSources, onOpenDetail, onBranch,
-    nodeKind, resolveCanvasSource,
+    nodeKind, resolveCanvasSource, upstreamOf,
   ]);
 
   const subscribe = useCallback(

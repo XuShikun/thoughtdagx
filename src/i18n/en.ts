@@ -724,6 +724,10 @@ export const en = {
   'chain.references': 'References',
   'chain.refDepthQuote': 'quote',
   'chain.refDepthFull': 'full',
+  'chain.refDepthSingle': 'single-turn',
+  'chain.sessionRef': '{source} · turn {n}',
+  'chain.sessionFallback': 'Session',
+  'chain.included': 'included',
   'chain.conversation': 'Conversation',
   'edge.materialWiredFull': 'Material wired in FULL (~{n} tokens flow downstream along this wire).',
   'content.wireNone': 'Not wired · enters no context',
@@ -741,7 +745,13 @@ export const en = {
   'edge.reject.not-same-context': 'A solid line only joins turns in the same managed context',
   'edge.reject.duplicate': 'That edge already exists',
   'edge.reject.already-included': 'A full reference from this or a later turn already includes it',
+  'edge.reject.semantic-cycle': 'That node already derives from this session — run it as a subagent instead',
   'edge.reject.read-only': 'This canvas is read-only',
+  // The selected edge's depth is stated, never switched (#35). Depth is fixed
+  // by the gesture that drew the edge.
+  'edge.depth.full': 'full reference',
+  'edge.depth.single': 'single-turn reference',
+  'edge.depth.injection': 'injection',
 
   // Follow-up input
   'followup.contextTitle': 'Context sent with the next follow-up',
@@ -1551,6 +1561,7 @@ export const en = {
   'session.staged.omit.not-completed': 'not completed — left out',
   'session.staged.omit.archived': 'archived — left out',
   'session.staged.omit.duplicate': 'duplicate — merged',
+  'session.staged.omit.included': 'included — covered by a deeper reference',
   'session.staged.omit.empty': 'empty — left out',
   'session.staged.sensitive': 'Sensitive path: sent as a bare @path reference; its content is not copied',
   'session.staged.stale': 'This answer was written before its source files changed',

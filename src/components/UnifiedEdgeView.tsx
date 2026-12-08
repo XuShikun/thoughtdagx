@@ -20,6 +20,18 @@ export default function UnifiedEdgeView({
   // Registered under a free-form edge type, so React Flow hands us its base
   // data shape; the controller wrote this edge and its shape is fixed.
   const edge = data as UnifiedEdgeData | undefined;
+  // The depth badge only states what the gesture already chose; it is not a
+  // control (#35).
+  const depth = edge?.kind === 'injection'
+    ? 'injection' as const
+    : edge?.kind === 'reference'
+      ? (edge.contextDepth === 'full' ? 'full' as const : 'single' as const)
+      : null;
+  const depthLabel = depth === 'injection'
+    ? t('edge.depth.injection')
+    : depth === 'full'
+      ? t('edge.depth.full')
+      : depth === 'single' ? t('edge.depth.single') : null;
   const [path, labelX, labelY] = getSmoothStepPath({
     sourceX,
     sourceY,
@@ -40,7 +52,7 @@ export default function UnifiedEdgeView({
       {selected && edge?.onDeleteEdge && (
         <EdgeLabelRenderer>
           <div
-            className="nodrag nopan"
+            className="nodrag nopan flex items-center"
             style={{
               position: 'absolute',
               pointerEvents: 'all',
@@ -48,6 +60,14 @@ export default function UnifiedEdgeView({
             }}
             data-unified-edge={id}
           >
+            {depthLabel && (
+              <span
+                className="mr-1 inline-flex items-center rounded-full border border-line bg-card px-1.5 py-0.5 text-2xs text-ink-muted shadow-sm"
+                data-unified-edge-depth={depth}
+              >
+                {depthLabel}
+              </span>
+            )}
             <button
               type="button"
               onClick={(event) => {

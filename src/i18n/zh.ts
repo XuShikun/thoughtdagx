@@ -723,6 +723,10 @@ export const zh: Record<keyof typeof en, string> = {
   'chain.references': '引用',
   'chain.refDepthQuote': '引用',
   'chain.refDepthFull': '全量',
+  'chain.refDepthSingle': '单轮',
+  'chain.sessionRef': '{source} · 第 {n} 轮',
+  'chain.sessionFallback': '会话',
+  'chain.included': '已包含',
   'chain.conversation': '对话',
   'edge.materialWiredFull': '材料已全量接入（约 {n} tokens 随此线流入下游）。',
   'content.wireNone': '未连线 · 不进入任何上下文',
@@ -740,7 +744,12 @@ export const zh: Record<keyof typeof en, string> = {
   'edge.reject.not-same-context': '实线只能连接同一个托管上下文中的轮次',
   'edge.reject.duplicate': '这条边已经存在',
   'edge.reject.already-included': '该轮或更晚轮次的全量引用已经包含它',
+  'edge.reject.semantic-cycle': '该节点已从本会话派生——请改为作为子代理运行',
   'edge.reject.read-only': '这个画布是只读的',
+  // The selected edge's depth is stated, never switched (#35).
+  'edge.depth.full': '全量引用',
+  'edge.depth.single': '单轮引用',
+  'edge.depth.injection': '注入',
 
   // Follow-up input
   'followup.contextTitle': '下次追问将发送的上下文',
@@ -1550,6 +1559,7 @@ export const zh: Record<keyof typeof en, string> = {
   'session.staged.omit.not-completed': '尚未完成 — 不进入',
   'session.staged.omit.archived': '已归档 — 不进入',
   'session.staged.omit.duplicate': '重复 — 已合并',
+  'session.staged.omit.included': '已包含 — 由更深的引用覆盖',
   'session.staged.omit.empty': '空 — 不进入',
   'session.staged.sensitive': '敏感路径：仅以 @路径 引用，不复制内容',
   'session.staged.stale': '此答案写作后源文件已变化',

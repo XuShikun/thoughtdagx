@@ -1,6 +1,7 @@
 import type { Attachment, ThoughtNode } from '../types';
 import type { ThoughtEdge } from '../types';
 import { partitionContext, type ContextReference } from '../lib/graph';
+import { renderStagedSessionTurn } from '../lib/unified/payload';
 import { attachmentFingerprint } from '../lib/attachments';
 import { isNotebook, notebookContext, notebookForAgent } from '../lib/notebook';
 import { countTokens } from '../utils';
@@ -80,6 +81,10 @@ function transcriptLines(node: ThoughtNode): string[] {
 /** The full text of one dashed-edge reference block. Exported so the edge
     chip and the follow-up preview can price a reference without drift. */
 export function referenceBlockContent(ref: ContextReference): string {
+  // A cross-mechanism session reference renders through the same grammar the
+  // session payload uses (ADR 0007), so a bypass conversation and a session
+  // turn can never disagree about a block.
+  if (ref.session) return renderStagedSessionTurn(ref.session);
   const lines: string[] = [`[Reference: ${nodeTitle(ref.source)}]`];
   if (ref.depth === 'quote') {
     const trail = ref.chain
@@ -429,8 +434,11 @@ function compileContext(
 
   closeLayer('material');
 
-  // ── L1b: references — one fenced block per dashed edge
+  // ── L1b: references — one fenced block per dashed edge. A covered
+  // reference stays visible in the tree but is carried by the deeper full
+  // block, so it contributes nothing here (#35).
   for (const ref of references) {
+    if (ref.included) continue;
     if (ref.source.data.archived) continue;
     messages.push({ role: 'user', content: referenceBlockContent(ref) });
     sources.push({ layer: 'reference', refSourceId: ref.source.id, part: 'reference' });

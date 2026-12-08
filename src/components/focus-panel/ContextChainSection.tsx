@@ -128,26 +128,57 @@ export default function ContextChainSection({
           {partition.references.length > 0 && (
             <>
               <p className={groupCls}>{t('chain.references')}</p>
-              {partition.references.map((ref) => (
-                <button key={ref.edge.id} onClick={() => jump(ref.source.id)} className={rowCls}>
-                  <span className="text-ink-faint shrink-0"><Quote size={13} strokeWidth={1.75} /></span>
-                  <span className="text-ink-muted group-hover:text-accent transition-colors truncate flex-1">
-                    {ref.source.data.question.slice(0, 60)}{ref.source.data.question.length > 60 ? '…' : ''}
-                  </span>
-                  {staleDot(ref.source.id)}
-                  {/* The badge states the depth; it is not a control. Depth
-                      is fixed when the edge is drawn (ADR 0006, #33). */}
-                  <span
-                    title={t(ref.depth === 'full' ? 'chain.refDepthFull' : 'chain.refDepthQuote')}
-                    className={`text-2xs px-1.5 py-px rounded-full shrink-0 ${ref.depth === 'full' ? 'bg-accent/10 text-accent' : 'bg-wash text-ink-faint'}`}
-                  >
-                    {t(ref.depth === 'full' ? 'chain.refDepthFull' : 'chain.refDepthQuote')} →—
-                  </span>
-                  <span className="text-2xs text-ink-faint font-mono shrink-0">
-                    {countTokens(referenceBlockContent(ref))}
-                  </span>
-                </button>
-              ))}
+              {partition.references.map((ref) => {
+                const session = ref.session;
+                // A session reference is named by its DSH session and turn;
+                // an ordinary canvas reference by the question it quotes.
+                const depthKey = ref.depth === 'full'
+                  ? 'chain.refDepthFull' as const
+                  : session ? 'chain.refDepthSingle' as const : 'chain.refDepthQuote' as const;
+                const label = session
+                  ? fmt(t('chain.sessionRef'), {
+                    source: session.label || t('chain.sessionFallback'),
+                    n: session.turnIndex,
+                  })
+                  : `${ref.source.data.question.slice(0, 60)}${ref.source.data.question.length > 60 ? '…' : ''}`;
+                const body = (
+                  <>
+                    <span className="text-ink-faint shrink-0"><Quote size={13} strokeWidth={1.75} /></span>
+                    <span className="text-ink-muted group-hover:text-accent transition-colors truncate flex-1">
+                      {label}
+                    </span>
+                    {/* Shown, not struck through: a deeper full reference
+                        already carries it, and the prompt leaves it out. */}
+                    {session && ref.included && (
+                      <span className="text-2xs px-1.5 py-px rounded-full bg-wash text-ink-faint shrink-0" data-chain-ref-included>
+                        {t('chain.included')}
+                      </span>
+                    )}
+                    {!session && staleDot(ref.source.id)}
+                    {/* The badge states the depth; it is not a control. Depth
+                        is fixed when the edge is drawn (ADR 0006, #33, #35). */}
+                    <span
+                      title={t(depthKey)}
+                      className={`text-2xs px-1.5 py-px rounded-full shrink-0 ${ref.depth === 'full' ? 'bg-accent/10 text-accent' : 'bg-wash text-ink-faint'}`}
+                    >
+                      {t(depthKey)} →—
+                    </span>
+                    {!ref.included && (
+                      <span className="text-2xs text-ink-faint font-mono shrink-0">
+                        {countTokens(referenceBlockContent(ref))}
+                      </span>
+                    )}
+                  </>
+                );
+                // A session turn lives on the unified canvas, not in the
+                // project store, so this row states the reference instead of
+                // selecting a node that is not there.
+                return session ? (
+                  <div key={ref.edge.id} className={rowCls} data-chain-session-ref={ref.source.id}>{body}</div>
+                ) : (
+                  <button key={ref.edge.id} onClick={() => jump(ref.source.id)} className={rowCls}>{body}</button>
+                );
+              })}
             </>
           )}
 

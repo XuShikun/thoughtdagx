@@ -398,15 +398,20 @@ export default function SessionFrameNode({ data, selected }: NodeProps<ThoughtNo
             <ul className="mb-1 flex flex-wrap gap-1" data-session-staged>
               {staged.map((chip, index) => {
                 const label = stagedChipLabel(chip, t);
+                // A covered reference is still shown, but not struck through:
+                // it is included in the payload, just by a deeper reference.
+                const included = chip.omittedReason === 'included';
                 return (
                 <li
                   key={chip.sourceId}
                   className={`flex items-center gap-0.5 rounded border px-1 py-0.5 text-2xs ${
-                    chip.omittedReason
-                      ? 'border-line bg-wash text-ink-faint line-through'
-                      : chip.sensitivePath
-                        ? 'border-amber-500/40 bg-amber-500/10 text-amber-700'
-                        : 'border-line bg-card text-ink-muted'
+                    included
+                      ? 'border-accent/30 bg-accent/5 text-ink-muted'
+                      : chip.omittedReason
+                        ? 'border-line bg-wash text-ink-faint line-through'
+                        : chip.sensitivePath
+                          ? 'border-amber-500/40 bg-amber-500/10 text-amber-700'
+                          : 'border-line bg-card text-ink-muted'
                   }`}
                   title={[
                     label,

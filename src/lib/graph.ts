@@ -1,4 +1,6 @@
 import type { ThoughtNode, ThoughtEdge } from '../types';
+import { compileTurnPayload, type StagedSessionTurnSource } from './unified/payload';
+import { sessionReferencesFor, type CrossContextSessionReference } from './unified/session-reference-resolver';
 
 /**
  * Post-order DFS up ALL incoming edges (blue, orange, cross-link).
@@ -55,6 +57,13 @@ export interface ContextReference {
       Quote depth renders these as a one-line question trail; full depth
       renders their whole Q/A transcript inside the block. */
   chain: ThoughtNode[];
+  /** A cross-mechanism session reference (#35): the block renders from these
+      DSH turn facts, never from project nodes. `source` is the session turn's
+      canvas node, kept for identity and focus. */
+  session?: StagedSessionTurnSource;
+  /** A deeper full reference carries this one: shown in the context tree,
+      omitted from the prompt. */
+  included?: boolean;
 }
 
 export interface ContextPartition {
@@ -120,7 +129,92 @@ export function partitionContext(
     references.push({ source, edge, depth: edge.data?.contextDepth === 'full' ? 'full' : 'quote', chain });
   }
 
+  // Cross-mechanism references (#35) are session turn → canvas node edges in
+  // the unified canvas document. Their ancestry is the DSH session's turn
+  // sequence, never this project canvas's structural walk. A covered
+  // reference stays in the tree, marked included; the prompt builder leaves
+  // it out.
+  const sessionRefs = sessionReferencesFor([...mainlineIds]);
+  if (sessionRefs.length > 0) {
+    // One turn may be referenced from several mainline nodes. It is one
+    // source identity, so compile it once — the full edge wins when the same
+    // turn has both depths — and mark every other edge included. The turn
+    // renders exactly once, and no edge silently disappears (#35).
+    const representative = new Map<string, CrossContextSessionReference>();
+    for (const ref of sessionRefs) {
+      const sourceId = ref.source.sourceId;
+      const chosen = representative.get(sourceId);
+      if (!chosen || (chosen.depth === 'single' && ref.depth === 'full')) {
+        representative.set(sourceId, ref);
+      }
+    }
+    const compilation = compileTurnPayload(
+      [...representative.values()].map((ref) => ref.source),
+      '',
+    );
+    const omitted = new Map(compilation.omitted.map((entry) => [entry.sourceId, entry.reason]));
+    for (const ref of sessionRefs) {
+      const sourceId = ref.source.sourceId;
+      const reason = omitted.get(sourceId);
+      if (reason === 'archived' || reason === 'not-completed' || reason === 'empty') continue;
+      const rendered = representative.get(sourceId) === ref;
+      references.push({
+        source: sessionReferenceNode(ref),
+        edge: sessionReferenceEdge(ref),
+        depth: ref.depth === 'full' ? 'full' : 'quote',
+        chain: [],
+        session: ref.source,
+        included: !rendered || reason === 'included' || reason === 'duplicate',
+      });
+    }
+  }
+
   return { materials, references, mainline };
+}
+
+/** The canvas turn node is already this source's stable identity, so the
+ *  context tree lights up the real turn card rather than a synthetic one. */
+function sessionReferenceNode(ref: CrossContextSessionReference): ThoughtNode {
+  const last = ref.source.turns[ref.source.turns.length - 1];
+  return {
+    id: ref.sourceNodeId,
+    type: 'thought',
+    position: { x: 0, y: 0 },
+    data: {
+      question: last?.question ?? '',
+      response: last?.answer ?? '',
+      responses: [],
+      responseIndex: -1,
+      isCollapsed: false,
+      isEditing: false,
+      isEditingResponse: false,
+      isLoading: false,
+      tokenCount: 0,
+      highlights: [],
+      highlightMode: 'off',
+      roleMode: 'inherit',
+      attachments: [],
+      excludedAttachmentIds: [],
+      includedAttachmentIds: [],
+      isRoot: false,
+      isBranch: false,
+      archived: ref.source.archived,
+      stepKind: 'human',
+    },
+  };
+}
+
+function sessionReferenceEdge(ref: CrossContextSessionReference): ThoughtEdge {
+  return {
+    id: ref.edgeId,
+    source: ref.sourceNodeId,
+    target: ref.targetNodeId,
+    type: 'smoothstep',
+    data: {
+      isCrossLink: true,
+      ...(ref.depth === 'full' ? { contextDepth: 'full' as const } : {}),
+    },
+  };
 }
 
 // Context path of a node: all ancestors in topological order, node itself last.
