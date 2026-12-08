@@ -18,6 +18,8 @@ import type {
   PermissionMode,
   RedoPreview,
   RedoResult,
+  RewindPreview,
+  RewindResult,
   RuntimeState,
   SessionProvider,
   SessionSnapshot,
@@ -189,6 +191,10 @@ export type RedoDisabledReason =
   | 'missing-anchor'
   | 'inherited-no-checkpoint'
   | 'missing-checkpoint';
+
+/** Why a completed turn's files cannot be restored in place (#38). It is the
+ *  same gate as redo minus the branch half, so the codes are shared. */
+export type RestoreDisabledReason = RedoDisabledReason;
 
 /** Whether this canvas is the session's home. `none` is a session with no
  *  home: it can only be written after an explicit "make home". */
@@ -373,9 +379,15 @@ export interface SessionTurnData {
   canRedo: boolean;
   /** The concrete blocker when `canRedo` is false. */
   redoDisabledReason?: RedoDisabledReason;
+  /** A completed turn on an owned session can have its files restored in place
+   *  (#38): no fork, no new session, the conversation stays put. */
+  canRestore: boolean;
+  /** The concrete blocker when `canRestore` is false. */
+  restoreDisabledReason?: RestoreDisabledReason;
   onOpenDetail?: (sessionId: string, turnId: string) => void;
   onBranch?: (sessionId: string, turnId: string) => void;
   onRedo?: (sessionId: string, turnId: string) => void;
+  onRestoreFiles?: (sessionId: string, turnId: string) => void;
   /** Editing a sent query opens the redo entry, prefilled with the original
    *  question; the sent turn is never edited in place (#37). */
   onEditQuestion?: (sessionId: string, turnId: string) => void;
@@ -441,6 +453,8 @@ export interface SessionCanvasOptions {
   /** Open the redo dialog for one completed turn (#37). The dialog owns the
    *  dry-run, the writer acknowledgment and the partial gate. */
   onRedo?: (sessionId: string, turnId: string) => void;
+  /** Open the standalone file restore dialog for one completed turn (#38). */
+  onRestoreFiles?: (sessionId: string, turnId: string) => void;
   /** Keep the partly-restored files after a partial redo (#37). */
   onKeepRedo?: (sessionId: string, turnId: string) => void;
   /** The node plus its upstream structural canvas nodes. The grammar uses this
@@ -481,6 +495,7 @@ export class SessionCanvas {
   private onOpenDetail: ((sessionId: string, turnId: string) => void) | undefined;
   private onBranch: ((sessionId: string, turnId: string) => void) | undefined;
   private onRedo: ((sessionId: string, turnId: string) => void) | undefined;
+  private onRestoreFiles: ((sessionId: string, turnId: string) => void) | undefined;
   private onKeepRedo: ((sessionId: string, turnId: string) => void) | undefined;
   private nodeKind: ((nodeId: string) => CanvasNodeKind | 'frame' | undefined) | undefined;
   private resolveCanvasSource: ((nodeId: string) => CanvasSourceFacts | undefined) | undefined;
@@ -527,6 +542,7 @@ export class SessionCanvas {
     this.onOpenDetail = options.onOpenDetail;
     this.onBranch = options.onBranch;
     this.onRedo = options.onRedo;
+    this.onRestoreFiles = options.onRestoreFiles;
     this.onKeepRedo = options.onKeepRedo;
     this.nodeKind = options.nodeKind;
     this.resolveCanvasSource = options.resolveCanvasSource;
@@ -563,6 +579,7 @@ export class SessionCanvas {
     onOpenDetail?: (sessionId: string, turnId: string) => void;
     onBranch?: (sessionId: string, turnId: string) => void;
     onRedo?: (sessionId: string, turnId: string) => void;
+    onRestoreFiles?: (sessionId: string, turnId: string) => void;
     onKeepRedo?: (sessionId: string, turnId: string) => void;
     nodeKind?: (nodeId: string) => CanvasNodeKind | 'frame' | undefined;
     resolveCanvasSource?: (nodeId: string) => CanvasSourceFacts | undefined;
@@ -580,6 +597,7 @@ export class SessionCanvas {
     this.onOpenDetail = callbacks.onOpenDetail;
     this.onBranch = callbacks.onBranch;
     this.onRedo = callbacks.onRedo;
+    this.onRestoreFiles = callbacks.onRestoreFiles;
     this.onKeepRedo = callbacks.onKeepRedo;
     if (callbacks.canvasLabelOf) this.canvasLabelOf = callbacks.canvasLabelOf;
     if (callbacks.onOpenHomeCanvas) this.onOpenHomeCanvas = callbacks.onOpenHomeCanvas;
@@ -840,6 +858,7 @@ export class SessionCanvas {
       for (const entry of layout) {
         const compactions = compactionsForTurn(entry.turn.turnId, frame.compactions);
         const redoReason = this.redoDisabledReason(frame, entry.turn);
+        const restoreReason = this.restoreDisabledReason(frame, entry.turn);
         out.push({
           id: entry.ref.nodeId,
           type: 'thought',
@@ -873,9 +892,12 @@ export class SessionCanvas {
             canBranch: this.canBranchTurn(frame, entry.turn),
             canRedo: redoReason === undefined,
             redoDisabledReason: redoReason,
+            canRestore: restoreReason === undefined,
+            restoreDisabledReason: restoreReason,
             onOpenDetail: this.onOpenDetail,
             onBranch: this.onBranch,
             onRedo: this.onRedo,
+            onRestoreFiles: this.onRestoreFiles,
             onEditQuestion: this.onRedo,
           },
           selected: this.selected.has(entry.ref.nodeId),
@@ -1451,6 +1473,29 @@ export class SessionCanvas {
       || typeof this.provider.redo !== 'function') {
       return 'unsupported';
     }
+    return this.fileActionDisabledReason(frame, turn);
+  }
+
+  /** Why a completed turn's files cannot be restored in place (#38), or
+   *  `undefined` when they can. This shares the redo gate's ownership and
+   *  checkpoint rules; it does not require the fork half of the recipe. */
+  restoreDisabledReason(
+    frame: FrameProjection,
+    turn: TurnProjection,
+  ): RestoreDisabledReason | undefined {
+    if (!this.provider
+      || typeof this.provider.previewRewind !== 'function'
+      || typeof this.provider.applyRewind !== 'function') {
+      return 'unsupported';
+    }
+    return this.fileActionDisabledReason(frame, turn);
+  }
+
+  /** The gate both file-mutating actions share. */
+  private fileActionDisabledReason(
+    frame: FrameProjection,
+    turn: TurnProjection,
+  ): RedoDisabledReason | undefined {
     if (!this.writable) return 'read-only';
     if (!this.isHome(frame)) return frame.homeCanvasId === null ? 'no-home' : 'read-only-link';
     if (LIFECYCLE_STATUS.has(frame.status)) return 'lifecycle';
@@ -1564,6 +1609,57 @@ export class SessionCanvas {
     return this.redo(sessionId, turnId, { ...options, token, retryRewind: true });
   }
 
+  // ---- standalone file restore (#38) --------------------------------------
+
+  /** The restore dry-run: which files this turn's user message touched, the
+   *  writer fact and the token the dialog confirms. The host repeats every
+   *  check; this keeps a request the person cannot complete off the wire. */
+  async previewRestore(sessionId: string, turnId: string): Promise<RewindPreview> {
+    const provider = this.provider;
+    const frame = this.projection.frame(sessionId);
+    const turn = frame?.turns.find((candidate) => candidate.turnId === turnId);
+    if (!provider || !frame || !turn) {
+      throw new SessionError('not-found', `no such turn: ${sessionId}/${turnId}`, { sessionId, turnId });
+    }
+    const reason = this.restoreDisabledReason(frame, turn);
+    if (reason) throw this.restoreGateError(reason, sessionId, turnId);
+    return provider.previewRewind(sessionId, turnId);
+  }
+
+  /** Restore the files a completed turn wrote to their state before its user
+   *  message (#38). This is the advanced repair action: it never forks, never
+   *  creates a session and never rewrites the conversation. Only the working
+   *  tree moves; the host marks the frame stale so the mismatch is visible. */
+  async restoreFiles(
+    sessionId: string,
+    turnId: string,
+    options: { token: string; acknowledgeWriter?: boolean },
+  ): Promise<RewindResult> {
+    const provider = this.provider;
+    const frame = this.projection.frame(sessionId);
+    const turn = frame?.turns.find((candidate) => candidate.turnId === turnId);
+    if (!provider || !frame || !turn) {
+      throw new SessionError('not-found', `no such turn: ${sessionId}/${turnId}`, { sessionId, turnId });
+    }
+    const reason = this.restoreDisabledReason(frame, turn);
+    if (reason) throw this.restoreGateError(reason, sessionId, turnId);
+    let result: RewindResult;
+    try {
+      result = await provider.applyRewind(sessionId, turnId, {
+        token: options.token,
+        ...(options.acknowledgeWriter === true ? { acknowledgeWriter: true } : {}),
+      });
+    } catch (failure) {
+      // A failed apply may still have written some files and marked the frame
+      // stale; re-read before surfacing the diagnosable error.
+      await this.refresh(sessionId).catch(() => {});
+      throw failure;
+    }
+    // The log did not move, but the stale marker and the turn's file facts did.
+    await this.refresh(sessionId);
+    return result;
+  }
+
   /** Keep the current files after a partial redo: open the kept child's draft
    *  from the original turn without restoring anything further. The host
    *  record stays partial — the files really were only partly rewound. */
@@ -1636,6 +1732,55 @@ export class SessionCanvas {
         return new SessionError(
           'invalid-state',
           `redo is unavailable for ${sessionId}/${turnId}: ${reason}`,
+          detail,
+        );
+    }
+  }
+
+  /** A disabled restore in the contract's error vocabulary (#38). It maps to
+   *  the reason codes the host's standalone preflight uses, so the dialog can
+   *  localize the same way. */
+  private restoreGateError(
+    reason: RestoreDisabledReason,
+    sessionId: string,
+    turnId: string,
+  ): SessionError {
+    const detail = { sessionId, turnId };
+    switch (reason) {
+      case 'unsupported':
+        return new SessionError('unsupported', 'this provider cannot restore files', detail);
+      case 'read-only':
+        // A read-only tab or link is not an unregistered corpus; do not
+        // borrow the redo switch's reason code here (#38).
+        return new SessionError('invalid-state', 'the canvas is read-only', detail);
+      case 'lease-conflict':
+        return new SessionError('lease-conflict', `session ${sessionId} is not owned`, detail);
+      case 'turn-in-progress':
+        return new SessionError('turn-in-progress', 'a turn is already in flight', detail);
+      case 'inherited-no-checkpoint':
+        return new SessionError(
+          'inherited-no-checkpoint',
+          `turn ${turnId} inherits its file checkpoint from an earlier session`,
+          detail,
+        );
+      case 'lifecycle':
+        return new SessionError(
+          'invalid-state',
+          `file restore is unavailable for ${sessionId}/${turnId}: the session is no longer live`,
+          { ...detail, reason: 'not-live' },
+        );
+      case 'missing-anchor':
+      case 'missing-checkpoint':
+      case 'not-completed':
+        return new SessionError(
+          'invalid-state',
+          `file restore is unavailable for ${sessionId}/${turnId}: ${reason}`,
+          { ...detail, reason },
+        );
+      default:
+        return new SessionError(
+          'invalid-state',
+          `file restore is unavailable for ${sessionId}/${turnId}: ${reason}`,
           detail,
         );
     }

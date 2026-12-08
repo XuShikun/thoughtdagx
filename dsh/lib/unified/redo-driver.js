@@ -22,7 +22,7 @@
 // this module never invents one. Divergence has one owner (#42), and the
 // shared-cwd writer check is the #27 detector; both are consumed here.
 
-import { SessionError, messageOf, unsupported } from './contract.js'
+import { SessionError, asSessionError, messageOf, unsupported } from './contract.js'
 import { cutSeqOf } from './fork-driver.js'
 
 const keepTask = (_sessionId, task) => task()
@@ -38,6 +38,16 @@ function turnNumberOf(turnId) {
  *  second dry-run recomputes it; a different value means the preview the
  *  person confirmed is no longer true. */
 function tokenOf(sessionId, turnId, files, skipped) {
+  return hashToken('redo', sessionId, turnId, files, skipped)
+}
+
+/** The standalone restore's token. A distinct prefix keeps a redo's
+ *  confirmation from being replayed as a file restore (#38). */
+function rewindTokenOf(sessionId, turnId, files, skipped) {
+  return hashToken('restore', sessionId, turnId, files, skipped)
+}
+
+function hashToken(kind, sessionId, turnId, files, skipped) {
   const canonical = JSON.stringify({
     sessionId,
     turnId,
@@ -48,7 +58,7 @@ function tokenOf(sessionId, turnId, files, skipped) {
   for (let index = 0; index < canonical.length; index++) {
     hash = ((hash << 5) + hash + canonical.charCodeAt(index)) | 0
   }
-  return `redo-${(hash >>> 0).toString(36)}`
+  return `${kind}-${(hash >>> 0).toString(36)}`
 }
 
 /**
@@ -202,24 +212,20 @@ export function createRedoDriver({
       })
     }
 
-    let writer = 'clear'
-    if (typeof checkCwd === 'function' && typeof facts.cwd === 'string' && facts.cwd !== '') {
-      const liveness = await checkCwd({ cwd: facts.cwd })
-      writer = liveness?.state === 'live' ? 'busy' : liveness?.state === 'unknown' ? 'unverified' : 'clear'
-      if (!preview) {
-        if (writer === 'busy') {
-          throw new SessionError('cwd-busy', `another writer is live in ${facts.cwd}`, {
-            sessionId,
-            cwd: facts.cwd,
-          })
-        }
-        if (writer === 'unverified' && acknowledgeWriter !== true) {
-          throw new SessionError('unverified', `the writer in ${facts.cwd} cannot be confirmed`, {
-            sessionId,
-            cwd: facts.cwd,
-            requiresConfirmation: true,
-          })
-        }
+    const writer = await writerOf(facts)
+    if (!preview) {
+      if (writer === 'busy') {
+        throw new SessionError('cwd-busy', `another writer is live in ${facts.cwd}`, {
+          sessionId,
+          cwd: facts.cwd,
+        })
+      }
+      if (writer === 'unverified' && acknowledgeWriter !== true) {
+        throw new SessionError('unverified', `the writer in ${facts.cwd} cannot be confirmed`, {
+          sessionId,
+          cwd: facts.cwd,
+          requiresConfirmation: true,
+        })
       }
     }
 
@@ -241,6 +247,145 @@ export function createRedoDriver({
     requireRewind('previewRedo')
     const dry = await rewind.preview(sessionId, turnId)
     return { files: [...(dry?.files ?? [])], skipped: [...(dry?.skipped ?? [])] }
+  }
+
+  /** The shared-cwd fact both file actions read (#27). A preview always
+   *  answers; the caller enforces it only on apply (ADR 0004). */
+  async function writerOf(facts) {
+    if (typeof checkCwd !== 'function' || typeof facts.cwd !== 'string' || facts.cwd === '') return 'clear'
+    const liveness = await checkCwd({ cwd: facts.cwd })
+    return liveness?.state === 'live' ? 'busy' : liveness?.state === 'unknown' ? 'unverified' : 'clear'
+  }
+
+  /**
+   * The standalone restore's preflight (#38). It shares the redo's owned,
+   * checkpoint, in-flight, cwd and writer rules but needs only the rewind
+   * anchor: the action never cuts the conversation, so there is no fork cut
+   * and no child session.
+   */
+  async function rewindPreflight(sessionId, turnId, { preview = false, acknowledgeWriter = false } = {}) {
+    const facts = await factsOf(sessionId)
+    const lease = leaseOf(sessionId) ?? facts.lease ?? 'owned'
+    if (lease !== 'owned') {
+      throw new SessionError('lease-conflict', `session ${sessionId} is ${lease}`, { sessionId, lease })
+    }
+    const record = registry && typeof registry.get === 'function' ? registry.get(sessionId) : null
+    const lifecycle = record?.converted ? 'converted' : record?.tombstone ? 'tombstone' : record?.orphaned ? 'orphaned' : null
+    if (lifecycle) {
+      throw new SessionError('invalid-state', `session ${sessionId} is no longer a live conversation`, {
+        reason: 'not-live',
+        sessionId,
+        lifecycle,
+      })
+    }
+
+    const events = await readEvents(sessionId)
+    if (events === null) {
+      throw new SessionError('not-found', `no such session: ${sessionId}`, { sessionId })
+    }
+    const index = turnNumberOf(turnId)
+    if (index === null || index < 1) {
+      throw new SessionError('bad-request', `a file restore needs a turn id: ${turnId}`, { turnId })
+    }
+    // Only a completed turn has a settled boundary to restore before.
+    if (!cutSeqOf(events, turnId)) {
+      throw new SessionError('invalid-state', `turn ${turnId} is not completed; its files cannot be restored`, {
+        reason: 'not-completed',
+        sessionId,
+        turnId,
+      })
+    }
+
+    const anchor = await readAnchor(sessionId, turnId)
+    if (!anchor || typeof anchor.rewind !== 'string' || anchor.rewind === '') {
+      throw new SessionError(
+        'invalid-state',
+        `turn ${turnId} has no rewind anchor; file restore is disabled rather than guessed`,
+        { reason: 'missing-anchor', sessionId, turnId },
+      )
+    }
+    if (anchor.checkpointOwner === 'inherited') {
+      throw new SessionError(
+        'inherited-no-checkpoint',
+        `turn ${turnId} inherits its file checkpoint from an earlier session; this turn has no rewindable checkpoint`,
+        { sessionId, turnId },
+      )
+    }
+    if (anchor.checkpointOwner !== 'child-native') {
+      throw new SessionError(
+        'invalid-state',
+        `turn ${turnId} has no file checkpoint; its files cannot be restored`,
+        { reason: 'missing-checkpoint', sessionId, turnId },
+      )
+    }
+
+    if (facts.running) {
+      throw new SessionError('turn-in-progress', 'a turn is already running in this session', { sessionId })
+    }
+    // Same cwd fact the redo compares; a canvas-created session has no stored
+    // expectation until the runtime binding lands (#38).
+    const expectedCwd = record?.importSource?.cwd
+    if (expectedCwd && facts.cwd && facts.cwd !== expectedCwd) {
+      throw new SessionError('cwd-changed', `session ${sessionId} no longer lives in ${expectedCwd}`, {
+        sessionId,
+        cwd: facts.cwd,
+        expectedCwd,
+      })
+    }
+
+    const writer = await writerOf(facts)
+    if (!preview && writer === 'busy') {
+      throw new SessionError('cwd-busy', `another writer is live in ${facts.cwd}`, {
+        sessionId,
+        cwd: facts.cwd,
+      })
+    }
+    if (!preview && writer === 'unverified' && acknowledgeWriter !== true) {
+      throw new SessionError('unverified', `the writer in ${facts.cwd} cannot be confirmed`, {
+        sessionId,
+        cwd: facts.cwd,
+        requiresConfirmation: true,
+      })
+    }
+
+    // No divergence check here: the redo's predicate compares against a fork
+    // cut, and a standalone restore has no cut to hand it (#38). The lifecycle
+    // and turn-completion checks above are this action's own boundaries.
+    return { facts, events, index, anchor, record, writer }
+  }
+
+  /** One low-frequency audit entry per restore. This is not a redo record and
+   *  names no child: the action never creates a session. */
+  async function recordStandaloneRewind(sessionId, turnId, files, skipped, outcome) {
+    if (!registry || typeof registry.recordRewind !== 'function') return
+    await registry.recordRewind(sessionId, {
+      turnId,
+      files: [...files],
+      skipped: [...skipped],
+      outcome,
+      at: now(),
+    })
+  }
+
+  /** The files are already rewritten when this runs, so ledger and stale-marker
+   *  faults must not be reported as a failed restore. The frame may lose its
+   *  mismatch warning in that case; the host log/ledger remains the authority
+   *  and a later read can recover. */
+  async function bestEffortBookkeeping(sessionId, turnId, files, skipped, outcome) {
+    try {
+      await recordStandaloneRewind(sessionId, turnId, files, skipped, outcome)
+    } catch {
+      // Best effort: the restore itself already answered.
+    }
+    // A throw may have written some files even when none were reported, so a
+    // failed attempt is marked stale unconditionally.
+    if (files.length > 0 || skipped.length > 0 || outcome === 'failed') {
+      try {
+        await markStale(sessionId, turnId)
+      } catch {
+        // Same: bookkeeping never overrides the restore's outcome.
+      }
+    }
   }
 
   /** The child's lineage and the source's sibling entry. Written as soon as
@@ -471,6 +616,9 @@ export function createRedoDriver({
 
     capabilities() {
       return {
+        // `rewindFiles` gates both the redo's file half and the standalone
+        // restore, so it keeps requiring fork: a forkless host must not
+        // advertise a redo whose child can never be minted.
         rewindFiles: hasRewind
           && typeof host.eventsOf === 'function'
           && (typeof host.forkSession === 'function' || typeof host.createSession === 'function'),
@@ -478,16 +626,88 @@ export function createRedoDriver({
     },
 
     // The provider primitives stay callable on their own (the contract keeps
-    // them separate from the composed recipe). Without an injected rewind both
-    // refuse with `unsupported`, exactly as the capability says.
-    previewRewind(sessionId, turnId) {
+    // them separate from the composed recipe). A standalone restore is the
+    // advanced repair action (#38): it never forks and never edits the
+    // conversation. The dry-run and the apply share one confirmation token, so
+    // a file set that changed after the person confirmed is refused.
+    async previewRewind(sessionId, turnId) {
       requireRewind('previewRewind')
-      return previewFiles(sessionId, turnId)
+      const pre = await rewindPreflight(sessionId, turnId, { preview: true })
+      const dry = await previewFiles(sessionId, turnId)
+      return {
+        turnId,
+        token: rewindTokenOf(sessionId, turnId, dry.files, dry.skipped),
+        files: dry.files,
+        skipped: dry.skipped,
+        writer: pre.writer,
+        checkpointOwner: pre.anchor.checkpointOwner,
+      }
     },
 
-    applyRewind(sessionId, turnId) {
+    async applyRewind(sessionId, turnId, input = {}) {
       requireRewind('applyRewind')
-      return rewind.apply(sessionId, turnId)
+      if (typeof input.token !== 'string' || input.token === '') {
+        throw new SessionError('bad-request', 'a file restore needs the token from its preview', {
+          sessionId,
+          turnId,
+        })
+      }
+      return serialize(sessionId, async () => {
+        const pre = await rewindPreflight(sessionId, turnId, {
+          acknowledgeWriter: input.acknowledgeWriter === true,
+        })
+        // Re-run the dry-run under the session's writer lock; the token binds
+        // the files the person actually confirmed.
+        const dry = await previewFiles(sessionId, turnId)
+        const token = rewindTokenOf(sessionId, turnId, dry.files, dry.skipped)
+        if (token !== input.token) {
+          throw new SessionError(
+            'invalid-state',
+            'the file preview changed; confirm the current files before restoring',
+            {
+              reason: 'token-mismatch',
+              sessionId,
+              turnId,
+              token,
+              files: dry.files,
+              skipped: dry.skipped,
+              // The dialog refreshes these facts with the new file set, so a
+              // writer that turned busy is never re-rendered as clear.
+              writer: pre.writer,
+              checkpointOwner: pre.anchor.checkpointOwner,
+            },
+          )
+        }
+
+        let applied
+        try {
+          applied = await rewind.apply(sessionId, turnId)
+        } catch (error) {
+          // A throw is not a clean no-op: the primitive may have written some
+          // files, so the conversation no longer matches its working tree.
+          // Bookkeeping is best effort: the original failure is what the
+          // person needs to see.
+          await bestEffortBookkeeping(sessionId, turnId, dry.files, dry.skipped, 'failed')
+          throw asSessionError(error)
+        }
+
+        const files = [...(applied?.files ?? dry.files)]
+        const skipped = [...(applied?.skipped ?? dry.skipped)]
+        const partial = applied?.partial === true || skipped.length > 0
+        // The files already moved. A registry/storage fault here must not turn
+        // a completed restore into a reported failure; the result still says
+        // what was restored.
+        await bestEffortBookkeeping(
+          sessionId, turnId, files, skipped, partial ? 'partial' : 'applied',
+        )
+        return {
+          turnId,
+          files,
+          skipped,
+          status: partial ? 'partial' : 'complete',
+          ...(partial ? { partial: true } : {}),
+        }
+      })
     },
 
     previewRedo,

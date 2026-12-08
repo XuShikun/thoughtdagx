@@ -227,7 +227,10 @@ export function createCanvasBridge({
 
     async applyRewind(input) {
       const sessionId = requireSessionId(input)
-      return callDriver('applyRewind', driverFor(sessionId, input), 'applyRewind', sessionId, input.turnId)
+      return callDriver('applyRewind', driverFor(sessionId, input), 'applyRewind', sessionId, input.turnId, {
+        token: input.token,
+        ...(input.acknowledgeWriter === true ? { acknowledgeWriter: true } : {}),
+      })
     },
 
     async previewRedo(input) {

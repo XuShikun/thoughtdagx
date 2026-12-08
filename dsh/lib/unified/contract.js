@@ -128,6 +128,11 @@ export const INVALID_STATE_REASONS = Object.freeze([
   // retry that has no partial child to continue.
   'missing-anchor',
   'missing-checkpoint',
+  // The session stopped being a live conversation (converted, tombstoned or
+  // orphaned) or the turn never closed; a standalone file restore refuses
+  // both rather than guess (#38).
+  'not-live',
+  'not-completed',
   'token-mismatch',
   'preview-changed',
   'no-partial-redo',
@@ -180,7 +185,7 @@ export const ACTION_CAPABILITY = Object.freeze({
  * @property {(sessionId: string, turnId: string) => Promise<void>} cancelTurn
  * @property {(sessionId: string, cut: object, input?: object) => Promise<{ sessionId: string, link?: 'linked' | 'unlinked', warning?: string }>} fork
  * @property {(sessionId: string, turnId: string) => Promise<object>} previewRewind
- * @property {(sessionId: string, turnId: string) => Promise<object>} applyRewind
+ * @property {(sessionId: string, turnId: string, input: { token: string, acknowledgeWriter?: boolean }) => Promise<object>} applyRewind
  * @property {(sessionId: string, turnId: string) => Promise<object>} previewRedo
  * @property {(sessionId: string, input: object) => Promise<object>} redo
  * @property {(sessionId: string, input: object) => Promise<{ sessionId: string, warning?: string }>} reconfigureBlankSession

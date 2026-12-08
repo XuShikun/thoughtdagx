@@ -20,6 +20,7 @@ import type {
   RedoInput,
   RedoPreview,
   RedoResult,
+  RewindInput,
   RewindPreview,
   RewindResult,
   SessionCapabilities,
@@ -42,7 +43,7 @@ export interface CanvasSessionClient {
   cancelTurn(sessionId: string, turnId: string): Promise<void>;
   fork(sessionId: string, cut: TurnCut, input?: ForkInput): Promise<ForkResult>;
   previewRewind(sessionId: string, turnId: string): Promise<RewindPreview>;
-  applyRewind(sessionId: string, turnId: string): Promise<RewindResult>;
+  applyRewind(sessionId: string, turnId: string, input: RewindInput): Promise<RewindResult>;
   previewRedo(sessionId: string, turnId: string): Promise<RedoPreview>;
   redo(sessionId: string, input: RedoInput): Promise<RedoResult>;
   reconfigureBlankSession(sessionId: string, input: BlankReconfigureInput): Promise<BlankReconfigureResult>;
@@ -104,9 +105,9 @@ export function createCanvasSessionClient(provider: SessionProvider): CanvasSess
       return provider.previewRewind(sessionId, turnId);
     },
 
-    applyRewind(sessionId, turnId) {
+    applyRewind(sessionId, turnId, input) {
       requireCapability(sessionId, 'rewindFiles', 'applyRewind');
-      return provider.applyRewind(sessionId, turnId);
+      return provider.applyRewind(sessionId, turnId, input);
     },
 
     previewRedo(sessionId, turnId) {

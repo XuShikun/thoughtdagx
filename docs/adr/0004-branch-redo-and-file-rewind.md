@@ -21,3 +21,7 @@ DSH sessions are append-only and the canvas is not a writer, so the canvas never
 - **Standalone file rewind without a fork**: rewind restores files but leaves the conversation at the head, so the retained conversation and the working tree no longer agree. It survives only as an advanced repair action, not the product's "redo".
 - **Rebinding the frame to an earlier turn**: it would make one frame show a different session identity, break multi-canvas read-only links, and blur lineage. Rejected.
 - **Automatic rollback or internal snapshots**: duplicates the provider's checkpoint store and creates a second source of truth; the confirmation flow and VCS/backup guidance are the recovery path.
+
+**Amendment (#38): the advanced repair action**
+
+The standalone file restore is implemented as the advanced repair action described above. It is offered only on an `owned` session for a completed turn with a child-native checkpoint, and it runs the same dry-run and shared-cwd rules as the redo's file half. It neither forks nor edits the conversation; a success marks the frame `fileStateStaleFromTurnId` so the retained conversation is visibly out of step with its working tree, and a failure leaves the session and the conversation intact while recording `failed` in the rewind ledger and marking the frame stale, since the primitive may have written some files before it threw.

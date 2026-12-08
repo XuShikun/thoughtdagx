@@ -22,6 +22,7 @@ import {
   type RedoPreview,
   type RedoResult,
   type ReleaseCanvasResult,
+  type RewindInput,
   type RewindPreview,
   type RewindResult,
   type SessionCapabilities,
@@ -117,8 +118,11 @@ export function createHttpCanvasProvider(base: string): HttpCanvasProvider {
       request<ForkResult>('POST', `/sessions/${encode(sessionId)}/fork`, { cut, ...(input ?? {}) }),
     previewRewind: (sessionId: string, turnId: string) =>
       request<RewindPreview>('POST', `/sessions/${encode(sessionId)}/rewind/preview`, { turnId }),
-    applyRewind: (sessionId: string, turnId: string) =>
-      request<RewindResult>('POST', `/sessions/${encode(sessionId)}/rewind/apply`, { turnId }),
+    applyRewind: (sessionId: string, turnId: string, input: RewindInput) =>
+      request<RewindResult>('POST', `/sessions/${encode(sessionId)}/rewind/apply`, {
+        turnId,
+        ...(input ?? {}),
+      }),
     previewRedo: (sessionId: string, turnId: string) =>
       request<RedoPreview>('POST', `/sessions/${encode(sessionId)}/redo/preview`, { turnId }),
     redo: (sessionId: string, input: RedoInput) =>

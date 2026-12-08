@@ -70,6 +70,7 @@ import Toaster from './components/ui/Toaster';
 import NewSessionDialog, { type EditableBlankSession } from './components/NewSessionDialog';
 import BranchDialog, { type BranchTarget } from './components/BranchDialog';
 import RedoDialog, { type RedoTarget } from './components/RedoDialog';
+import RestoreFilesDialog, { type RestoreTarget } from './components/RestoreFilesDialog';
 import GlobalTooltip from './components/ui/GlobalTooltip';
 import RoleManagerModal from './components/ui/RoleManagerModal';
 import MemoryManagerModal from './components/ui/MemoryManagerModal';
@@ -336,6 +337,8 @@ function Canvas() {
   // Redo dialog (#37): the source turn, plus the host's partial gate when one
   // is already recorded so the dialog opens directly on retry/keep.
   const [redoTarget, setRedoTarget] = useState<{ target: RedoTarget; partial?: RedoPartialState } | null>(null);
+  // Standalone file restore (#38): one completed turn on an owned session.
+  const [restoreTarget, setRestoreTarget] = useState<RestoreTarget | null>(null);
   const [legacyStorageKeys, setLegacyStorageKeys] = useState<string[]>([]);
   const sessionNodesRef = useRef<SessionFlowNode[]>([]);
   const sessionCanvasRef = useRef<SessionCanvas | null>(null);
@@ -423,6 +426,22 @@ function Canvas() {
   // fully restored (#37).
   const openSessionRedoKeep = useCallback((sessionId: string, turnId: string) => {
     void sessionCanvasRef.current?.keepRedoFiles(sessionId, turnId);
+  }, []);
+  // Open the standalone file restore dialog (#38). It never forks: the dialog's
+  // dry-run and the host apply only move the working tree.
+  const openSessionRestore = useCallback((sessionId: string, turnId: string) => {
+    const frame = sessionCanvasRef.current?.frameOf(sessionId);
+    if (!frame) return;
+    const turn = frame.turns.find((candidate) => candidate.turnId === turnId);
+    if (!turn) return;
+    setRestoreTarget({
+      sessionId,
+      turnId,
+      turnIndex: turn.index,
+      provider: frame.provider,
+      cwd: frame.cwd,
+      title: frame.title,
+    });
   }, []);
   // Edge validation needs to tell a material from a thought node; session
   // ids are recognised by prefix and never reach the project store.
@@ -512,6 +531,7 @@ function Canvas() {
     onOpenDetail: openSessionDetail,
     onBranch: openSessionBranch,
     onRedo: openSessionRedo,
+    onRestoreFiles: openSessionRestore,
     onKeepRedo: openSessionRedoKeep,
     nodeKind: sessionNodeKind,
     resolveCanvasSource,
@@ -2645,6 +2665,21 @@ function Canvas() {
         onKeep={(sessionId, turnId) => (
           sessionCanvasRef.current?.keepRedoFiles(sessionId, turnId)
         )}
+      />
+
+      <RestoreFilesDialog
+        target={restoreTarget}
+        onClose={() => setRestoreTarget(null)}
+        onPreview={(sessionId, turnId) => {
+          const canvas = sessionCanvasRef.current;
+          if (!canvas) return Promise.reject(new Error('no session canvas'));
+          return canvas.previewRestore(sessionId, turnId);
+        }}
+        onConfirm={(sessionId, turnId, options) => {
+          const canvas = sessionCanvasRef.current;
+          if (!canvas) return Promise.reject(new Error('no session canvas'));
+          return canvas.restoreFiles(sessionId, turnId, options);
+        }}
       />
     </div>
   );

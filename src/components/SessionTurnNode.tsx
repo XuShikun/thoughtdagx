@@ -1,7 +1,7 @@
-import { Circle, CircleCheck, CircleX, GitBranch, Info, Loader2, Minimize2, Pencil, RotateCcw, Wrench } from 'lucide-react';
+import { Circle, CircleCheck, CircleX, GitBranch, History, Info, Loader2, Minimize2, Pencil, RotateCcw, Wrench } from 'lucide-react';
 import { Handle, Position, type NodeProps } from '@xyflow/react';
 import type { ThoughtNode as ThoughtNodeType } from '../types';
-import type { RedoDisabledReason, SessionTurnData } from '../lib/unified/session-canvas';
+import type { RedoDisabledReason, RestoreDisabledReason, SessionTurnData } from '../lib/unified/session-canvas';
 import { useT, fmt } from '../i18n';
 import type { MessageKey } from '../i18n';
 
@@ -36,6 +36,21 @@ const REDO_DISABLED_KEY: Record<RedoDisabledReason, MessageKey> = {
   'missing-anchor': 'session.redo.disabled.missing-anchor',
   'inherited-no-checkpoint': 'session.redo.disabled.inherited-no-checkpoint',
   'missing-checkpoint': 'session.redo.disabled.missing-checkpoint',
+};
+
+/** The same blockers, worded for the standalone restore (#38). */
+const RESTORE_DISABLED_KEY: Record<RestoreDisabledReason, MessageKey> = {
+  'read-only': 'session.restore.disabled.read-only',
+  'read-only-link': 'session.restore.disabled.read-only-link',
+  'no-home': 'session.restore.disabled.no-home',
+  'lease-conflict': 'session.restore.disabled.lease-conflict',
+  lifecycle: 'session.restore.disabled.lifecycle',
+  unsupported: 'session.restore.disabled.unsupported',
+  'not-completed': 'session.restore.disabled.not-completed',
+  'turn-in-progress': 'session.restore.disabled.turn-in-progress',
+  'missing-anchor': 'session.restore.disabled.missing-anchor',
+  'inherited-no-checkpoint': 'session.restore.disabled.inherited-no-checkpoint',
+  'missing-checkpoint': 'session.restore.disabled.missing-checkpoint',
 };
 
 function preview(text: string, limit = 900): string {
@@ -119,6 +134,29 @@ export default function SessionTurnNode({ data, selected }: NodeProps<ThoughtNod
             }}
           >
             <RotateCcw size={12} strokeWidth={1.75} />
+          </button>
+        )}
+        {value.status === 'completed' && (value.canRestore || value.restoreDisabledReason) && (
+          <button
+            type="button"
+            disabled={!value.canRestore}
+            className={`nodrag w-5 h-5 rounded flex items-center justify-center transition-colors ${
+              value.canRestore
+                ? 'text-ink-faint hover:text-accent hover:bg-wash'
+                : 'text-ink-faint/50 cursor-not-allowed'
+            }`}
+            title={value.canRestore
+              ? t('session.restore.action')
+              : t(RESTORE_DISABLED_KEY[value.restoreDisabledReason ?? 'unsupported'])}
+            aria-label={t('session.restore.action')}
+            data-session-restore
+            data-session-restore-disabled={value.canRestore ? undefined : value.restoreDisabledReason}
+            onClick={(event) => {
+              event.stopPropagation();
+              if (value.canRestore) value.onRestoreFiles?.(value.sessionId, value.turnId);
+            }}
+          >
+            <History size={12} strokeWidth={1.75} />
           </button>
         )}
         <button

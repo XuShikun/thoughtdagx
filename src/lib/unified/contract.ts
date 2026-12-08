@@ -145,6 +145,11 @@ export const INVALID_STATE_REASONS = [
   // retry that has no partial child to continue.
   'missing-anchor',
   'missing-checkpoint',
+  // The session stopped being a live conversation (converted, tombstoned or
+  // orphaned) or the turn never closed; a standalone file restore refuses
+  // both rather than guess (#38).
+  'not-live',
+  'not-completed',
   'token-mismatch',
   'preview-changed',
   'no-partial-redo',
@@ -363,16 +368,30 @@ export interface SessionSnapshot {
   redos?: RedoRecord[];
 }
 
+/** The standalone file restore's dry-run (#38). The conversation does not
+ *  move and no session is created; `token` binds the confirmed file set so a
+ *  preview that changed under the dialog is refused instead of applied. */
 export interface RewindPreview {
   turnId: string;
+  token: string;
   files: string[];
   skipped: string[];
+  /** Advisory like the redo preview: the apply enforces it. */
+  writer: RedoWriter;
+  checkpointOwner: string;
+}
+
+export interface RewindInput {
+  token: string;
+  /** The person accepted an unconfirmed writer in the shared cwd. */
+  acknowledgeWriter?: boolean;
 }
 
 export interface RewindResult {
   turnId: string;
   files: string[];
   skipped: string[];
+  status: 'complete' | 'partial';
   partial?: boolean;
 }
 
@@ -499,7 +518,7 @@ export interface SessionProvider {
   cancelTurn(sessionId: string, turnId: string): Promise<void>;
   fork(sessionId: string, cut: TurnCut, input?: ForkInput): Promise<ForkResult>;
   previewRewind(sessionId: string, turnId: string): Promise<RewindPreview>;
-  applyRewind(sessionId: string, turnId: string): Promise<RewindResult>;
+  applyRewind(sessionId: string, turnId: string, input: RewindInput): Promise<RewindResult>;
   /** The host's composed redo recipe (#37): fork/empty child + source rewind,
    *  with the two dry-runs, the partial record and the stale marker. */
   previewRedo(sessionId: string, turnId: string): Promise<RedoPreview>;

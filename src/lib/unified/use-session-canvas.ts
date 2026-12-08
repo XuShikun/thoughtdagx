@@ -19,6 +19,7 @@ export interface UseSessionCanvasOptions {
   onOpenDetail?: (sessionId: string, turnId: string) => void;
   onBranch?: (sessionId: string, turnId: string) => void;
   onRedo?: (sessionId: string, turnId: string) => void;
+  onRestoreFiles?: (sessionId: string, turnId: string) => void;
   onKeepRedo?: (sessionId: string, turnId: string) => void;
   /** Resolve a project canvas node's kind, so a drag can tell a material from
    *  a thought node. Session ids are recognised by prefix. */
@@ -52,6 +53,7 @@ export function useSessionCanvas({
   onOpenDetail,
   onBranch,
   onRedo,
+  onRestoreFiles,
   onKeepRedo,
   nodeKind,
   resolveCanvasSource,
@@ -92,6 +94,7 @@ export function useSessionCanvas({
       onOpenDetail,
       onBranch,
       onRedo,
+      onRestoreFiles,
       onKeepRedo,
       nodeKind,
       resolveCanvasSource,
@@ -101,7 +104,8 @@ export function useSessionCanvas({
     });
   }, [
     canvas, placement, onToggleCollapse, onConfigure, onFreezeSources, onOpenDetail, onBranch,
-    onRedo, onKeepRedo, nodeKind, resolveCanvasSource, upstreamOf, canvasLabelOf, onOpenHomeCanvas,
+    onRedo, onRestoreFiles, onKeepRedo, nodeKind, resolveCanvasSource, upstreamOf, canvasLabelOf,
+    onOpenHomeCanvas,
   ]);
 
   const subscribe = useCallback(

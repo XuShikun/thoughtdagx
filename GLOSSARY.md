@@ -108,6 +108,10 @@ _Avoid_: retry, regenerate (those keep the turn), rewind (file-only)
 Restoring only the files touched by a turn's main-conversation Write/Edit to their state before its user message; it does not change the conversation.
 _Avoid_: rollback (implies the conversation too), undo
 
+**File restore**:
+The standalone advanced repair action: a file rewind applied in place on an owned session, with no fork and no new session. Offered only for a completed turn with a child-native checkpoint; the conversation stays at the head and the frame is marked file-state stale.
+_Avoid_: redo without a fork (no child exists), truncate
+
 **File-state stale**:
 A turn or session whose conversation remains but whose file changes have been undone by a later redo or file rewind.
 _Avoid_: dirty, out of sync
