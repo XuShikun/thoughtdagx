@@ -119,8 +119,11 @@ export const ERROR_CODES = [
   'unsupported',
   'unlinked-session',
   'cwd-changed',
-  'already-imported',
   'home-conflict',
+  // Reserved for a storage-level conditional-write failure (re-read and
+  // retry). The single-host JSON registry serializes conditional home writes
+  // and answers `home-conflict` instead. Import duplicates are idempotent
+  // success (`reused: true`), not an error.
   'conflict',
   'source-unreadable',
   'source-busy',

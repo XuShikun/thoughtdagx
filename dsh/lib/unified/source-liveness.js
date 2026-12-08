@@ -22,10 +22,11 @@
 // absence: a single unreadable, unparsable, or schema-drifted record makes the
 // whole read `unknown`. The "at least one valid record" probe keeps an empty
 // registry from reading as "nobody is using it". The plugin's own runtime is
-// excluded by the host ledger's binding (an injected `isOwnRuntime`) and by
-// the host process's own pid; a ledger failure reads as unknown, never as
-// "not ours". `status: "idle"` does not unlock a live process: the process
-// can still write.
+// excluded by the injected `isOwnRuntime` binding (production supplies
+// `createOwnRuntimePredicate`: process ancestry plus a live managed runtime
+// for the provider session) and by the host process's own pid; a ledger
+// failure reads as unknown, never as "not ours". `status: "idle"` does not
+// unlock a live process: the process can still write.
 
 import { readdir, readFile } from 'node:fs/promises'
 import { readFileSync, readlinkSync } from 'node:fs'

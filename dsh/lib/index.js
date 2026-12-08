@@ -88,6 +88,7 @@ import { createRuntimeManager, DEFAULT_CAPACITY, DEFAULT_IDLE_MS } from './unifi
 import { createTurnDriver } from './unified/turn-driver.js'
 import { createStorageRegistry } from './unified/session-registry.js'
 import { createSourceLiveness } from './unified/source-liveness.js'
+import { createOwnRuntimePredicate } from './unified/own-runtime.js'
 import { createImportDriver } from './unified/import-driver.js'
 import { createClaudeSource } from './unified/claude-source.js'
 import { createDshImportHost } from './unified/dsh-import-host.js'
@@ -1409,11 +1410,27 @@ export async function apply(ctx, config) {
   }
   // The shared writer detector (#27): import, divergence and the redo/repair
   // preflight all call this one instance. It reads the provider CLI's live
-  // session registry only when a caller asks; there is no polling. The host
-  // ledger supplies the own-runtime binding when the runtime manager lands.
+  // session registry only when a caller asks; there is no polling.
+  //
+  // The own-runtime binding needs both proofs (#40): the record's process is
+  // in this host's tree (a CLI wrapper and the native binary it spawns are
+  // descendants), and a live runtime this plugin manages currently serves
+  // that provider session. A CLI run in a DSH terminal is a descendant but
+  // not a managed runtime; a second CLI resuming the same provider session is
+  // a managed-looking link but not our process. Either fact alone would
+  // wrongly unlock.
+  let claudeRuntimes = null
+  const ownRuntime = config?.isOwnRuntime ?? createOwnRuntimePredicate({
+    ownPid: process.pid,
+    hasOwnRuntimeFor: (providerSessionId) => {
+      if (!claudeRuntimes) return false
+      return claudeRuntimes.liveRuntimes().some(({ sessionId }) =>
+        registry.get(sessionId)?.providerSessionId === providerSessionId)
+    },
+  })
   const liveness = config?.sourceLiveness ?? createSourceLiveness({
     ownPid: process.pid,
-    isOwnRuntime: config?.isOwnRuntime,
+    isOwnRuntime: ownRuntime,
     logger: ctx.logger,
   })
   // The production Claude driver owns the blank-session actions (#28): the
@@ -1458,7 +1475,7 @@ export async function apply(ctx, config) {
   // adapter, so a cold session resumes through the harness; tests and hosts
   // that supply `runtimeFactory` replace it. The sweep is a real timer in
   // production and is disabled when a clock is injected.
-  const claudeRuntimes = createRuntimeManager({
+  claudeRuntimes = createRuntimeManager({
     factory: config?.runtimeFactory ?? createDshRuntimeFactory({ ctx, logger: ctx.logger }),
     clock: config?.clock,
     capacity: config?.runtimeCapacity ?? DEFAULT_CAPACITY,

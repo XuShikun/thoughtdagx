@@ -78,8 +78,11 @@ export const ERROR_CODES = Object.freeze([
   'unsupported',
   'unlinked-session',
   'cwd-changed',
-  'already-imported',
   'home-conflict',
+  // Reserved for a storage-level conditional-write failure (re-read and
+  // retry). The single-host JSON registry serializes conditional home writes
+  // and answers `home-conflict` instead; the retry stays for a future atomic
+  // backend. Import duplicates are idempotent success (`reused: true`).
   'conflict',
   'source-unreadable',
   'source-busy',
@@ -254,7 +257,6 @@ const STATUS_BY_CODE = Object.freeze({
   'home-conflict': 409,
   'conflict': 409,
   'divergence': 409,
-  'already-imported': 409,
   'cwd-busy': 409,
   'cwd-changed': 409,
   'inherited-no-checkpoint': 409,

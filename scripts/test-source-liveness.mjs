@@ -38,6 +38,8 @@ const {
 const { ERROR_CODES } = await import(pathToFileURL(join(ROOT, 'dsh', 'lib', 'unified', 'contract.js')).href);
 const { createCanvasBridge } =
   await import(pathToFileURL(join(ROOT, 'dsh', 'lib', 'unified', 'bridge.js')).href);
+const { createOwnRuntimePredicate } =
+  await import(pathToFileURL(join(ROOT, 'dsh', 'lib', 'unified', 'own-runtime.js')).href);
 
 const DOMAIN = 'linux:test-machine:pid:[1]';
 const OWN_PID = 900000;
@@ -193,6 +195,64 @@ await withRegistry({
   const ownCwd = await liveness.checkCwd({ cwd: '/work/shared' });
   ok('the cwd check also ignores our own runtime', ownCwd.state === 'live' && ownCwd.holders.some((h) => h.pid === 303 && h.proof === 'live'), JSON.stringify(ownCwd));
   ok('the cwd check excludes both own pids', ownCwd.holders.every((h) => h.pid !== OWN_PID && h.pid !== 302), JSON.stringify(ownCwd.holders));
+});
+
+// ── the production own-runtime binding: ancestry plus a managed runtime ──
+console.log('\nThe production binding requires process ancestry and a managed runtime');
+{
+  const parents = { 1101: OWN_PID, 1102: 1101, 1103: 999, 1105: 1104, 1104: 1102 };
+  const predicate = createOwnRuntimePredicate({
+    ownPid: OWN_PID,
+    ownPidDomain: DOMAIN,
+    readPpid: (pid) => parents[pid] ?? null,
+    hasOwnRuntimeFor: (sessionId) => sessionId === 'source-managed',
+  });
+  ok('a direct child of the host is ours', predicate(record(1101, 'source-managed')) === true);
+  ok('a grandchild (CLI wrapper → native binary) is ours', predicate(record(1102, 'source-managed')) === true);
+  ok('a deeper descendant is ours', predicate(record(1105, 'source-managed')) === true);
+  ok('the host pid is ours', predicate(record(OWN_PID, 'source-managed')) === true);
+  ok('a descendant serving no managed runtime is external', predicate(record(1101, 'source-terminal')) === false);
+  ok('a managed provider session without ancestry is external', predicate(record(1103, 'source-managed')) === false);
+  ok('another process domain is external', predicate(record(1102, 'source-managed', '/work/shared', { pidDomain: 'linux:other:pid:[2]' })) === false);
+  ok('a record without a pid is external', predicate({ pid: undefined, sessionId: 'source-managed' }) === false);
+
+  const broken = createOwnRuntimePredicate({
+    ownPid: OWN_PID,
+    readPpid: () => undefined,
+    hasOwnRuntimeFor: () => true,
+  });
+  ok('an unreadable parent chain is not ours', broken(record(1101, 'source-managed')) === false);
+
+  const cyclic = createOwnRuntimePredicate({
+    ownPid: OWN_PID,
+    readPpid: (pid) => (pid === 1101 ? 1102 : pid === 1102 ? 1101 : null),
+    hasOwnRuntimeFor: () => true,
+  });
+  ok('a cycle in the chain is not ours', cyclic(record(1101, 'source-managed')) === false);
+}
+
+console.log('\nThe composed detector excludes only the proven managed runtime');
+await withRegistry({
+  '601.json': record(1102, 'source-managed', '/work/shared'),
+  '602.json': record(1103, 'source-external', '/work/shared'),
+}, async (dir) => {
+  const liveness = createSourceLiveness({
+    registryDir: dir,
+    ownPid: OWN_PID,
+    ownPidDomain: DOMAIN,
+    isOwnRuntime: createOwnRuntimePredicate({
+      ownPid: OWN_PID,
+      ownPidDomain: DOMAIN,
+      readPpid: (pid) => ({ 1102: OWN_PID, 1103: 999 }[pid] ?? null),
+      hasOwnRuntimeFor: (sessionId) => sessionId === 'source-managed',
+    }),
+    readProcessStart: (pid) => ({ 1102: '11020', 1103: '11030' }[pid] ?? null),
+    logger: { warn: () => {}, info: () => {}, error: () => {}, debug: () => {} },
+  });
+  const own = await liveness.checkSource({ providerSessionId: 'source-managed' });
+  ok('the managed runtime is excluded', own.state === 'none' && own.holders.length === 0, JSON.stringify(own));
+  const external = await liveness.checkSource({ providerSessionId: 'source-external' });
+  ok('an external live writer still locks', external.state === 'live' && external.reason === 'source-busy', JSON.stringify(external));
 });
 
 // ── empty, corrupt and drifted registries never mean "nobody" ──
