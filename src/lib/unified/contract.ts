@@ -587,6 +587,18 @@ export interface ReleaseCanvasResult {
   unbound?: string[];
 }
 
+/** Sidebar binding (#43): bind an existing DSH session to a canvas. Nothing is
+ *  created or seeded; a repeat answers the existing home so the caller can
+ *  follow it. */
+export interface BindToCanvasResult {
+  sessionId: string;
+  /** The canvas the caller should show: the requested canvas, or the existing
+   *  home when the session already belongs elsewhere. */
+  canvasId: string | null;
+  homeCanvasId: string | null;
+  reused: boolean;
+}
+
 export interface SessionProvider {
   readonly provider: string;
   /** Static per provider; a session may narrow it in its snapshot. */
@@ -635,6 +647,9 @@ export interface SessionProvider {
   migrateHome?(sessionId: string, canvasId: string | null): Promise<MigrateHomeResult>;
   /** A canvas is being deleted: sessions stay alive with `homeCanvasId: null`. */
   releaseCanvas?(canvasId: string): Promise<ReleaseCanvasResult>;
+  /** Sidebar binding (#43): bind an existing DSH session to `canvasId` without
+   *  creating or seeding anything; a repeat opens the existing home. */
+  bindToCanvas?(sessionId: string, canvasId: string): Promise<BindToCanvasResult>;
 }
 
 /** The host-side contract per provider: the provider surface plus the

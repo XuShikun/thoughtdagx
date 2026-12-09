@@ -34,6 +34,39 @@ window.__ModuleLoader__.load({
     let React = null
     try { React = require('react') } catch { React = null }
 
+    // The pure half of #43 (menu decisions, drag eligibility, the iframe drag
+    // fallback clock) ships on the module itself: the browser half below is
+    // DOM-bound, so S1/S2 drive these without a window.
+    module.exports.__internals = {
+      SESSION_DRAG_TYPE: 'application/x-dsh-session',
+      canDragSessionRow: row => row?.blank !== true && row?.archived !== true,
+      sessionMenuActions: ({ blank, archived, homeCanvasId, activeCanvasId }) => {
+        // A blank session has no conversation to bind, and search-result rows
+        // never ask (the host gives them no menu target).
+        if (blank === true) return []
+        if (archived) return ['bind']
+        if (homeCanvasId === null || homeCanvasId === undefined) return ['bind']
+        if (activeCanvasId !== null && activeCanvasId !== undefined && homeCanvasId === activeCanvasId) return ['locate']
+        return ['open-home']
+      },
+      createDragFallback: (delayMs = 250) => {
+        let timer = null
+        let visible = false
+        const cancel = () => { if (timer !== null) clearTimeout(timer); timer = null }
+        const end = (hide = () => {}) => { cancel(); if (visible) hide(); visible = false }
+        return {
+          get visible() { return visible },
+          begin(show = () => {}) {
+            cancel()
+            visible = false
+            timer = setTimeout(() => { timer = null; visible = true; show() }, delayMs)
+          },
+          handled: end,
+          end,
+        }
+      },
+    }
+
     // sessions: the current session for the canvas to mirror. uiWorkspace: the
     // harness's directory picker (the OS dialog when the harness runs on this
     // machine, its in-app browser when reached remotely). slots / locale /
@@ -71,7 +104,7 @@ window.__ModuleLoader__.load({
       // Fallback mode (no panel slot): the floating pill in the window's top
       // strip, the macOS title band over the strip while the canvas is up
       // (#39), the overlay filling the window below the strip.
-      style.textContent = '.dsh-td-page{display:block;width:100%;height:100%;min-height:100%;box-sizing:border-box}html[data-platform="darwin"] .dsh-td-page{padding-top:var(--dsh-frame-top-clearance,0px)}.dsh-td-overlay{position:fixed;z-index:100;background:#faf9f7}.dsh-td-overlay[hidden]{display:none}.dsh-td-overlay iframe{display:block;width:100%;height:100%;border:0}.dsh-td-overlay.dsh-td-full{inset:var(--dsh-frame-top-clearance,0px) 0 0 0}.dsh-td-switch{position:fixed;z-index:120;top:12px;left:60%;display:flex;align-items:center;gap:2px;transform:translateX(-50%);-webkit-app-region:no-drag;border:1px solid #d1d5db;border-radius:999px;background:rgba(255,255,255,.96);padding:3px;backdrop-filter:blur(10px)}.dsh-td-switch button{height:28px;border:0;border-radius:999px;background:transparent;padding:0 11px;color:#6b7280;font:600 12px Inter,system-ui,sans-serif;cursor:pointer;white-space:nowrap}.dsh-td-switch button:hover{background:#f3f4f6;color:#111827}.dsh-td-switch button.active{background:#111827;color:#fff}.dsh-td-switch .dsh-td-mark{display:inline-block;width:8px;height:8px;border-radius:50%;background:#6d5dfc;box-shadow:0 -7px 0 #a99cff,0 7px 0 #f0a35a;margin:0 6px 0 8px;flex:none}.dsh-td-switch[hidden]{display:none}html[data-platform] .dsh-td-switch,html[data-windows-titlebar] .dsh-td-switch{top:max(2px,calc((var(--dsh-frame-top-clearance,40px) - 36px) / 2))}.dsh-td-bar{position:fixed;z-index:121;top:0;left:0;right:0;height:var(--dsh-frame-top-clearance,0px);display:flex;align-items:center;gap:14px;padding:0 16px;box-sizing:border-box;background:#faf9f7;border-bottom:1px solid #e7e2d9;font:500 12px Inter,system-ui,sans-serif;color:#6b7280;overflow:hidden;-webkit-app-region:drag;user-select:none}.dsh-td-bar[hidden]{display:none}html[data-platform="darwin"] .dsh-td-bar{padding-left:max(var(--dsh-frame-leading-clearance,0px),84px)}html[data-windows-titlebar] .dsh-td-bar{padding-right:calc(100% - env(titlebar-area-width,100%) + 16px)}.dsh-td-bar .dsh-td-brand{display:flex;align-items:center;gap:7px;color:#111827;font-weight:600;font-size:13px;white-space:nowrap}.dsh-td-bar .dsh-td-brand i{display:inline-block;width:8px;height:8px;border-radius:50%;background:#6d5dfc;box-shadow:0 -7px 0 #a99cff,0 7px 0 #f0a35a}.dsh-td-bar .dsh-td-switch{position:static;transform:none;-webkit-app-region:no-drag}.dsh-td-bar .dsh-td-title{min-width:0;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#6b7280}'
+      style.textContent = '.dsh-td-page{display:block;width:100%;height:100%;min-height:100%;box-sizing:border-box}html[data-platform="darwin"] .dsh-td-page{padding-top:var(--dsh-frame-top-clearance,0px)}.dsh-td-overlay{position:fixed;z-index:100;background:#faf9f7}.dsh-td-overlay[hidden]{display:none}.dsh-td-overlay iframe{display:block;width:100%;height:100%;border:0}.dsh-td-overlay.dsh-td-full{inset:var(--dsh-frame-top-clearance,0px) 0 0 0}.dsh-td-switch{position:fixed;z-index:120;top:12px;left:60%;display:flex;align-items:center;gap:2px;transform:translateX(-50%);-webkit-app-region:no-drag;border:1px solid #d1d5db;border-radius:999px;background:rgba(255,255,255,.96);padding:3px;backdrop-filter:blur(10px)}.dsh-td-switch button{height:28px;border:0;border-radius:999px;background:transparent;padding:0 11px;color:#6b7280;font:600 12px Inter,system-ui,sans-serif;cursor:pointer;white-space:nowrap}.dsh-td-switch button:hover{background:#f3f4f6;color:#111827}.dsh-td-switch button.active{background:#111827;color:#fff}.dsh-td-switch .dsh-td-mark{display:inline-block;width:8px;height:8px;border-radius:50%;background:#6d5dfc;box-shadow:0 -7px 0 #a99cff,0 7px 0 #f0a35a;margin:0 6px 0 8px;flex:none}.dsh-td-switch[hidden]{display:none}html[data-platform] .dsh-td-switch,html[data-windows-titlebar] .dsh-td-switch{top:max(2px,calc((var(--dsh-frame-top-clearance,40px) - 36px) / 2))}.dsh-td-bar{position:fixed;z-index:121;top:0;left:0;right:0;height:var(--dsh-frame-top-clearance,0px);display:flex;align-items:center;gap:14px;padding:0 16px;box-sizing:border-box;background:#faf9f7;border-bottom:1px solid #e7e2d9;font:500 12px Inter,system-ui,sans-serif;color:#6b7280;overflow:hidden;-webkit-app-region:drag;user-select:none}.dsh-td-bar[hidden]{display:none}html[data-platform="darwin"] .dsh-td-bar{padding-left:max(var(--dsh-frame-leading-clearance,0px),84px)}html[data-windows-titlebar] .dsh-td-bar{padding-right:calc(100% - env(titlebar-area-width,100%) + 16px)}.dsh-td-bar .dsh-td-brand{display:flex;align-items:center;gap:7px;color:#111827;font-weight:600;font-size:13px;white-space:nowrap}.dsh-td-bar .dsh-td-brand i{display:inline-block;width:8px;height:8px;border-radius:50%;background:#6d5dfc;box-shadow:0 -7px 0 #a99cff,0 7px 0 #f0a35a}.dsh-td-bar .dsh-td-switch{position:static;transform:none;-webkit-app-region:no-drag}.dsh-td-bar .dsh-td-title{min-width:0;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#6b7280}.dsh-td-dropzone{position:fixed;inset:12px;z-index:101;display:flex;align-items:center;justify-content:center;pointer-events:auto;border:2px dashed #6d5dfc;border-radius:12px;background:rgba(109,93,252,.08);color:#4c3fd0;font:600 13px Inter,system-ui,sans-serif;box-sizing:border-box;backdrop-filter:blur(2px)}.dsh-td-dropzone[hidden]{display:none}'
 
       let host = document.body.querySelector(':scope > [data-dsh-unified-canvas]')
       if (!host) {
@@ -79,7 +112,7 @@ window.__ModuleLoader__.load({
         host.setAttribute('data-dsh-unified-canvas', '')
         document.body.append(host)
       }
-      host.innerHTML = '<div class="dsh-td-switch" role="group" aria-label="view switch" hidden><i class="dsh-td-mark" title="ThoughtDAG"></i><button type="button" data-view="dialog" class="active" aria-pressed="true">对话</button><button type="button" data-view="map" aria-pressed="false">思维图</button></div><div class="dsh-td-bar" data-window-drag hidden><span class="dsh-td-brand"><i></i>ThoughtDAG</span><div class="dsh-td-switch" role="group" aria-label="view switch"><button type="button" data-view="dialog" aria-pressed="false">对话</button><button type="button" data-view="map" class="active" aria-pressed="true">思维图</button></div><span class="dsh-td-title"></span></div><section class="dsh-td-overlay" hidden><iframe title="ThoughtDAG"></iframe></section>'
+      host.innerHTML = '<div class="dsh-td-switch" role="group" aria-label="view switch" hidden><i class="dsh-td-mark" title="ThoughtDAG"></i><button type="button" data-view="dialog" class="active" aria-pressed="true">对话</button><button type="button" data-view="map" aria-pressed="false">思维图</button></div><div class="dsh-td-bar" data-window-drag hidden><span class="dsh-td-brand"><i></i>ThoughtDAG</span><div class="dsh-td-switch" role="group" aria-label="view switch"><button type="button" data-view="dialog" aria-pressed="false">对话</button><button type="button" data-view="map" class="active" aria-pressed="true">思维图</button></div><span class="dsh-td-title"></span></div><section class="dsh-td-overlay" hidden><iframe title="ThoughtDAG"></iframe></section><div class="dsh-td-dropzone" hidden></div>'
 
       // The harness injects this global into its own boot page. Older
       // harnesses (and a host that never emitted the row) keep the historical
@@ -99,8 +132,57 @@ window.__ModuleLoader__.load({
       const dialogBtn = host.querySelector('[data-view="dialog"]')
       const mapBtn = host.querySelector('[data-view="map"]')
       const overlay = host.querySelector('.dsh-td-overlay')
+      const dropzone = host.querySelector('.dsh-td-dropzone')
       const frame = host.querySelector('iframe')
       frame.dataset.src = frameSrc
+
+      // ── sidebar facts and the drag contract (#43) ──
+      // The pure helpers live on the module (`__internals`) so S2 can hold the
+      // state machine; the DOM work below is the only browser-bound part.
+      const { SESSION_DRAG_TYPE, canDragSessionRow, sessionMenuActions, createDragFallback } = module.exports.__internals
+      let workspaces = ctx.workspaces ?? null
+      if (!workspaces && typeof ctx.inject === 'function') {
+        try {
+          ctx.inject(['workspaces'], (wctx) => {
+            workspaces = wctx.workspaces
+            wctx.effect(() => () => {
+              if (workspaces === wctx.workspaces) workspaces = null
+            }, 'dsh-unified-canvas: workspace state')
+          })
+        } catch { /* an older host keeps the menu without the archived fact */ }
+      }
+      let activeCanvas = null
+      const archivedSessionIds = () => {
+        try {
+          return new Set((workspaces?.list?.getSnapshot?.()?.archivedSessionIds ?? []).map(String))
+        } catch { return new Set() }
+      }
+      const sessionRowOf = sessionId => {
+        try { return ctx.sessions.list.getSnapshot().byId[sessionId] ?? null } catch { return null }
+      }
+      const canvasApi = (method, path, body) => fetch(mountPrefix + '/api/canvas' + path, {
+        method,
+        credentials: 'same-origin',
+        cache: 'no-store',
+        headers: body === undefined ? undefined : { 'content-type': 'application/json' },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      }).then(async response => {
+        let envelope
+        try { envelope = await response.json() } catch { throw new Error(`${method} ${path}: HTTP ${response.status}`) }
+        if (!envelope?.ok) {
+          const error = new Error(envelope?.error?.message ?? `${method} ${path} failed`)
+          error.code = envelope?.error?.code
+          error.detail = envelope?.error?.detail
+          throw error
+        }
+        return envelope.result
+      })
+      const sessionHome = async sessionId => {
+        try {
+          const opened = await canvasApi('POST', '/open-session', { sessionId })
+          return opened?.homeCanvasId ?? null
+        } catch { return null }
+      }
       // the desktop host marks its root; the strip is the window's top band (not in native fullscreen)
       const desktop = () => document.documentElement.dataset.platform !== undefined || document.documentElement.hasAttribute('data-windows-titlebar')
       const strip = () => parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--dsh-frame-top-clearance')) || 0
@@ -120,8 +202,22 @@ window.__ModuleLoader__.load({
       if (ctx.locale && typeof ctx.effect === 'function') {
         try {
           ctx.effect(() => ctx.locale.register(NS, {
-            zh: { panel: 'ThoughtDAG', importExternal: '导入外部会话…' },
-            en: { panel: 'ThoughtDAG', importExternal: 'Import external session…' },
+            zh: {
+              panel: 'ThoughtDAG',
+              importExternal: '导入外部会话…',
+              importSession: '导入会话…',
+              locate: '定位到画布',
+              openHome: '打开归属画布',
+              dropHint: '拖入 ThoughtDAG 画布',
+            },
+            en: {
+              panel: 'ThoughtDAG',
+              importExternal: 'Import external session…',
+              importSession: 'Import session…',
+              locate: 'Locate on the canvas',
+              openHome: 'Open the home canvas',
+              dropHint: 'Drop into the ThoughtDAG canvas',
+            },
           }), 'dsh-unified-canvas: dictionaries')
           t = ctx.locale.bind(NS)
         } catch (error) {
@@ -287,6 +383,97 @@ window.__ModuleLoader__.load({
         console.warn('[dsh-unified-canvas] workspace import menu unavailable:', error)
       }
 
+      // ── session rows: locate, open-home, attach (#43) ──
+      // These extend the harness's own session menu (pin, rename, archive…)
+      // — they never replace it. The host already omits the menu on blank and
+      // search-result rows; the guard here keeps that rule even if an older
+      // host calls us for one.
+      let pendingAction = null
+      const requestAction = action => {
+        pendingAction = action
+        openCanvas()
+        if (spaReady) flushPendingAction()
+      }
+      const flushPendingAction = () => {
+        if (!pendingAction) return
+        const payload = pendingAction
+        pendingAction = null
+        send('td:dsh-session', payload)
+      }
+      const registerSessionMenu = scope => {
+        try {
+          scope.effect(() => scope.contextMenus.register({
+            id: 'unified-canvas.session',
+            target: 'session',
+            order: 650,
+            resolve: async ({ sessionId }) => {
+              if (typeof sessionId !== 'string' || sessionId === '') return []
+              const row = sessionRowOf(sessionId)
+              const archived = archivedSessionIds().has(sessionId)
+              const homeCanvasId = archived ? null : await sessionHome(sessionId)
+              const actions = sessionMenuActions({
+                blank: row?.blank === true,
+                archived,
+                homeCanvasId,
+                activeCanvasId: activeCanvas,
+              })
+              return actions.map(action => action === 'locate'
+                ? { id: 'locate', label: t('locate'), run: () => requestAction({ action: 'locate', sessionId }) }
+                : action === 'open-home'
+                  ? { id: 'open-home', label: t('openHome'), run: () => requestAction({ action: 'open-home', sessionId, canvasId: homeCanvasId }) }
+                  : { id: 'bind', label: t('importSession'), run: () => requestAction({ action: 'bind', sessionId, via: 'menu' }) })
+            },
+          }), 'dsh-unified-canvas: session menu')
+        } catch (error) {
+          console.warn('[dsh-unified-canvas] session menu unavailable:', error)
+        }
+      }
+      try {
+        if (ctx.contextMenus) registerSessionMenu(ctx)
+        else if (typeof ctx.inject === 'function') ctx.inject(['contextMenus'], registerSessionMenu)
+      } catch (error) {
+        console.warn('[dsh-unified-canvas] session menu unavailable:', error)
+      }
+
+      // ── drag fallback (#43) ──
+      // The host marks session rows draggable and the SPA takes the drop when
+      // it can. An iframe that swallows drag events would otherwise leave a
+      // drop with nowhere to land: the top overlay appears after a short
+      // grace period and forwards the drop by postMessage.
+      const canvasOpen = () => pageEl !== null || !overlay.hidden
+      const dragFallback = createDragFallback(250)
+      let dragSessionId = null
+      const hideDropzone = () => { dropzone.hidden = true; dropzone.textContent = '' }
+      const showDropzone = () => { dropzone.textContent = t('dropHint'); dropzone.hidden = false }
+      const carriesSession = event => Array.from(event.dataTransfer?.types ?? []).includes(SESSION_DRAG_TYPE)
+      document.addEventListener('dragstart', event => {
+        if (!carriesSession(event)) return
+        // the row's own payload is the authoritative id (setData is readable
+        // in dragstart); the row key is the fallback for a host that omits it
+        const key = event.target?.closest?.('[data-row-key]')?.getAttribute?.('data-row-key') ?? ''
+        const id = event.dataTransfer.getData(SESSION_DRAG_TYPE)
+          || (key.startsWith('session:') ? key.slice('session:'.length) : null)
+        const row = id ? sessionRowOf(id) : null
+        // Only workspace-tree rows that are neither blank nor archived may
+        // start a drag; search-result rows never carry this payload.
+        dragSessionId = id && canDragSessionRow({ blank: row?.blank === true, archived: archivedSessionIds().has(id) })
+          ? id
+          : null
+        if (dragSessionId !== null && canvasOpen()) dragFallback.begin(showDropzone)
+      })
+      document.addEventListener('dragend', () => {
+        dragSessionId = null
+        dragFallback.end(hideDropzone)
+      })
+      dropzone.addEventListener('dragover', event => { if (carriesSession(event)) event.preventDefault() })
+      dropzone.addEventListener('drop', event => {
+        event.preventDefault()
+        const sessionId = dragSessionId ?? event.dataTransfer?.getData(SESSION_DRAG_TYPE) ?? ''
+        dragSessionId = null
+        dragFallback.end(hideDropzone)
+        if (sessionId !== '') requestAction({ action: 'bind', sessionId, via: 'drop' })
+      })
+
       window.addEventListener('message', event => {
         if (event.origin !== location.origin || event.data?.source !== 'dsh-unified-canvas') return
         if (event.data.type === 'td:close') return close()
@@ -311,10 +498,16 @@ window.__ModuleLoader__.load({
           if (!panelMode && !overlay.hidden) { switchEl.hidden = true; showBand() }
           if (panelMode && pageEl) send('td:view', { shown: true, bar: false, desktop: desktop(), panel: true })
           syncCurrent()
-          return flushPendingImport()
+          flushPendingImport()
+          flushPendingAction()
+          return
         }
         // the canvas names its project: the band shows it (fallback mode only)
         if (event.data.type === 'td:title') { barTitle.textContent = typeof event.data.name === 'string' ? event.data.name : ''; return }
+        // the canvas names the document it shows: menu decisions depend on it
+        if (event.data.type === 'td:canvas') { activeCanvas = typeof event.data.canvasId === 'string' ? event.data.canvasId : null; return }
+        // the iframe took the drag itself: the top overlay is not needed
+        if (event.data.type === 'td:drag-over') { dragFallback.handled(hideDropzone); return }
         // the canvas forked or continued a session: stage it and go back to the
         // chat, which now shows exactly the context the canvas produced
         if (event.data.type === 'td:select-session' && typeof event.data.session === 'string') {

@@ -238,9 +238,12 @@ export default function SessionFrameNode({ data, selected }: NodeProps<ThoughtNo
   return (
     <div
       className={`w-full h-full rounded-xl border bg-wash/40 backdrop-blur-[1px] flex flex-col overflow-hidden transition-colors ${
-        selected ? 'border-accent/60 ring-1 ring-accent/30' : 'border-line'
-      } ${value.status === 'tombstone' || value.status === 'unregistered' ? 'opacity-70' : ''}`}
+        selected || value.located ? 'border-accent/60 ring-1 ring-accent/30' : 'border-line'
+      } ${value.located ? 'ring-2 ring-accent/70 shadow-[0_0_0_4px_rgba(109,93,252,0.12)]' : ''} ${
+        value.status === 'tombstone' || value.status === 'unregistered' ? 'opacity-70' : ''
+      }`}
       data-session-frame={value.sessionId}
+      data-session-located={value.located ? '' : undefined}
     >
       <div className="h-11 shrink-0 flex items-center gap-2 px-3 bg-card/85 border-b border-line cursor-grab active:cursor-grabbing">
         <Terminal size={14} strokeWidth={1.75} className="text-accent shrink-0" />

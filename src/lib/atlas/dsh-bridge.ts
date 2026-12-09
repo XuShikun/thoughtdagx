@@ -314,6 +314,10 @@ export function installDshSessionsBridge(apiBase: string): void {
       workspaceId?: string;
       cwd?: string;
       title?: string;
+      action?: string;
+      sessionId?: string;
+      canvasId?: string;
+      via?: string;
     } | null;
     if (ev.origin !== window.location.origin || d?.source !== 'dsh-unified-canvas') return;
     if (d.type === 'td:current-session') {
@@ -331,6 +335,19 @@ export function installDshSessionsBridge(apiBase: string): void {
         },
       }));
     }
+    // The sidebar's session rows (#43): locate / open-home / bind. The
+    // client half queues the action until this handshake, so a cold start
+    // still delivers it exactly once.
+    if (d.type === 'td:dsh-session') {
+      window.dispatchEvent(new CustomEvent('td:dsh-session', {
+        detail: {
+          action: typeof d.action === 'string' ? d.action : null,
+          sessionId: typeof d.sessionId === 'string' ? d.sessionId : null,
+          canvasId: typeof d.canvasId === 'string' ? d.canvasId : null,
+          via: typeof d.via === 'string' ? d.via : null,
+        },
+      }));
+    }
     if (d.type === 'td:view') {
       const was = shown;
       const v = d as { shown?: boolean; bar?: boolean; desktop?: boolean; panel?: boolean };
@@ -344,9 +361,19 @@ export function installDshSessionsBridge(apiBase: string): void {
   // the host's title band names the canvas: told now and on every switch (a lazy import keeps the store cycle out)
   void import('../../store/projects').then(({ useProjects }) => {
     let last: string | null = null;
+    let lastCanvas: string | null | undefined;
     const tell = () => {
       const st = useProjects.getState();
       const name = st.projects.find((pr) => pr.id === st.activeId)?.name ?? '';
+      // The host's session menu resolves against the canvas currently shown
+      // (#43); tell it whenever the active document moves, not just on title.
+      if (st.activeId !== lastCanvas) {
+        lastCanvas = st.activeId;
+        window.parent.postMessage(
+          { source: 'dsh-unified-canvas', type: 'td:canvas', canvasId: st.activeId ?? null },
+          window.location.origin,
+        );
+      }
       if (name === last) return;
       last = name;
       window.parent.postMessage({ source: 'dsh-unified-canvas', type: 'td:title', name }, window.location.origin);

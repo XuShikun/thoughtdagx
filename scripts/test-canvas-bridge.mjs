@@ -354,6 +354,17 @@ try {
   ok('focusFrame acknowledges the target', r.status === 200 && result(r).sessionId === sessionId && result(r).frameId === 'frame-1', JSON.stringify(r.body));
   r = await call('POST', '/canvas/release', { canvasId: 'canvas-b' });
   ok('releaseCanvas answers for the canvas', r.status === 200 && result(r).canvasId === 'canvas-b' && Array.isArray(result(r).released), JSON.stringify(r.body));
+  const writesBeforeBind = driver.writes;
+  r = await call('POST', `/sessions/${sessionId}/bind`, { canvasId: 'canvas-a' });
+  ok('bindToCanvas gives an unhomed session a home and reports a fresh bind', r.status === 200 && result(r).homeCanvasId === 'canvas-a' && result(r).reused === false, JSON.stringify(r.body));
+  r = await call('POST', `/sessions/${sessionId}/bind`, { canvasId: 'canvas-a' });
+  ok('bindToCanvas repeats idempotently without moving the home', r.status === 200 && result(r).homeCanvasId === 'canvas-a' && result(r).reused === true, JSON.stringify(r.body));
+  r = await call('POST', `/sessions/${sessionId}/bind`, { canvasId: 'canvas-c' });
+  ok('bindToCanvas from another canvas opens the existing home instead of stealing it', r.status === 200 && result(r).canvasId === 'canvas-a' && result(r).homeCanvasId === 'canvas-a' && result(r).reused === true, JSON.stringify(r.body));
+  r = await call('GET', `/sessions/${sessionId}/home-canvas`);
+  ok('binding from another canvas leaves the home in place', r.status === 200 && result(r).canvasId === 'canvas-a', JSON.stringify(r.body));
+  r = await call('POST', '/sessions/native-1/bind', { canvasId: 'canvas-c' });
+  ok('bindToCanvas records an unseen native session without touching the conversation', r.status === 200 && result(r).homeCanvasId === 'canvas-c' && result(r).reused === false && registry.get('native-1')?.link === 'linked' && driver.writes === writesBeforeBind, JSON.stringify(r.body));
   r = await call('POST', '/open-session', { sessionId: 'never-seen' });
   ok('openSession on an unknown session reports unregistered, not a provider snapshot', r.status === 200 && result(r).state === 'unregistered' && result(r).homeCanvasId === null, JSON.stringify(r.body));
   r = await call('GET', '/workspaces');
@@ -374,7 +385,6 @@ try {
     ['acquireLease', 'POST', `/sessions/${sessionId}/lease`, { lease: 'owned' }],
     ['discoverSources', 'GET', '/sources', undefined],
     ['scanExternalSessions', 'GET', '/imports/scan', undefined],
-    ['bindToCanvas', 'POST', `/sessions/${sessionId}/bind`, { canvasId: 'canvas-a' }],
     ['registerWorkspace', 'POST', '/workspaces/register', { path: '/work' }],
     ['pickDirectory', 'POST', '/pick-directory', {}],
     ['answerApproval', 'POST', '/approvals/approval-1', { decision: 'allow' }],

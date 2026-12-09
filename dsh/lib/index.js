@@ -95,6 +95,7 @@ import { createImportRecovery, createSendPreflight } from './unified/import-reco
 import { createClaudeSource } from './unified/claude-source.js'
 import { createDshImportHost } from './unified/dsh-import-host.js'
 import { createModelCatalog, ensureModelRoute } from './unified/model-catalog.js'
+import { observeArchivedRuntimes } from './unified/archive-release.js'
 
 export const inject = ['webServer', 'sessions', 'sessionController', 'agents', 'llm', 'attachments', 'web', 'tools', 'commands', 'systemPrompt', 'approval', 'storageDomain']
 
@@ -2103,7 +2104,22 @@ export async function apply(ctx, config) {
   ctx.inject(['workspaceRegistry'], (wctx) => {
     const svc = wctx.workspaceRegistry
     workspaceRegistry = svc
-    wctx.effect(() => () => { if (workspaceRegistry === svc) workspaceRegistry = null }, 'thoughtdag: workspace registry')
+    // Archiving a session tears its runtime down now (#43); unarchive is not
+    // an event here, so a later send resumes the session lazily.
+    const stopArchiveRelease = observeArchivedRuntimes({
+      ctx: wctx,
+      workspaceRegistry: svc,
+      release: (sessionId) => {
+        Promise.resolve(claudeTurns.releaseRuntime(sessionId)).catch((error) => {
+          ctx.logger?.warn?.(`[dsh-unified-canvas] could not release archived session ${sessionId}:`, error)
+        })
+      },
+      logger: ctx.logger,
+    })
+    wctx.effect(() => () => {
+      if (workspaceRegistry === svc) workspaceRegistry = null
+      stopArchiveRelease()
+    }, 'thoughtdag: workspace registry')
   })
   await installWhyLayer(ctx, config)
 }

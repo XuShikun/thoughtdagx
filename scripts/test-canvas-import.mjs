@@ -45,6 +45,9 @@ const { parseClaudeTranscript } = await import(
 const { buildSeedEvents } = await import(
   pathToFileURL(join(ROOT, 'dsh', 'lib', 'unified', 'dsh-import-host.js')).href
 );
+const { observeArchivedRuntimes } = await import(
+  pathToFileURL(join(ROOT, 'dsh', 'lib', 'unified', 'archive-release.js')).href
+);
 
 // ── the stand-in storage domain (the same two layouts the registry declares) ──
 function fakeStorageDomain(medium = {}) {
@@ -385,6 +388,150 @@ try {
     ok('the retry succeeds', result.sessionId === 'session-import-x');
     ok('the conditional write was retried', attempts === 2, String(attempts));
     ok('the home is bound after the retry', records.get('session-import-x')?.homeCanvasId === 'canvas-a');
+  }
+
+  console.log('\nSidebar attach binds home without creating or seeding (#43)');
+  {
+    const calls = { create: 0, send: 0 };
+    const driver = {
+      capabilities: () => ({}),
+      async create() { calls.create++; return { sessionId: 'created' }; },
+      async send() { calls.send++; return { turnId: 'turn-x' }; },
+      async read(sessionId) { return { sessionId, turns: [] }; },
+    };
+    const registry = await createStorageRegistry({ storageDomain: fakeStorageDomain(), logger: quietLogger });
+    const bridge = createCanvasBridge({ drivers: { claude: driver }, registry });
+    // an existing DSH session the host already knows, with no home yet
+    await registry.put('s-existing', { provider: 'claude', link: 'linked' });
+
+    const first = await bridge.invoke('bindToCanvas', { sessionId: 's-existing', canvasId: 'canvas-a' });
+    ok('attach binds the existing session id', first.sessionId === 's-existing' && first.reused === false,
+      JSON.stringify(first));
+    ok('attach writes the home canvas', first.homeCanvasId === 'canvas-a'
+      && registry.get('s-existing')?.homeCanvasId === 'canvas-a',
+      JSON.stringify({ result: first, record: registry.get('s-existing') }));
+    ok('attach creates no DSH session and seeds nothing', calls.create === 0 && calls.send === 0,
+      JSON.stringify(calls));
+
+    const repeat = await bridge.invoke('bindToCanvas', { sessionId: 's-existing', canvasId: 'canvas-a' });
+    ok('a repeat on the same canvas is idempotent', repeat.reused === true && repeat.homeCanvasId === 'canvas-a',
+      JSON.stringify(repeat));
+
+    const elsewhere = await bridge.invoke('bindToCanvas', { sessionId: 's-existing', canvasId: 'canvas-b' });
+    ok('another canvas is answered with the existing home, not stolen',
+      elsewhere.homeCanvasId === 'canvas-a' && registry.get('s-existing')?.homeCanvasId === 'canvas-a',
+      JSON.stringify({ result: elsewhere, home: registry.get('s-existing')?.homeCanvasId }));
+    ok('no attach path created or seeded a session', calls.create === 0 && calls.send === 0,
+      JSON.stringify(calls));
+
+    // a native DSH session the registry has never seen: only placement facts
+    const native = await bridge.invoke('bindToCanvas', {
+      sessionId: 's-native', canvasId: 'canvas-a', provider: 'claude',
+    });
+    ok('an unseen native session is recorded, never created', native.reused === false
+      && registry.get('s-native')?.link === 'linked' && calls.create === 0,
+      JSON.stringify({ result: native, record: registry.get('s-native'), calls }));
+    await bridge.invoke('bindToCanvas', { sessionId: 's-native-anon', canvasId: 'canvas-b' });
+    ok('binding does not invent a provider for an unknown native session',
+      registry.get('s-native-anon')?.provider === null && registry.get('s-native-anon')?.link === 'linked',
+      JSON.stringify(registry.get('s-native-anon')));
+    ok('open-session answers its home for the sidebar menu', (await bridge.invoke('openSession', {
+      sessionId: 's-existing',
+    })).homeCanvasId === 'canvas-a');
+  }
+
+  console.log('\nArchiving releases the runtime once; unarchiving rebuilds nothing (#43)');
+  {
+    const listeners = [];
+    const ctx = {
+      on(type, listener) {
+        const entry = { type, listener };
+        listeners.push(entry);
+        return () => { const index = listeners.indexOf(entry); if (index !== -1) listeners.splice(index, 1); };
+      },
+    };
+    const workspaceRegistry = { archivedSessionIds: [] };
+    const released = [];
+    const stop = observeArchivedRuntimes({
+      ctx, workspaceRegistry, release: (sessionId) => released.push(sessionId), logger: quietLogger,
+    });
+    const changed = () => listeners.filter((item) => item.type === 'domain/changed')
+      .forEach((item) => item.listener({ domain: 'workspace', table: '', operation: 'put' }));
+
+    workspaceRegistry.archivedSessionIds = ['s1'];
+    changed();
+    ok('archiving a session releases its runtime immediately', released.join(',') === 's1',
+      JSON.stringify(released));
+
+    changed();
+    ok('the same archive state does not release twice', released.join(',') === 's1',
+      JSON.stringify(released));
+
+    workspaceRegistry.archivedSessionIds = [];
+    changed();
+    ok('unarchiving releases nothing and starts no runtime', released.join(',') === 's1',
+      JSON.stringify(released));
+
+    workspaceRegistry.archivedSessionIds = ['s2'];
+    changed();
+    ok('archiving another session releases only the new one', released.join(',') === 's1,s2',
+      JSON.stringify(released));
+
+    stop();
+    workspaceRegistry.archivedSessionIds = ['s3'];
+    changed();
+    ok('the observer stops with the plugin', released.join(',') === 's1,s2', JSON.stringify(released));
+  }
+
+  console.log('\nThe sidebar menu and drag contract (#43)');
+  {
+    let captured = null;
+    const previousWindow = globalThis.window;
+    globalThis.window = {
+      __ModuleLoader__: { load(spec) { captured = spec; } },
+    };
+    try {
+      await import(`${pathToFileURL(join(ROOT, 'dsh', 'lib', 'client.js')).href}?test=${Date.now()}`);
+    } finally {
+      if (previousWindow === undefined) delete globalThis.window;
+      else globalThis.window = previousWindow;
+    }
+    ok('the client half registers its module', captured?.id === 'dsh-unified-canvas');
+    const mod = captured.factory(() => ({}));
+    const internals = mod.__internals;
+    ok('the drag type is the host row payload', internals.SESSION_DRAG_TYPE === 'application/x-dsh-session');
+
+    ok('a normal workspace row is draggable',
+      internals.canDragSessionRow({}) === true && internals.canDragSessionRow({ archived: false }) === true);
+    ok('blank and archived rows are not draggable',
+      internals.canDragSessionRow({ blank: true }) === false
+      && internals.canDragSessionRow({ archived: true }) === false);
+
+    ok('a blank row has no menu, so search rows stay menu-free too',
+      internals.sessionMenuActions({ blank: true, archived: false, homeCanvasId: null, activeCanvasId: 'canvas-a' }).length === 0);
+    ok('an archived row offers bind',
+      internals.sessionMenuActions({ archived: true, homeCanvasId: 'canvas-a', activeCanvasId: 'canvas-a' }).join(',') === 'bind');
+    ok('a session with no home offers bind',
+      internals.sessionMenuActions({ archived: false, homeCanvasId: null, activeCanvasId: 'canvas-a' }).join(',') === 'bind');
+    ok('a session homed here offers locate',
+      internals.sessionMenuActions({ archived: false, homeCanvasId: 'canvas-a', activeCanvasId: 'canvas-a' }).join(',') === 'locate');
+    ok('a session homed elsewhere offers open-home',
+      internals.sessionMenuActions({ archived: false, homeCanvasId: 'canvas-home', activeCanvasId: 'canvas-a' }).join(',') === 'open-home');
+
+    const fallback = internals.createDragFallback(10);
+    let shown = 0;
+    fallback.begin(() => { shown++; });
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    ok('the iframe drag fallback appears after the grace period', fallback.visible === true && shown === 1,
+      JSON.stringify({ visible: fallback.visible, shown }));
+    fallback.handled(() => {});
+    ok('the SPA taking the drag hides the fallback', fallback.visible === false);
+
+    const fast = internals.createDragFallback(30);
+    fast.begin();
+    fast.end();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    ok('a handled drop never shows the overlay', fast.visible === false, String(fast.visible));
   }
 
   console.log('\nThe Claude transcript parser');

@@ -68,7 +68,7 @@ import { confirmDialog, toast, useUiStore } from './lib/ui-store';
 import ConfirmDialog from './components/ui/ConfirmDialog';
 import Toaster from './components/ui/Toaster';
 import NewSessionDialog, { type EditableBlankSession } from './components/NewSessionDialog';
-import ImportExternalDialog, { type ImportExternalTarget } from './components/ImportExternalDialog';
+import ImportExternalDialog, { type BindSessionTarget, type ImportExternalTarget } from './components/ImportExternalDialog';
 import BranchDialog, { type BranchTarget } from './components/BranchDialog';
 import RedoDialog, { type RedoTarget } from './components/RedoDialog';
 import RestoreFilesDialog, { type RestoreTarget } from './components/RestoreFilesDialog';
@@ -108,17 +108,22 @@ import TimelineOverviewModal from './components/ui/TimelineOverviewModal';
 import { useStore as useRfStore, useReactFlow } from '@xyflow/react';
 import { useSessionCanvas } from './lib/unified/use-session-canvas';
 import {
+  frameNodeId,
   partialRedoFor,
   type RedoPartialState,
   type SessionCanvas,
   type SessionFlowNode,
   type SessionTurnData,
 } from './lib/unified/session-canvas';
+import { asSessionError, type BindToCanvasResult } from './lib/unified/contract';
 import type { CanvasNodeKind, EdgeRejectionReason } from './lib/unified/canvas-edges';
 import type { CanvasSourceFacts } from './lib/unified/payload';
-import { cleanupLegacyCanvasStorage, legacyCanvasStorageKeys } from './lib/unified/canvas-document';
+import { cleanupLegacyCanvasStorage, legacyCanvasStorageKeys, type CanvasPosition } from './lib/unified/canvas-document';
 import { canvasDocumentStorage } from './lib/unified/idb-storage';
 import { setSessionReferenceResolver } from './lib/unified/session-reference-resolver';
+
+/** The host's session-row drag payload (#43). */
+const SESSION_DRAG_TYPE = 'application/x-dsh-session';
 
 // One node type key, three renderers: content nodes (notes / files) render
 // the same in every mode; otherwise the active project's kind decides
@@ -333,6 +338,15 @@ function Canvas() {
   // External-session import (#40): opened from the harness's workspace menu,
   // which sends the workspace's cwd along with the request.
   const [importTarget, setImportTarget] = useState<ImportExternalTarget | null>(null);
+  // Sidebar binding (#43): a menu action opens the shared shell; a drop
+  // binds immediately without a dialog.
+  const [bindTarget, setBindTarget] = useState<BindSessionTarget | null>(null);
+  // The canvas we came from after following a located session to another
+  // document; the top banner offers the way back.
+  const [returnCanvasId, setReturnCanvasId] = useState<string | null>(null);
+  const pendingLocateRef = useRef<string | null>(null);
+  // Throttle the "the iframe took the drag" message to the plugin.
+  const sessionDragNotified = useRef(0);
   // Read-only turn detail (#45). It follows the live projection by id; when
   // the turn leaves the projection the panel closes instead of going stale.
   const [sessionDetail, setSessionDetail] = useState<{ sessionId: string; turnId: string } | null>(null);
@@ -548,6 +562,126 @@ function Canvas() {
     void session.canvas?.takeOver();
   }, [session.canvas]);
   useEffect(() => { sessionCanvasRef.current = session.canvas; }, [session.canvas]);
+
+  // #43: locate highlights the frame for ~2s; the view follows it here.
+  const locateFrame = useCallback((sessionId: string) => {
+    const canvas = sessionCanvasRef.current;
+    if (!canvas) return;
+    canvas.locate(sessionId);
+    const frame = session.nodes.find((node) => node.id === frameNodeId(sessionId));
+    if (frame) centerNode({ id: frame.id, position: frame.position }, { zoom: 0.9, duration: 300 });
+  }, [session.nodes, centerNode]);
+
+  // A home canvas this browser does not hold must not fail silently: offer
+  // the explicit "make home here" exit the host validates (#43).
+  const offerMigrateHome = useCallback((sessionId: string) => {
+    toast('info', t('session.home.missing'), 0, {
+      label: t('session.home.make'),
+      run: () => {
+        const canvas = sessionCanvasRef.current;
+        if (!canvas) return;
+        void canvas.migrateHome(sessionId)
+          .then(() => window.setTimeout(() => locateFrame(sessionId), 60))
+          .catch((error) => toast('error', asSessionError(error).message));
+      },
+    });
+  }, [t, locateFrame]);
+
+  // Follow a bind answer: same canvas → locate; another canvas the browser
+  // holds → switch with a way back; another canvas it lacks → migrate.
+  const followBoundHome = useCallback(async (bound: BindToCanvasResult) => {
+    const here = sessionCanvasRef.current?.canvasId ?? activeCanvasId;
+    const home = bound.homeCanvasId;
+    if (home !== null && home !== here) {
+      if (!projectName(home)) {
+        offerMigrateHome(bound.sessionId);
+        return;
+      }
+      pendingLocateRef.current = bound.sessionId;
+      if (here) setReturnCanvasId(here);
+      toast('info', fmt(t('session.locatedOn'), { canvas: projectName(home) ?? '' }), 2500);
+      await switchProject(home);
+      return;
+    }
+    toast('info', fmt(t('session.locatedOn'), {
+      canvas: home === null ? (activeCanvasId ? projectName(activeCanvasId) ?? '' : '') : projectName(home) ?? '',
+    }), 2500);
+    window.setTimeout(() => locateFrame(bound.sessionId), 50);
+  }, [activeCanvasId, offerMigrateHome, locateFrame, t]);
+
+  // Idempotent bind + place + follow; the frame may be missing from a local
+  // document even though this canvas is already its home.
+  const bindAndFollow = useCallback((sessionId: string, options: { position?: CanvasPosition } = {}) => {
+    const canvas = sessionCanvasRef.current;
+    if (!canvas) return;
+    void canvas.bindSession(sessionId, options)
+      .then(followBoundHome)
+      .catch((error) => toast('error', asSessionError(error).message));
+  }, [followBoundHome]);
+
+  const openHomeFor = useCallback((sessionId: string, canvasId: string | null) => {
+    if (!canvasId || !projectName(canvasId)) {
+      offerMigrateHome(sessionId);
+      return;
+    }
+    const here = sessionCanvasRef.current?.canvasId ?? activeCanvasId;
+    if (canvasId === here) {
+      bindAndFollow(sessionId);
+      return;
+    }
+    pendingLocateRef.current = sessionId;
+    if (here) setReturnCanvasId(here);
+    toast('info', fmt(t('session.locatedOn'), { canvas: projectName(canvasId) ?? '' }), 2500);
+    void switchProject(canvasId);
+  }, [activeCanvasId, offerMigrateHome, bindAndFollow, t]);
+
+  // The sidebar's session rows (#43). Menu actions arrive after the client
+  // half's boot handshake; a drop binds directly.
+  useEffect(() => {
+    const onSession = (event: Event) => {
+      const detail = (event as CustomEvent<{
+        action?: string | null;
+        sessionId?: string | null;
+        canvasId?: string | null;
+        via?: string | null;
+      }>).detail;
+      const sessionId = detail?.sessionId;
+      if (!sessionId) return;
+      if (detail.action === 'locate') {
+        if (sessionCanvasRef.current) bindAndFollow(sessionId);
+        else locateFrame(sessionId);
+        return;
+      }
+      if (detail.action === 'open-home') {
+        openHomeFor(sessionId, detail.canvasId ?? null);
+        return;
+      }
+      if (detail.action === 'bind') {
+        if (detail.via === 'menu') setBindTarget({ sessionId });
+        else bindAndFollow(sessionId);
+      }
+    };
+    window.addEventListener('td:dsh-session', onSession);
+    return () => window.removeEventListener('td:dsh-session', onSession);
+  }, [locateFrame, openHomeFor, bindAndFollow]);
+
+  // After switching to the target canvas, locate once its document has the
+  // frame. A home canvas whose local document lost the frame is repaired with
+  // the same idempotent bind rather than reloading forever.
+  useEffect(() => {
+    const pending = pendingLocateRef.current;
+    const canvas = session.canvas;
+    if (!pending || !canvas || canvas.canvasId !== activeCanvasId) return;
+    const frame = session.nodes.find((node) => node.id === frameNodeId(pending));
+    if (!frame) {
+      pendingLocateRef.current = null;
+      bindAndFollow(pending);
+      return;
+    }
+    pendingLocateRef.current = null;
+    canvas.locate(pending);
+    centerNode({ id: frame.id, position: frame.position }, { zoom: 0.9, duration: 300 });
+  }, [activeCanvasId, session.canvas, session.nodes, centerNode, bindAndFollow]);
   // The harness's workspace menu opens the external import here; the dialog
   // is shell-only for #40, while the host enforces every takeover rule.
   useEffect(() => {
@@ -1540,9 +1674,31 @@ function Canvas() {
     <div className="relative w-full h-full" data-searching={searching || undefined}>
       {/* Single writing tab (#39): the second tab reads everything but writes
           nothing until the person explicitly takes the canvas over. */}
+      {/* A locate that followed the session to another canvas leaves a way
+          back at the top (#43); the target canvas is named in the notice. */}
+      {returnCanvasId !== null && returnCanvasId !== activeCanvasId && (
+        <div
+          className="absolute top-3 left-1/2 -translate-x-1/2 z-40 flex items-center gap-2 rounded-lg border border-accent/40 bg-card/95 backdrop-blur px-3 py-2 text-xs text-ink shadow-md"
+          data-return-canvas
+        >
+          <ArrowRight size={13} strokeWidth={1.75} className="rotate-180 text-accent shrink-0" />
+          <span>{fmt(t('session.locatedOn'), { canvas: activeCanvasId ? projectName(activeCanvasId) ?? '' : '' })}</span>
+          <button
+            className="nodrag rounded border border-accent/40 px-2 py-0.5 text-2xs font-medium text-accent hover:bg-accent/10"
+            data-return-canvas-button
+            onClick={() => {
+              const target = returnCanvasId;
+              setReturnCanvasId(null);
+              if (target) void switchProject(target);
+            }}
+          >
+            {t('session.returnCanvas')}
+          </button>
+        </div>
+      )}
       {readOnlyReason === 'tab' && (
         <div
-          className="absolute top-3 left-1/2 -translate-x-1/2 z-40 flex items-center gap-2 rounded-lg border border-amber-500/40 bg-card/95 backdrop-blur px-3 py-2 text-xs text-ink shadow-md"
+          className={`absolute ${returnCanvasId !== null && returnCanvasId !== activeCanvasId ? 'top-16' : 'top-3'} left-1/2 -translate-x-1/2 z-40 flex items-center gap-2 rounded-lg border border-amber-500/40 bg-card/95 backdrop-blur px-3 py-2 text-xs text-ink shadow-md`}
           data-session-tab-readonly
         >
           <Lock size={13} strokeWidth={1.75} className="text-amber-600 shrink-0" />
@@ -1568,6 +1724,21 @@ function Canvas() {
           }
         }}
         onDragOver={(e) => {
+          // A sidebar session row (#43): the iframe took the drag, so tell the
+          // plugin it does not need its top-level fallback overlay.
+          if (e.dataTransfer.types.includes(SESSION_DRAG_TYPE)) {
+            e.preventDefault();
+            e.dataTransfer.dropEffect = 'copy';
+            const now = Date.now();
+            if (now - sessionDragNotified.current > 200) {
+              sessionDragNotified.current = now;
+              window.parent.postMessage(
+                { source: 'dsh-unified-canvas', type: 'td:drag-over' },
+                window.location.origin,
+              );
+            }
+            return;
+          }
           if (e.dataTransfer.types.includes('application/thoughtdag-content') || e.dataTransfer.types.includes('Files')) {
             e.preventDefault();
             e.dataTransfer.dropEffect = 'copy';
@@ -1576,6 +1747,18 @@ function Canvas() {
         }}
         onDrop={(e) => {
           if (isViewerMode) return;
+          // Attach the existing DSH session where it was dropped (#43); a
+          // repeat is the same idempotent bind the sidebar menu uses.
+          if (e.dataTransfer.types.includes(SESSION_DRAG_TYPE)) {
+            e.preventDefault();
+            sessionDragNotified.current = 0;
+            const sessionId = e.dataTransfer.getData(SESSION_DRAG_TYPE);
+            if (sessionId) {
+              const position = flowPosAt({ x: e.clientX, y: e.clientY });
+              bindAndFollow(sessionId, { position });
+            }
+            return;
+          }
           const el = e.target as HTMLElement;
           // Landing (empty canvas): dropping a document means "start from
           // this material" — file nodes + the reader, not attachments
@@ -2633,6 +2816,19 @@ function Canvas() {
         onImported={async (created, draft) => {
           await sessionCanvasRef.current?.attachCreated(created, draft);
         }}
+      />
+
+      {/* Same shell, bind mode (#43): no scan, no upstream disclosure and
+          no external takeover acknowledgement — the host only binds home. */}
+      <ImportExternalDialog
+        open={bindTarget !== null}
+        target={null}
+        provider={session.provider}
+        canvasId={activeCanvasId}
+        bind={bindTarget}
+        onClose={() => setBindTarget(null)}
+        onBound={followBoundHome}
+        onImported={async () => {}}
       />
 
       <NewSessionDialog

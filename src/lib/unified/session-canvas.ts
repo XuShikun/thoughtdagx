@@ -13,6 +13,7 @@
 
 import type { EdgeChange, NodeChange } from '@xyflow/react';
 import type {
+  BindToCanvasResult,
   ForkResult,
   ModelOption,
   PermissionMode,
@@ -262,6 +263,8 @@ export interface SessionFrameData {
   title?: string;
   status: FrameProjection['status'];
   runtime?: RuntimeState;
+  /** A sidebar locate highlighted this frame (#43). */
+  located?: boolean;
   /** Current `provider/model` and canvas permission mode (#31). */
   model?: string;
   permissionMode?: PermissionMode;
@@ -504,6 +507,10 @@ export function frameNodeId(sessionId: string): string {
   return `session-frame:${sessionId}`;
 }
 
+/** A located frame is highlighted for roughly two seconds (#43). The card
+ *  remains clickable meanwhile; the highlight is a view fact, not a gate. */
+export const LOCATE_HIGHLIGHT_MS = 2000;
+
 export class SessionCanvas {
   readonly canvasId: string;
   private readonly provider: SessionProvider | null;
@@ -530,6 +537,13 @@ export class SessionCanvas {
   private version = 0;
 
   private disposed = false;
+  /** The document has been read at least once; `loading` dedupes concurrent
+   *  reads for actions that may run before the mount effect's load(). */
+  private loaded = false;
+  private loading: Promise<void> | null = null;
+  /** Frames a locate action highlighted, and the timers that clear them. */
+  private readonly located = new Set<string>();
+  private readonly locateTimers = new Map<string, ReturnType<typeof setTimeout>>();
   /** Another tab owns this canvas, or the stored document is unreadable. */
   private readOnly = false;
   /** Why the canvas is read-only; `null` while it is the writer. */
@@ -637,6 +651,24 @@ export class SessionCanvas {
 
   async load(): Promise<void> {
     if (!this.enabled) return;
+    if (this.loading) return this.loading;
+    const running = this.loadDocument();
+    this.loading = running;
+    return running.finally(() => {
+      if (this.loading === running) this.loading = null;
+      this.loaded = true;
+    });
+  }
+
+  /** Attach/locate may run before the mount effect's load(); both wait for the
+   *  document so an addFrame is never overwritten by a late read. */
+  private async ensureLoaded(): Promise<void> {
+    if (this.loaded) return;
+    if (this.loading) return this.loading;
+    await this.load();
+  }
+
+  private async loadDocument(): Promise<void> {
     this.disposed = false;
     try {
       const acquired = await this.acquireDocumentLock();
@@ -731,6 +763,9 @@ export class SessionCanvas {
     if (this.commitTimer) clearTimeout(this.commitTimer);
     this.saveTimer = null;
     this.commitTimer = null;
+    for (const timer of this.locateTimers.values()) clearTimeout(timer);
+    this.locateTimers.clear();
+    this.located.clear();
     for (const stream of this.streams.values()) stream.stop();
     this.streams.clear();
     // Closing the canvas releases every runtime immediately (ADR 0011). The
@@ -760,6 +795,26 @@ export class SessionCanvas {
 
   frameOf(sessionId: string): FrameProjection | undefined {
     return this.projection.frame(sessionId);
+  }
+
+  /** Highlight a frame after a sidebar locate (#43). The default holds for
+   *  about two seconds; a click may end it early without hiding the frame. */
+  locate(sessionId: string, ms: number = LOCATE_HIGHLIGHT_MS): void {
+    if (this.disposed) return;
+    const previous = this.locateTimers.get(sessionId);
+    if (previous !== undefined) clearTimeout(previous);
+    this.located.add(sessionId);
+    const timer = setTimeout(() => {
+      this.locateTimers.delete(sessionId);
+      this.located.delete(sessionId);
+      this.notify();
+    }, Math.max(0, ms));
+    this.locateTimers.set(sessionId, timer);
+    this.notify();
+  }
+
+  isLocated(sessionId: string): boolean {
+    return this.located.has(sessionId);
   }
 
   /** Session node ids currently on the canvas; used to split node changes
@@ -812,6 +867,7 @@ export class SessionCanvas {
           title: frame.title,
           status: frame.status,
           runtime: frame.runtime,
+          located: this.located.has(frame.sessionId),
           model: frame.model,
           permissionMode: frame.permissionMode,
           models: this.modelsByProvider.get(frame.provider) ?? [],
@@ -1274,6 +1330,54 @@ export class SessionCanvas {
       turns: [],
     });
     return created;
+  }
+
+  /** Bring an existing DSH session onto this canvas (#43). The host only
+   *  binds placement: no DSH session is created and no transcript is seeded.
+   *  A session already homed elsewhere is returned for the caller to follow;
+   *  a repeat on this canvas is an idempotent refresh. */
+  async bindSession(
+    sessionId: string,
+    input: { position?: CanvasPosition } = {},
+  ): Promise<BindToCanvasResult> {
+    if (!this.provider || typeof this.provider.bindToCanvas !== 'function') {
+      throw new SessionError('unsupported', 'this host cannot bind sessions from the sidebar');
+    }
+    await this.ensureLoaded();
+    const bound = await this.provider.bindToCanvas(sessionId, this.canvasId);
+    if (bound.homeCanvasId !== null && bound.homeCanvasId !== this.canvasId) return bound;
+    if (!this.doc.frames.some((frame) => frame.sessionId === sessionId)) {
+      this.doc = addFrame(this.doc, {
+        frameId: frameNodeId(sessionId),
+        sessionId,
+        position: input.position ?? this.placement(),
+      });
+      this.saveSoon();
+      this.notify();
+    }
+    await this.refresh(sessionId);
+    return bound;
+  }
+
+  /** Explicitly move home to this canvas for a session whose home canvas this
+   *  browser does not hold (#43). The sidebar's missing-home exit calls this;
+   *  unlike binding, it is the explicit `migrateHome` the host validates. */
+  async migrateHome(sessionId: string, input: { position?: CanvasPosition } = {}): Promise<void> {
+    if (!this.provider || typeof this.provider.migrateHome !== 'function') {
+      throw new SessionError('unsupported', 'this host cannot move a session home');
+    }
+    await this.ensureLoaded();
+    await this.provider.migrateHome(sessionId, this.canvasId);
+    if (!this.doc.frames.some((frame) => frame.sessionId === sessionId)) {
+      this.doc = addFrame(this.doc, {
+        frameId: frameNodeId(sessionId),
+        sessionId,
+        position: input.position ?? this.placement(),
+      });
+      this.saveSoon();
+      this.notify();
+    }
+    await this.refresh(sessionId);
   }
 
   /** Before the first turn a blank session can be reconfigured. A provider

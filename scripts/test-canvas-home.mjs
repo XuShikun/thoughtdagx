@@ -28,7 +28,7 @@ const ok = (name, cond, detail = '') => {
 const tmp = mkdtempSync(join(tmpdir(), 'tdag-home-'));
 const bundle = join(tmp, 'client.mjs');
 
-let SessionCanvas, SessionError, canvasDocumentKey;
+let SessionCanvas, SessionError, canvasDocumentKey, LOCATE_HIGHLIGHT_MS;
 
 try {
   await build({
@@ -45,7 +45,7 @@ try {
     define: { 'import.meta.env': '{}' },
   });
   const mod = await import(pathToFileURL(bundle).href);
-  ({ SessionCanvas, SessionError, canvasDocumentKey } = mod);
+  ({ SessionCanvas, SessionError, canvasDocumentKey, LOCATE_HIGHLIGHT_MS } = mod);
 
   console.log('The home canvas owns the write actions');
   {
@@ -305,6 +305,70 @@ try {
     }
   }
 
+  console.log('\nSidebar binding reuses the session and locate highlights it (#43)');
+  {
+    const host = fakeHost({
+      s1: snapshot('s1', [completed('turn-1', 1, 'q1', 'a1')], { homeCanvasId: null }),
+    });
+    const canvas = await openCanvas(host, 'canvas-attach', []);
+    const framesOf = () => canvas.frames().filter((frame) => frame.sessionId === 's1');
+    const bound = await canvas.bindSession('s1');
+    ok('binding reuses the existing DSH session id',
+      bound.sessionId === 's1' && host.calls.bind.length === 1, JSON.stringify(bound));
+    ok('binding never creates a session and never sends a seed',
+      host.calls.send.length === 0 && host.calls.fork.length === 0
+      && host.sessions.get('s1').turns.length === 1,
+      JSON.stringify({ sends: host.calls.send.length, turns: host.sessions.get('s1').turns.length }));
+    ok('the binding makes this canvas the session home',
+      host.calls.bind[0][1] === 'canvas-attach' && host.sessions.get('s1').homeCanvasId === 'canvas-attach',
+      JSON.stringify({ call: host.calls.bind[0], home: host.sessions.get('s1').homeCanvasId }));
+    ok('binding places exactly one frame', framesOf().length === 1, JSON.stringify(framesOf().map((f) => f.frameId)));
+
+    const again = await canvas.bindSession('s1');
+    ok('a repeat bind is idempotent and opens the existing home',
+      again.reused === true && again.homeCanvasId === 'canvas-attach' && framesOf().length === 1,
+      JSON.stringify({ again, frames: framesOf().length }));
+
+    canvas.locate('s1');
+    ok('locate marks the frame for the highlight window',
+      frameOf(canvas, 's1').located === true && canvas.isLocated('s1') === true,
+      JSON.stringify(frameOf(canvas, 's1')));
+    canvas.locate('s1', 20);
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    ok('the highlight ends after its window',
+      frameOf(canvas, 's1').located === false && canvas.isLocated('s1') === false,
+      JSON.stringify(frameOf(canvas, 's1')));
+    ok('the default window is roughly two seconds (1.5–2.5s tolerance)',
+      LOCATE_HIGHLIGHT_MS >= 1500 && LOCATE_HIGHLIGHT_MS <= 2500,
+      String(LOCATE_HIGHLIGHT_MS));
+
+    // the same session already homed elsewhere: attach follows that home
+    const other = fakeHost({
+      s2: snapshot('s2', [], { homeCanvasId: 'canvas-home' }),
+    });
+    const follower = await openCanvas(other, 'canvas-link', []);
+    const elsewhere = await follower.bindSession('s2');
+    ok('a session homed on another canvas is returned for the caller to follow',
+      elsewhere.homeCanvasId === 'canvas-home' && elsewhere.reused === true
+      && follower.frames().every((frame) => frame.sessionId !== 's2'),
+      JSON.stringify({ elsewhere, frames: follower.frames() }));
+
+    // an explicit home migration is the missing-home exit
+    const adoptHost = fakeHost({ s3: snapshot('s3', [], { homeCanvasId: 'canvas-gone' }) });
+    const adopter = await openCanvas(adoptHost, 'canvas-here', []);
+    await adopter.migrateHome('s3');
+    ok('migrateHome explicitly moves the home and places the frame',
+      adoptHost.calls.migrateHome.length === 1
+      && adoptHost.calls.migrateHome[0][1] === 'canvas-here'
+      && adopter.frames().some((frame) => frame.sessionId === 's3'),
+      JSON.stringify({ calls: adoptHost.calls.migrateHome, frames: adopter.frames() }));
+
+    canvas.dispose();
+    follower.dispose();
+    adopter.dispose();
+    await tick();
+  }
+
   console.log('\nAn unreachable host degrades content, not the layout');
   {
     const host = fakeHost({
@@ -367,6 +431,7 @@ function fakeHost(initial) {
   const sessions = new Map(Object.entries(initial).map(([id, value]) => [id, structuredClone(value)]));
   const calls = {
     send: [], fork: [], migrateHome: [], model: [], permission: [], cancel: [], releaseRuntime: [],
+    bind: [],
   };
   const waiting = [];
   const provider = {
@@ -397,6 +462,16 @@ function fakeHost(initial) {
     },
     async redo() {
       return { status: 'complete', turnId: 'turn-1', childSessionId: 'child', cutIndex: 1, files: ['a.ts'], skipped: [] };
+    },
+    // Sidebar attach (#43): home/link only — no provider transcript access.
+    async bindToCanvas(sessionId, canvasId) {
+      calls.bind.push([sessionId, canvasId]);
+      const session = sessions.get(sessionId);
+      if (!session) throw new SessionError('not-found', `no session ${sessionId}`);
+      const home = session.homeCanvasId ?? null;
+      if (home !== null) return { sessionId, canvasId: home, homeCanvasId: home, reused: true };
+      session.homeCanvasId = canvasId;
+      return { sessionId, canvasId, homeCanvasId: canvasId, reused: false };
     },
     async migrateHome(sessionId, canvasId) {
       calls.migrateHome.push([sessionId, canvasId]);

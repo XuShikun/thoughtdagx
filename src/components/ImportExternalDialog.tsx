@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ChevronLeft, CircleCheck, Import, Loader2, ShieldCheck, X } from 'lucide-react';
-import { asSessionError } from '../lib/unified/contract';
+import { asSessionError, type BindToCanvasResult } from '../lib/unified/contract';
 import type { HttpCanvasProvider, WorkspaceOption } from '../lib/unified/http-provider';
-import { useT, fmt } from '../i18n';
+import { useT, fmt, type MessageKey } from '../i18n';
 
 // The external-session import shell (#40, ADR 0003). Three steps:
 //
@@ -28,6 +28,12 @@ export interface ImportedSessionDraft {
   title: string;
 }
 
+/** Sidebar binding (#43): an existing DSH session, not an external source. */
+export interface BindSessionTarget {
+  sessionId: string;
+  title?: string | null;
+}
+
 export interface ImportExternalDialogProps {
   open: boolean;
   target: ImportExternalTarget | null;
@@ -36,7 +42,13 @@ export interface ImportExternalDialogProps {
    *  so a second canvas importing the same source races on the conditional
    *  `homeCanvasId` write instead of silently sharing a frame. */
   canvasId?: string | null;
+  /** Sidebar binding (#43): present instead of `target` when the person picked
+   *  an existing DSH session. The same three-step skeleton runs — but no
+   *  scan, no upstream disclosure and no external takeover acknowledgement;
+   *  the host only binds home/link and never creates or seeds a session. */
+  bind?: BindSessionTarget | null;
   onClose: () => void;
+  onBound?: (bound: BindToCanvasResult) => void | Promise<void>;
   onImported: (
     created: { sessionId: string; generation: number; reused?: boolean },
     draft: ImportedSessionDraft,
@@ -54,10 +66,15 @@ export default function ImportExternalDialog({
   target,
   provider,
   canvasId = null,
+  bind = null,
   onClose,
+  onBound,
   onImported,
 }: ImportExternalDialogProps) {
   const t = useT();
+  const bindSessionId = bind?.sessionId ?? null;
+  const bindTitle = bind?.title ?? null;
+  const binding = bindSessionId !== null;
   const [step, setStep] = useState<Step>('target');
   const [providerSessionId, setProviderSessionId] = useState('');
   const [cwd, setCwd] = useState('');
@@ -68,31 +85,36 @@ export default function ImportExternalDialog({
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<{ code: string; message: string } | null>(null);
   const [imported, setImported] = useState<{ sessionId: string; generation: number; reused?: boolean } | null>(null);
+  const [bound, setBound] = useState<BindToCanvasResult | null>(null);
 
   useEffect(() => {
     if (!open) return;
     setStep('target');
-    setProviderSessionId('');
+    setProviderSessionId(bindSessionId ?? '');
     setCwd(target?.cwd ?? '');
-    setTitle('');
-    // every external import needs its own acknowledgement
-    setAcknowledged(false);
+    setTitle(bindTitle ?? '');
+    // every external import needs its own acknowledgement; sidebar binding is
+    // not an external takeover and must not ask for one
+    setAcknowledged(bindSessionId !== null);
     setBusy(false);
     setFailure(null);
     setImported(null);
+    setBound(null);
     setWorkspaceError(null);
     let cancelled = false;
     if (!provider) {
       setWorkspaceError('unsupported');
       return;
     }
+    // the sidebar path does not scan: it already names the DSH session
+    if (bindSessionId !== null) return;
     provider.listWorkspaces()
       .then((list) => { if (!cancelled) setWorkspaces(list); })
       .catch((error) => {
         if (!cancelled) setWorkspaceError(asSessionError(error).message);
       });
     return () => { cancelled = true; };
-  }, [open, target?.workspaceId, target?.cwd, provider]);
+  }, [open, target?.workspaceId, target?.cwd, provider, bindSessionId, bindTitle]);
 
   useEffect(() => {
     if (!open) return;
@@ -126,7 +148,38 @@ export default function ImportExternalDialog({
     }
   };
 
-  const canReview = providerSessionId.trim() !== '' && cwd.trim() !== '' && !cwdUnregistered;
+  const canReview = bind !== null
+    ? provider !== null && bind.sessionId !== ''
+    : providerSessionId.trim() !== '' && cwd.trim() !== '' && !cwdUnregistered;
+
+  const runBind = async () => {
+    if (busy || !provider || !bind || !canvasId) return;
+    if (typeof provider.bindToCanvas !== 'function') {
+      setFailure({ code: 'unsupported', message: '' });
+      return;
+    }
+    setBusy(true);
+    setFailure(null);
+    try {
+      // Home/link only: the host neither creates a DSH session nor seeds a
+      // transcript. A session already homed elsewhere answers with that
+      // home, which the canvas then follows.
+      const result = await provider.bindToCanvas(bind.sessionId, canvasId);
+      setBound(result);
+      setImported({ sessionId: bind.sessionId, generation: 0, reused: result.reused });
+      setStep('done');
+      try {
+        await onBound?.(result);
+      } catch (error) {
+        console.warn('[thoughtdag] bound session could not be placed:', error);
+      }
+    } catch (error) {
+      const normalized = asSessionError(error);
+      setFailure({ code: normalized.code, message: normalized.message });
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const runImport = async () => {
     if (busy || !acknowledged) return;
@@ -176,7 +229,7 @@ export default function ImportExternalDialog({
         <div className="flex items-start justify-between mb-1">
           <div className="text-sm font-semibold text-ink flex items-center gap-2">
             <Import size={16} strokeWidth={1.75} className="text-accent" />
-            {t('importExternal.title')}
+            {binding ? t('bindSession.title') : t('importExternal.title')}
           </div>
           <button
             onClick={() => { if (!busy) onClose(); }}
@@ -197,13 +250,43 @@ export default function ImportExternalDialog({
                   : index < stepIndex ? 'text-ink-muted' : 'text-ink-faint'}
                 data-import-step={key}
               >
-                {index + 1}. {t(`importExternal.step.${key}`)}
+                {index + 1}. {binding ? t(`bindSession.step.${key}` as MessageKey) : t(`importExternal.step.${key}` as MessageKey)}
               </span>
             </li>
           ))}
         </ol>
 
-        {step === 'target' && (
+        {step === 'target' && binding && bind && (
+          <>
+            <p className="text-xs text-ink-muted mb-4 leading-relaxed">{t('bindSession.hint')}</p>
+            <div className="rounded-xl border border-line bg-card px-3 py-2.5 mb-4" data-bind-session>
+              <div className="text-2xs font-medium text-ink-faint uppercase tracking-wide mb-1">
+                {t('bindSession.session')}
+              </div>
+              <div className="text-xs text-ink font-mono break-all">{bind.sessionId}</div>
+              {bind.title && <div className="text-2xs text-ink-muted mt-1 break-all">{bind.title}</div>}
+            </div>
+            <div className="text-2xs text-ink-faint mb-4">{t('bindSession.targetHint')}</div>
+            <div className="flex justify-end gap-2 mt-1">
+              <button
+                onClick={() => { if (!busy) onClose(); }}
+                className="text-xs text-ink-muted hover:text-ink px-4 py-2 rounded-lg hover:bg-wash transition-colors"
+              >
+                {t('common.cancel')}
+              </button>
+              <button
+                onClick={() => { setFailure(null); setStep('review'); }}
+                disabled={!canReview}
+                className="text-xs bg-accent hover:bg-accent-strong text-white px-4 py-2 rounded-lg transition-colors disabled:opacity-50 flex items-center gap-1.5"
+                data-import-next
+              >
+                {t('importExternal.next')}
+              </button>
+            </div>
+          </>
+        )}
+
+        {step === 'target' && !binding && (
           <>
             <p className="text-xs text-ink-muted mb-4 leading-relaxed">{t('importExternal.hint')}</p>
 
@@ -287,7 +370,54 @@ export default function ImportExternalDialog({
           </>
         )}
 
-        {step === 'review' && (
+        {step === 'review' && binding && bind && (
+          <>
+            <p className="text-xs text-ink-muted mb-3 leading-relaxed">{t('bindSession.reviewHint')}</p>
+
+            <dl className="rounded-xl border border-line bg-card px-3 py-2 mb-3 text-2xs space-y-1" data-bind-summary>
+              <div className="flex gap-2">
+                <dt className="text-ink-faint w-24 shrink-0">{t('bindSession.session')}</dt>
+                <dd className="text-ink font-mono break-all">{bind.sessionId}</dd>
+              </div>
+              <div className="flex gap-2">
+                <dt className="text-ink-faint w-24 shrink-0">{t('bindSession.summaryCanvas')}</dt>
+                <dd className="text-ink font-mono break-all">{canvasId ?? '—'}</dd>
+              </div>
+            </dl>
+
+            <div className="flex items-start gap-2 text-2xs text-ink-faint bg-wash rounded-lg px-3 py-2 mb-3" data-bind-note>
+              <ShieldCheck size={13} strokeWidth={1.75} className="shrink-0 mt-0.5 text-ink-faint" />
+              <span>{t('bindSession.note')}</span>
+            </div>
+
+            {failure && (
+              <div className="text-xs text-red-600 bg-red-500/5 border border-red-500/20 rounded-lg px-3 py-2 mb-3" data-import-failure>
+                {fmt(t('bindSession.failure'), { message: errorText(failure.code, failure.message) })}
+              </div>
+            )}
+
+            <div className="flex justify-between gap-2 mt-1">
+              <button
+                onClick={() => { if (!busy) { setFailure(null); setStep('target'); } }}
+                disabled={busy}
+                className="text-xs text-ink-muted hover:text-ink px-3 py-2 rounded-lg hover:bg-wash transition-colors flex items-center gap-1 disabled:opacity-50"
+              >
+                <ChevronLeft size={13} strokeWidth={1.75} /> {t('importExternal.back')}
+              </button>
+              <button
+                onClick={() => void runBind()}
+                disabled={busy || !canvasId}
+                className="text-xs bg-accent hover:bg-accent-strong text-white px-4 py-2 rounded-lg transition-colors disabled:opacity-50 flex items-center gap-1.5"
+                data-bind-run
+              >
+                {busy && <Loader2 size={13} strokeWidth={2} className="animate-spin" />}
+                {busy ? t('bindSession.running') : t('bindSession.run')}
+              </button>
+            </div>
+          </>
+        )}
+
+        {step === 'review' && !binding && (
           <>
             <p className="text-xs text-ink-muted mb-3 leading-relaxed">{t('importExternal.reviewHint')}</p>
 
@@ -357,10 +487,16 @@ export default function ImportExternalDialog({
             <div className="flex flex-col items-center text-center py-3" data-import-done>
               <CircleCheck size={28} strokeWidth={1.5} className="text-accent mb-2" />
               <div className="text-sm font-semibold text-ink mb-1">
-                {imported?.reused ? t('importExternal.doneReused') : t('importExternal.doneTitle')}
+                {binding
+                  ? t('bindSession.doneTitle')
+                  : imported?.reused ? t('importExternal.doneReused') : t('importExternal.doneTitle')}
               </div>
               <p className="text-xs text-ink-muted leading-relaxed max-w-sm mb-2">
-                {imported?.reused ? t('importExternal.doneReusedBody') : t('importExternal.doneBody')}
+                {binding
+                  ? bound !== null && bound.homeCanvasId !== null && bound.homeCanvasId !== canvasId
+                    ? t('bindSession.doneElsewhere')
+                    : t('bindSession.doneBody')
+                  : imported?.reused ? t('importExternal.doneReusedBody') : t('importExternal.doneBody')}
               </p>
               {imported && (
                 <div className="text-2xs text-ink-faint font-mono break-all" data-import-session-result>

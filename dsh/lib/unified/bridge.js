@@ -411,6 +411,49 @@ export function createCanvasBridge({
       return { sessionId, provider: null, homeCanvasId: null, state: 'unregistered' }
     },
 
+    // ── sidebar binding (#43): bind an existing DSH session ──
+    // The sidebar and the drag gesture name a session the harness already
+    // owns. Attaching records its placement; it never creates a DSH session,
+    // never seeds, and never asks for a takeover declaration. A repeat is
+    // idempotent: an existing home is returned for the caller to follow.
+    async bindToCanvas(input) {
+      const sessionId = requireSessionId(input)
+      if (typeof input.canvasId !== 'string' || input.canvasId === '') {
+        throw new SessionError('bad-request', 'bindToCanvas needs a canvasId')
+      }
+      if (typeof registry?.put !== 'function' || typeof registry?.setHomeCanvas !== 'function') {
+        throw unsupported('bindToCanvas')
+      }
+      const record = registry.get(sessionId)
+      const home = record?.homeCanvasId ?? null
+      if (home !== null) {
+        // Same canvas: an idempotent repeat. Another canvas: open the existing
+        // home instead of stealing it (only `migrateHome` moves a home).
+        return { sessionId, canvasId: home, homeCanvasId: home, reused: true }
+      }
+      if (!record) {
+        // A native DSH session the registry has not seen yet. Only placement
+        // facts are written here; the conversation already exists.
+        await registry.put(sessionId, {
+          provider: typeof input.provider === 'string' && input.provider !== '' ? input.provider : null,
+          link: 'linked',
+        })
+      }
+      try {
+        await registry.setHomeCanvas(sessionId, input.canvasId)
+      } catch (error) {
+        // A concurrent bind won the conditional write: report its home, the
+        // same answer a later repeat receives.
+        if (error?.code === 'home-conflict') {
+          const existing = error.detail?.homeCanvasId ?? registry.get(sessionId)?.homeCanvasId ?? null
+          return { sessionId, canvasId: existing, homeCanvasId: existing, reused: true }
+        }
+        throw error
+      }
+      broadcastHome(sessionId)
+      return { sessionId, canvasId: input.canvasId, homeCanvasId: input.canvasId, reused: false }
+    },
+
     async openHomeCanvas(input) {
       const sessionId = requireSessionId(input)
       const record = registry?.get?.(sessionId)

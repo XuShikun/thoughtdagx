@@ -8,6 +8,7 @@
 
 import {
   SessionError,
+  type BindToCanvasResult,
   type BlankReconfigureInput,
   type BlankReconfigureResult,
   type ClientEvent,
@@ -160,6 +161,10 @@ export function createHttpCanvasProvider(base: string): HttpCanvasProvider {
       request<MigrateHomeResult>('POST', '/migrate-home', { sessionId, canvasId }),
     releaseCanvas: (canvasId: string) =>
       request<ReleaseCanvasResult>('POST', '/canvas/release', { canvasId }),
+    // Sidebar binding (#43): the route names the existing DSH session; the body
+    // carries only the placement. No provider transcript is read or seeded.
+    bindToCanvas: (sessionId: string, canvasId: string) =>
+      request<BindToCanvasResult>('POST', `/sessions/${encode(sessionId)}/bind`, { canvasId }),
     setModel: (sessionId: string, model: string) =>
       request<void>('PATCH', `/sessions/${encode(sessionId)}/model`, { model }),
     setPermissionMode: (sessionId: string, mode: string) =>
