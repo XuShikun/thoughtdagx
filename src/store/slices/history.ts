@@ -27,7 +27,7 @@ import { t } from '../../i18n';
 // follow the content they were written from.
 
 /** Set while the app works, never by the person: a snapshot never brings them back. */
-const TRANSIENT: (keyof ThoughtData)[] = ['isLoading', 'isEditing', 'isEditingResponse', 'restreaming', 'pendingApprovals', 'agentTrace', 'reasoning', 'recallProgress'];
+const TRANSIENT: (keyof ThoughtData)[] = ['isLoading', 'isEditing', 'isEditingResponse', 'restreaming', 'pendingApprovals', 'harnessSessionId', 'agentTrace', 'reasoning', 'recallProgress'];
 /** Choices for the next ask (its model, search, recall), and a source's
  *  frozen fact: settings, not steps; they stay as the person last set them.
  *  `frozenAt` lives here so undo/redo can never unfreeze a sent source or
@@ -117,7 +117,7 @@ export function sameGraph(a: Snapshot, b: Snapshot): boolean {
   return sameById(a.nodes, b.nodes, sameNode) && sameById(a.edges, b.edges, sameEdge);
 }
 
-const QUIET: Partial<ThoughtData> = { isLoading: false, isEditing: false, isEditingResponse: false, restreaming: undefined, pendingApprovals: undefined, agentTrace: undefined, reasoning: undefined, recallProgress: undefined };
+const QUIET: Partial<ThoughtData> = { isLoading: false, isEditing: false, isEditingResponse: false, restreaming: undefined, pendingApprovals: undefined, harnessSessionId: undefined, agentTrace: undefined, reasoning: undefined, recallProgress: undefined };
 
 function restoreData(target: ThoughtData, live: ThoughtData | undefined): ThoughtData {
   if (!live) {

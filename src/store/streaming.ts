@@ -459,7 +459,13 @@ export async function runNodeGeneration(
         }));
       },
       onSources: (sources) => { references = sources; },
-      onHarnessSession: (session) => { harnessSession = session; },
+      onHarnessSession: (session) => {
+        harnessSession = session;
+        if (!session || !isCurrent()) return;
+        set((state) => ({
+          nodes: state.nodes.map((n) => n.id === nodeId ? { ...n, data: { ...n.data, harnessSessionId: session } } : n),
+        }));
+      },
       onAgentTool: (call) => {
         if (!isCurrent()) return;
         const now = new Date().toISOString();

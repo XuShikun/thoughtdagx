@@ -57,10 +57,11 @@ try {
   const bridgeOnly = [
     'subscribe', 'scanExternalSessions', 'importGeneration', 'recheckAndTakeOver', 'ignoreExternalTurns',
     'bindToCanvas', 'openSession', 'openHomeCanvas', 'migrateHome', 'focusFrame',
-    'registerWorkspace', 'pickDirectory', 'releaseCanvas', 'answerApproval',
+    'registerWorkspace', 'pickDirectory', 'releaseCanvas',
     'listModels', 'generateCanvas',
   ];
   ok('the bridge surface adds the canvas actions', bridgeOnly.every((a) => BRIDGE_ACTIONS.includes(a)), JSON.stringify(BRIDGE_ACTIONS));
+  ok('the unified surface has no approval answer action', !BRIDGE_ACTIONS.includes('answerApproval'), JSON.stringify(BRIDGE_ACTIONS));
   ok('capabilities name the optional surfaces', ['rewindFiles', 'forkAnchors', 'nativeSubagent', 'blankReconfigure', 'blankDiscard', 'modelSwitch', 'permissionSwitch', 'leaseAdopt', 'externalSessionDiscovery'].every((c) => CAPABILITIES.includes(c)), JSON.stringify(CAPABILITIES));
   ok('the error set is closed and includes the required reasons', ['invalid-state', 'lease-conflict', 'cwd-busy', 'divergence', 'workspace-unregistered', 'turn-in-progress', 'inherited-no-checkpoint', 'partial', 'unsupported'].every((c) => ERROR_CODES.includes(c)), JSON.stringify(ERROR_CODES));
   ok('invalid-state reasons are reasons, not codes', INVALID_STATE_REASONS.includes('session-started') && INVALID_STATE_REASONS.includes('not-canvas-created') && !ERROR_CODES.includes('session-started') && !ERROR_CODES.includes('not-canvas-created'), JSON.stringify(INVALID_STATE_REASONS));

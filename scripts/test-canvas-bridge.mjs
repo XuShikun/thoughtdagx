@@ -387,13 +387,14 @@ try {
     ['scanExternalSessions', 'GET', '/imports/scan', undefined],
     ['registerWorkspace', 'POST', '/workspaces/register', { path: '/work' }],
     ['pickDirectory', 'POST', '/pick-directory', {}],
-    ['answerApproval', 'POST', '/approvals/approval-1', { decision: 'allow' }],
     ['generateCanvas', 'POST', '/generate', { prompt: 'hi' }],
   ];
   for (const [action, method, path, body] of unimplemented) {
     const res = await call(method, path, body);
     ok(`${action}: 501 unsupported names the action`, res.status === 501 && code(res) === 'unsupported' && res.body.error.detail?.action === action, `${res.status} ${JSON.stringify(res.body)}`);
   }
+  const noAnswer = await call('POST', '/approvals/approval-1', { decision: 'allow' });
+  ok('the unified bridge has no approval answer route', noAnswer.status === 404 && code(noAnswer) === 'not-found', `${noAnswer.status} ${JSON.stringify(noAnswer.body)}`);
 
   console.log('\nImport recovery routes delegate to the driver');
   r = await call('POST', '/imports/p-1/generation', { providerSessionId: 'p-1' });
@@ -440,7 +441,7 @@ try {
     'reconfigureBlankSession', 'discardBlankSession', 'dispatchSubagent', 'importSession', 'releaseRuntime',
     'setModel', 'setPermissionMode', 'acquireLease', 'discoverSources', 'subscribe', 'scanExternalSessions',
     'importGeneration', 'recheckAndTakeOver', 'ignoreExternalTurns', 'bindToCanvas', 'openSession', 'forgetSession', 'approvals', 'openHomeCanvas', 'migrateHome',
-    'focusFrame', 'registerWorkspace', 'listWorkspaces', 'pickDirectory', 'releaseCanvas', 'answerApproval', 'listModels', 'generateCanvas'];
+    'focusFrame', 'registerWorkspace', 'listWorkspaces', 'pickDirectory', 'releaseCanvas', 'listModels', 'generateCanvas'];
   ok('the bridge advertises every action, including releaseRuntime', all.every((a) => BRIDGE_ACTIONS.includes(a)) && BRIDGE_ACTIONS.length === all.length, JSON.stringify(BRIDGE_ACTIONS));
   r = await call('POST', `/sessions/${sessionId}/runtime/release`);
   ok('releaseRuntime without a driver hook answers 501', r.status === 501 && code(r) === 'unsupported', `${r.status} ${JSON.stringify(r.body)}`);

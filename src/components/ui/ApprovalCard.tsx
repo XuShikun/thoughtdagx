@@ -4,6 +4,8 @@ import { useT } from '../../i18n';
 import { useStore } from '../../store';
 import { answerApproval, type QuestionAnswer } from '../../lib/api';
 import { allowLocation } from '../../lib/agents/agent-runtime';
+import { IN_HARNESS } from '../../lib/embedded';
+import { openDshSession } from '../../lib/atlas/dsh-bridge';
 import type { ApprovalRequest, ApprovalRecord, FormQuestion, FormAnswer } from '../../types';
 
 // What an agent asks the person mid-turn, answered where the turn is shown:
@@ -17,11 +19,21 @@ import type { ApprovalRequest, ApprovalRecord, FormQuestion, FormAnswer } from '
 // controls lock at once; the runtime's answered frame moves the question
 // into the node's record. `compact` is the canvas card; the focus panel
 // shows the same with the full arguments available.
+//
+// Inside the DSH harness the card is a reminder only (#46): the answer entry
+// is the session composer takeover, so the card shows "handle in session" and
+// switches the harness to the turn's session. The desktop shell keeps the
+// controls because its runtime has no composer beside the canvas.
 
 export function ApprovalCard({ nodeId, request, compact }: { nodeId: string; request: ApprovalRequest; compact?: boolean }) {
   const t = useT();
   const [showArgs, setShowArgs] = useState(false);
   const [text, setText] = useState(request.prefill ?? '');
+  const sessionId = useStore((s) => {
+    const data = s.nodes.find((n) => n.id === nodeId)?.data;
+    return data?.harnessSessionId ?? data?.agentSession?.sessionId ?? null;
+  });
+  const remote = IN_HARNESS;
   const busy = !!request.answered;
   const kind = request.kind ?? 'confirm';
   const isApproval = kind === 'confirm';
@@ -78,60 +90,87 @@ export function ApprovalCard({ nodeId, request, compact }: { nodeId: string; req
         </p>
       )}
 
-      {isForm && <FormQuestions questions={request.questions!} compact={compact} busy={busy} onSubmit={(answers) => void send({ answers }, 'answered')} onSkip={() => void send({ cancelled: true }, 'cancelled')} />}
-
-      {kind === 'select' && (
-        <div className={`mt-2.5 flex flex-wrap items-center ${compact ? 'gap-1.5' : 'gap-2'}`}>
-          {(request.options ?? []).map((o) => (
-            <button key={o} onClick={() => void send({ value: o }, 'answered')} disabled={busy} className={secondary} data-question-option={o}>{o}</button>
+      {remote && isForm && request.questions && (
+        <div className="mt-1.5 space-y-1.5">
+          {request.questions.map((q) => (
+            <div key={q.id} className="text-xs text-ink" data-approval-question={q.id}>
+              <div className="font-medium [overflow-wrap:anywhere]">{q.question}</div>
+              {q.options.length > 0 && <div className="text-2xs text-ink-faint [overflow-wrap:anywhere]">{q.options.map((o) => o.label).join(' · ')}</div>}
+            </div>
           ))}
-          <button onClick={() => void send({ cancelled: true }, 'cancelled')} disabled={busy} className={`${btn} text-ink-faint hover:text-ink hover:underline disabled:opacity-50`}>{t('approval.skip')}</button>
         </div>
       )}
 
-      {(kind === 'input' || kind === 'editor') && (
-        <div className="mt-2.5">
-          <textarea
-            value={text}
-            onChange={(e) => setText(e.target.value)}
-            onKeyDown={(e) => { e.stopPropagation(); if (kind === 'input' && e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void send({ value: text }, 'answered'); } }}
-            placeholder={request.placeholder ?? t('approval.inputPlaceholder')}
-            rows={kind === 'editor' ? (compact ? 3 : 6) : (compact ? 1 : 2)}
-            disabled={busy}
-            className="w-full text-xs text-ink bg-card border border-line rounded-md px-2 py-1.5 resize-y focus:outline-none focus:border-accent/60 disabled:opacity-50"
-            data-question-input
-          />
-          <div className={`mt-1.5 flex flex-wrap items-center ${compact ? 'gap-1.5' : 'gap-2'}`}>
-            <button onClick={() => void send({ value: text }, 'answered')} disabled={busy} className={primary} data-question-submit>{t('approval.answer')}</button>
-            <button onClick={() => void send({ cancelled: true }, 'cancelled')} disabled={busy} className={secondary}>{t('approval.skip')}</button>
-          </div>
-        </div>
-      )}
-
-      {isApproval && (
+      {remote ? (
         <div className={`mt-2.5 flex flex-wrap items-center ${compact ? 'gap-1.5' : 'gap-2'}`}>
-          <button onClick={() => void send({ confirmed: true }, 'allowed-once')} disabled={busy} className={primary} data-approval-allow>{t('approval.allowOnce')}</button>
-          {request.rule && (
-            <button onClick={() => void send({ confirmed: true, scope: 'session' }, 'allowed-session')} disabled={busy} className={`${btn} text-accent rounded-lg border border-accent/40 hover:bg-accent/10 transition-colors disabled:opacity-50 whitespace-nowrap`} title={t(request.rule.startsWith('harness:') ? 'approval.allowSessionExactTitle' : 'approval.allowSessionTitle')} data-approval-allow-session>{t('approval.allowSession')}</button>
-          )}
-          {request.suggest && request.channel && (
-            <button
-              onClick={() => void send({ confirmed: true }, 'allowed-once', request.suggest!)}
-              disabled={busy}
-              className={`${btn} text-accent rounded-lg border border-accent/40 hover:bg-accent/10 transition-colors disabled:opacity-50 truncate ${compact ? 'max-w-[150px]' : 'max-w-[240px]'}`}
-              title={`${t('approval.allowLocationTitle')} ${request.suggest}`}
-              data-approval-allow-location
-            >
-              {t('approval.allowLocation')} {request.suggest.split('/').filter(Boolean).pop()}
-            </button>
-          )}
-          <button onClick={() => void send({ confirmed: false }, 'rejected')} disabled={busy} className={secondary} data-approval-reject>{t('approval.reject')}</button>
-          {!compact && request.arguments && request.arguments !== request.query && (
-            <button onClick={() => setShowArgs((v) => !v)} className="text-2xs text-ink-faint hover:text-ink hover:underline ml-1">{t('approval.showArgs')}</button>
-          )}
+          <button
+            onClick={() => sessionId && openDshSession(sessionId)}
+            disabled={!sessionId}
+            className={primary}
+            title={sessionId ? undefined : t('approval.sessionNotReady')}
+            data-approval-open-session
+          >
+            {t('approval.goToSession')}
+          </button>
         </div>
+      ) : (
+        <>
+          {isForm && <FormQuestions questions={request.questions!} compact={compact} busy={busy} onSubmit={(answers) => void send({ answers }, 'answered')} onSkip={() => void send({ cancelled: true }, 'cancelled')} />}
+
+          {kind === 'select' && (
+            <div className={`mt-2.5 flex flex-wrap items-center ${compact ? 'gap-1.5' : 'gap-2'}`}>
+              {(request.options ?? []).map((o) => (
+                <button key={o} onClick={() => void send({ value: o }, 'answered')} disabled={busy} className={secondary} data-question-option={o}>{o}</button>
+              ))}
+              <button onClick={() => void send({ cancelled: true }, 'cancelled')} disabled={busy} className={`${btn} text-ink-faint hover:text-ink hover:underline disabled:opacity-50`}>{t('approval.skip')}</button>
+            </div>
+          )}
+
+          {(kind === 'input' || kind === 'editor') && (
+            <div className="mt-2.5">
+              <textarea
+                value={text}
+                onChange={(e) => setText(e.target.value)}
+                onKeyDown={(e) => { e.stopPropagation(); if (kind === 'input' && e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void send({ value: text }, 'answered'); } }}
+                placeholder={request.placeholder ?? t('approval.inputPlaceholder')}
+                rows={kind === 'editor' ? (compact ? 3 : 6) : (compact ? 1 : 2)}
+                disabled={busy}
+                className="w-full text-xs text-ink bg-card border border-line rounded-md px-2 py-1.5 resize-y focus:outline-none focus:border-accent/60 disabled:opacity-50"
+                data-question-input
+              />
+              <div className={`mt-1.5 flex flex-wrap items-center ${compact ? 'gap-1.5' : 'gap-2'}`}>
+                <button onClick={() => void send({ value: text }, 'answered')} disabled={busy} className={primary} data-question-submit>{t('approval.answer')}</button>
+                <button onClick={() => void send({ cancelled: true }, 'cancelled')} disabled={busy} className={secondary}>{t('approval.skip')}</button>
+              </div>
+            </div>
+          )}
+
+          {isApproval && (
+            <div className={`mt-2.5 flex flex-wrap items-center ${compact ? 'gap-1.5' : 'gap-2'}`}>
+              <button onClick={() => void send({ confirmed: true }, 'allowed-once')} disabled={busy} className={primary} data-approval-allow>{t('approval.allowOnce')}</button>
+              {request.rule && (
+                <button onClick={() => void send({ confirmed: true, scope: 'session' }, 'allowed-session')} disabled={busy} className={`${btn} text-accent rounded-lg border border-accent/40 hover:bg-accent/10 transition-colors disabled:opacity-50 whitespace-nowrap`} title={t(request.rule.startsWith('harness:') ? 'approval.allowSessionExactTitle' : 'approval.allowSessionTitle')} data-approval-allow-session>{t('approval.allowSession')}</button>
+              )}
+              {request.suggest && request.channel && (
+                <button
+                  onClick={() => void send({ confirmed: true }, 'allowed-once', request.suggest!)}
+                  disabled={busy}
+                  className={`${btn} text-accent rounded-lg border border-accent/40 hover:bg-accent/10 transition-colors disabled:opacity-50 truncate ${compact ? 'max-w-[150px]' : 'max-w-[240px]'}`}
+                  title={`${t('approval.allowLocationTitle')} ${request.suggest}`}
+                  data-approval-allow-location
+                >
+                  {t('approval.allowLocation')} {request.suggest.split('/').filter(Boolean).pop()}
+                </button>
+              )}
+              <button onClick={() => void send({ confirmed: false }, 'rejected')} disabled={busy} className={secondary} data-approval-reject>{t('approval.reject')}</button>
+              {!compact && request.arguments && request.arguments !== request.query && (
+                <button onClick={() => setShowArgs((v) => !v)} className="text-2xs text-ink-faint hover:text-ink hover:underline ml-1">{t('approval.showArgs')}</button>
+              )}
+            </div>
+          )}
+        </>
       )}
-      <div className="mt-1.5 text-2xs text-ink-faint">{busy ? t('approval.sending') : t(isApproval ? 'approval.waiting' : 'approval.waitingAsk')}</div>
+      <div className="mt-1.5 text-2xs text-ink-faint">{remote ? t('approval.answerInSession') : busy ? t('approval.sending') : t(isApproval ? 'approval.waiting' : 'approval.waitingAsk')}</div>
     </div>
   );
 }

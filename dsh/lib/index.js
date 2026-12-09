@@ -82,6 +82,7 @@ import { createDshProjectionHost } from './unified/dsh-projection-host.js'
 import { createDshRuntimeFactory } from './unified/dsh-turn-host.js'
 import { createProjectionDriver } from './unified/projection-driver.js'
 import { createApprovalHub } from './unified/approval-hub.js'
+import { installCanvasApprovalObserver } from './unified/canvas-approval.js'
 import { createForkDriver } from './unified/fork-driver.js'
 import { createRedoDriver } from './unified/redo-driver.js'
 import { turnBoundariesOf } from './unified/session-projection.js'
@@ -947,52 +948,15 @@ function toolQuery(name, args) {
 }
 
 // ── approvals from the canvas ──────────────────────────────────────────
-// A turn launched from the canvas runs behind the harness's own approval
-// panel, which the canvas view covers. So the plugin answers first: while a
-// canvas turn is running, its session is registered here; an approval the
-// harness asks for that session becomes an `approval` frame on the turn's
-// stream, the node shows the question, and the person's answer comes back
-// through POST /approvals/:id. When the canvas stream is gone, the request
-// is handed down the chain (`next()`) to the harness's panel instead.
+// A turn launched from the canvas is not a unified session frame, but its
+// approval still has one answer entry: the harness's own composer takeover.
+// The observer publishes the reminder on the turn's stream and delegates to
+// the native handler; the node offers "handle in session", and the answer is
+// recorded when the composer resolves it (ADR 0014).
 
 /** sessionId → the canvas turn running in it: its frame emitter, its
  *  close probe, and the tool calls seen so far (callId → name, arguments). */
 const canvasTurns = new Map()
-/** approval or question id → the resolver waiting for the person's decision */
-const pendingApprovals = new Map()
-/** sessionId → the exact steps the person allowed for the rest of the
- *  session ("tool name + its arguments"; the harness's own approvals are
- *  one-shot, so the standing allowance lives here, in memory) */
-const sessionRules = new Map()
-
-const APPROVAL_OUTCOMES = new Set(['allowed-once', 'allowed-session', 'rejected', 'cancelled'])
-
-/** Wait for the person's answer to one canvas card, the canvas stream going
- *  away, or the harness withdrawing the request — whichever comes first. */
-async function personDecides(id, sessionId, entry, signal, kind) {
-  let clear
-  const decision = new Promise(resolve => { pendingApprovals.set(id, { resolve, sessionId, kind }) })
-  const closed = new Promise(resolve => { const t = setInterval(() => { if (entry.isClosed()) { clearInterval(t); resolve('closed') } }, 500); clear = () => clearInterval(t) })
-  const aborted = new Promise(resolve => {
-    if (!signal) return
-    if (signal.aborted) resolve('aborted')
-    else signal.addEventListener('abort', () => resolve('aborted'), { once: true })
-  })
-  const r = await Promise.race([decision, closed, aborted])
-  pendingApprovals.delete(id)
-  clear?.()
-  return r
-}
-
-// what a step does, without the prose the model writes around it each time
-// (a bash call carries a fresh description and justification on every try)
-const PROSE_ARGS = new Set(['description', 'justification', 'reason', 'rationale', 'explanation', 'summary', 'title'])
-function stepKey(args) {
-  let v = args
-  if (typeof v === 'string') { try { v = JSON.parse(v) } catch { return v } }
-  if (!v || typeof v !== 'object' || Array.isArray(v)) return JSON.stringify(v ?? null)
-  return JSON.stringify(Object.fromEntries(Object.keys(v).filter(k => !PROSE_ARGS.has(k)).sort().map(k => [k, v[k]])))
-}
 
 /** The canvas turn a harness request belongs to, or null when it is the
  *  person's own (another turn of the same session) or no canvas is watching. */
@@ -1003,71 +967,12 @@ function canvasTurnOf(agent) {
 }
 
 function installApprovalAnswerer(ctx) {
-  ctx.on('approval/request', async function (req, next) {
-    // an approval raised by another turn of the same session (the person's
-    // own tool call, running before or after ours) stays with the harness UI
-    const entry = canvasTurnOf(req?.agent)
-    if (!entry) return next()
-    const sessionId = req.agent.id
-    const id = 'td-' + randomUUID()
-    const call = req.callId !== undefined ? entry.calls.get(req.callId) : undefined
-    const name = call?.name ?? req.toolName
-    const args = typeof call?.arguments === 'string' ? call.arguments : (call?.arguments ? JSON.stringify(call.arguments) : null)
-    const query = call ? toolQuery(name, call.arguments) : ''
-    // a standing allowance covers exactly this step: same tool, same arguments
-    const rule = call ? `harness:${name}:${stepKey(call.arguments)}` : null
-    if (rule && sessionRules.get(sessionId)?.has(rule)) {
-      entry.emit({ approvalDecided: { id, outcome: 'allowed-session', auto: true, name, query, rule } })
-      return 'allowed-once'
-    }
-    entry.emit({ approval: {
-      id, toolName: req.toolName, callId: req.callId ?? null, reason: req.reason ?? null,
-      name, query, arguments: args, ...(rule ? { rule } : {}),
-    } })
-    const r = await personDecides(id, sessionId, entry, req.signal, 'approval')
-    if (r === 'closed') return next()
-    const outcome = r === 'aborted' ? 'cancelled' : r
-    if (outcome === 'allowed-session' && rule) {
-      if (!sessionRules.has(sessionId)) sessionRules.set(sessionId, new Set())
-      sessionRules.get(sessionId).add(rule)
-    }
-    entry.emit({ approvalDecided: { id, outcome, ...(outcome === 'allowed-session' && rule ? { rule } : {}) } })
-    return outcome === 'allowed-session' ? 'allowed-once' : outcome
-  }, true)
-
-  // the agent's own questions (ask_user_question, and plan review on leaving
-  // plan mode): one form on the node, the answers back in the harness's
-  // vocabulary — a skip answers every question with nothing picked
-  ctx.on('user-questions/request', async function (req, next) {
-    const entry = canvasTurnOf(req?.agent)
-    if (!entry) return next()
-    const questions = (Array.isArray(req.questions) ? req.questions : []).filter(q => q && typeof q.id === 'string').map(q => ({
-      id: q.id, question: String(q.question ?? ''),
-      ...(typeof q.header === 'string' ? { header: q.header } : {}),
-      ...(typeof q.detail === 'string' ? { detail: q.detail } : {}),
-      options: (Array.isArray(q.options) ? q.options : []).filter(o => o && typeof o.label === 'string').map(o => ({ label: o.label, ...(typeof o.description === 'string' ? { description: o.description } : {}) })),
-      multiSelect: !!q.multiSelect, custom: true,
-    }))
-    if (questions.length === 0) return next()
-    const id = 'td-' + randomUUID()
-    entry.emit({ approval: {
-      id, kind: 'form', toolName: 'ask_user_question', callId: req.callId ?? null, reason: null,
-      name: 'ask_user_question', query: questions.map(q => q.question).join('\n'), arguments: null, questions,
-    } })
-    const r = await personDecides(id, req.agent.id, entry, req.signal, 'form')
-    if (r === 'closed') return next()
-    if (r === 'aborted') { entry.emit({ approvalDecided: { id, outcome: 'cancelled' } }); throw new Error('the question was withdrawn') }
-    const given = r !== 'cancelled' && Array.isArray(r?.answers) ? r.answers : []
-    const answers = questions.map((q) => {
-      const a = given.find(x => x && x.id === q.id)
-      const selected = Array.isArray(a?.selected) ? a.selected.filter(x => typeof x === 'string' && q.options.some(o => o.label === x)) : []
-      const custom = typeof a?.custom === 'string' && a.custom.trim() ? a.custom.trim() : undefined
-      return { id: q.id, selected, ...(custom !== undefined ? { custom } : {}) }
-    })
-    const shown = answers.filter(a => a.selected.length || a.custom).map(a => `${questions.find(q => q.id === a.id)?.header ?? a.id} → ${[...a.selected, ...(a.custom ? [a.custom] : [])].join(', ')}`).join('; ')
-    entry.emit({ approvalDecided: { id, outcome: given.length ? 'answered' : 'cancelled', value: shown || null } })
-    return { answers }
-  }, true)
+  return installCanvasApprovalObserver({
+    ctx,
+    turnOf: canvasTurnOf,
+    queryOf: toolQuery,
+    idOf: () => 'td-' + randomUUID(),
+  })
 }
 
 // ── the canvas's permission mode, for the turns it starts ───────────────
@@ -1980,22 +1885,6 @@ export async function apply(ctx, config) {
         let names = []
         try { names = permissionPresets ? [...permissionPresets.names] : [] } catch { /* the service went away */ }
         return sendJson(res, 200, { auto: names.includes(CANVAS_TURN_PRESETS.auto), allow: names.includes(CANVAS_TURN_PRESETS.allow) })
-      }
-      const approvalRoute = /^\/approvals\/([^/]+)$/.exec(path)
-      if (approvalRoute !== null && req.method === 'POST') {
-        const id = decodeURIComponent(approvalRoute[1])
-        const body = await readJson(req, MAX_WRITE_BODY_BYTES)
-        const pending = pendingApprovals.get(id)
-        if (!pending) return sendJson(res, 404, { error: 'no such pending approval' })
-        if (pending.kind === 'form') {
-          // a form takes its answers, or a skip
-          if (Array.isArray(body?.answers)) { pending.resolve({ answers: body.answers }); return sendJson(res, 200, { id, outcome: 'answered' }) }
-          pending.resolve('cancelled')
-          return sendJson(res, 200, { id, outcome: 'cancelled' })
-        }
-        const outcome = APPROVAL_OUTCOMES.has(body?.outcome) ? body.outcome : 'rejected'
-        pending.resolve(outcome)
-        return sendJson(res, 200, { id, outcome })
       }
       if ((path === '/stream' || path === '/claude') && req.method === 'POST') {
         const body = await readJson(req, MAX_CALL_BODY_BYTES)

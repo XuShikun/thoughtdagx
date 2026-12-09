@@ -269,6 +269,9 @@ export interface ThoughtData extends Record<string, unknown> {
     /** what changed on disk during the turn, by the file system's account */
     changes?: { changed: string[]; added: string[]; removed: string[]; truncated?: boolean };
   };
+  /** Transient: the DSH session this node's harness-agent turn runs in. An
+      approval card needs it mid-turn, before provenance is stamped. */
+  harnessSessionId?: string;
   /** Transient: the tool calls of the agent turn running now, in order. */
   agentTrace?: AgentTraceEntry[];
   /** A note cited from the why layer: which agent's turn or memory entry

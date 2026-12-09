@@ -6,9 +6,11 @@
 // SessionDriver(s). Actions whose driver hook is absent answer `unsupported`
 // with the action name, so the surface is complete before the provider
 // implementations land (#28, #30, #31, #40…). The bridge-only actions that
-// later tickets own (approvals #46, models #31, generation #35, imports
-// #40-#43, workspace pickers #28) are routed here but answer `unsupported`
-// until those tickets land; #25 owns the seam, not their behaviour.
+// later tickets own (models #31, generation #35, imports #40-#43, workspace
+// pickers #28) are routed here but answer `unsupported`
+// until those tickets land; #25 owns the seam, not their behaviour. The
+// surface carries no approval answer action: the composer is the only writer
+// (ADR 0014).
 
 import {
   ACTION_CAPABILITY,
@@ -63,7 +65,6 @@ const ROUTES = Object.freeze([
   { action: 'listWorkspaces', method: 'GET', pattern: /^\/workspaces$/ },
   { action: 'pickDirectory', method: 'POST', pattern: /^\/pick-directory$/ },
   { action: 'releaseCanvas', method: 'POST', pattern: /^\/canvas\/release$/ },
-  { action: 'answerApproval', method: 'POST', pattern: /^\/approvals\/(?<approvalId>[^/]+)$/ },
   { action: 'listModels', method: 'GET', pattern: /^\/models$/ },
   { action: 'generateCanvas', method: 'POST', pattern: /^\/generate$/ },
 ])

@@ -64,7 +64,6 @@ export const BRIDGE_ACTIONS = Object.freeze([
   'listWorkspaces',
   'pickDirectory',
   'releaseCanvas',
-  'answerApproval',
   'listModels',
   'generateCanvas',
 ])

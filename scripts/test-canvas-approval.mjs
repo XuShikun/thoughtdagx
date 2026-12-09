@@ -14,7 +14,7 @@
 //   - a non-unified session passes straight through;
 //   - the projection driver merges pending approvals into the snapshot and
 //     emits a payload-free approval refresh on the live stream;
-//   - the bridge keeps `answerApproval` unsupported and exposes forget.
+//   - the bridge exposes no approval answer route and exposes forget.
 //
 // Run: node scripts/test-canvas-approval.mjs
 import { dirname, join } from 'node:path';
@@ -32,7 +32,7 @@ const { createRuntimeManager } = await load('dsh/lib/unified/runtime-manager.js'
 const { createApprovalHub } = await load('dsh/lib/unified/approval-hub.js');
 const { createProjectionDriver } = await load('dsh/lib/unified/projection-driver.js');
 const { createCanvasBridge } = await load('dsh/lib/unified/bridge.js');
-const { SessionError } = await load('dsh/lib/unified/contract.js');
+const { SessionError, BRIDGE_ACTIONS } = await load('dsh/lib/unified/contract.js');
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -202,6 +202,67 @@ console.log('\nAgent questions are held and resolved in the session too');
   ok('the question hold releases when answered', manager.stateOf('q') === 'released', manager.stateOf('q'));
 }
 
+console.log('\nA canvas-launched turn delegates its approvals to the session composer');
+{
+  const { installCanvasApprovalObserver, decisionOf } = await load('dsh/lib/unified/canvas-approval.js');
+  const emitted = [];
+  const entry = {
+    emit: (frame) => emitted.push(frame),
+    calls: new Map([['call-1', { name: 'Bash', arguments: { command: 'rm -rf build' } }]]),
+  };
+  let sequence = 0;
+  const ctx = eventHub();
+  installCanvasApprovalObserver({
+    ctx,
+    turnOf: (agent) => (agent?.id === 'legacy' ? entry : null),
+    queryOf: (_name, args) => args?.command ?? '',
+    idOf: () => `td-${++sequence}`,
+  });
+
+  const approval = await ctx.emit('approval/request', {
+    agent: { id: 'legacy' }, toolName: 'Bash', callId: 'call-1', reason: 'clean the build directory',
+  }, async () => 'allowed-once');
+  ok('the request is delegated to the harness panel', approval[0] === 'allowed-once', JSON.stringify(approval));
+  ok('the canvas gets a read-only reminder with the tool and its query',
+    emitted[0]?.approval?.id === 'td-1'
+    && emitted[0].approval.query === 'rm -rf build'
+    && emitted[0].approval.rule === undefined,
+    JSON.stringify(emitted));
+  ok('the node records the composer’s outcome',
+    emitted[1]?.approvalDecided?.id === 'td-1' && emitted[1].approvalDecided.outcome === 'allowed-once',
+    JSON.stringify(emitted));
+
+  const question = await ctx.emit('user-questions/request', {
+    agent: { id: 'legacy' },
+    questions: [{ id: 'q1', header: 'branch', question: 'which branch?', options: [{ label: 'main' }] }],
+  }, async () => ({ answers: [{ id: 'q1', selected: ['main'] }] }));
+  ok('a question is delegated and its answer recorded',
+    question[0]?.answers?.[0]?.selected?.[0] === 'main'
+    && emitted[2]?.approval?.kind === 'form'
+    && emitted[3]?.approvalDecided?.outcome === 'answered'
+    && emitted[3].approvalDecided.value === 'branch → main',
+    JSON.stringify(emitted));
+
+  let failure = null;
+  try {
+    await ctx.emit('approval/request', { agent: { id: 'legacy' }, toolName: 'Bash' }, async () => { throw new Error('withdrawn'); });
+  } catch (error) { failure = error; }
+  ok('a withdrawn request is recorded as cancelled and the error propagates',
+    failure?.message === 'withdrawn' && emitted.at(-1)?.approvalDecided?.outcome === 'cancelled',
+    JSON.stringify(emitted.at(-1)));
+
+  const untouched = await ctx.emit('approval/request', { agent: { id: 'someone-else' }, toolName: 'Bash' }, async () => 'rejected');
+  ok('a turn the canvas did not launch passes straight through',
+    untouched[0] === 'rejected' && emitted.at(-1)?.approvalDecided?.id === 'td-3',
+    JSON.stringify({ untouched, last: emitted.at(-1) }));
+
+  ok('native decisions normalize to the canvas vocabulary',
+    decisionOf('allowed-session') === 'allowed-session'
+    && decisionOf(false) === 'rejected'
+    && decisionOf(undefined) === 'cancelled'
+    && decisionOf('something-else') === 'allowed-once');
+}
+
 console.log('\nThe projection driver merges approvals and signals a refresh');
 {
   let listener = null;
@@ -261,9 +322,10 @@ console.log('\nThe bridge keeps approvals read-only and exposes forget');
     pendingApprovals: () => [{ sessionId: 's1', count: 1 }],
   });
 
+  ok('the unified surface has no answer action', !BRIDGE_ACTIONS.includes('answerApproval'), JSON.stringify(BRIDGE_ACTIONS));
   let error = null;
   try { await bridge.invoke('answerApproval', { decision: 'allowed-once' }); } catch (caught) { error = caught; }
-  ok('answerApproval stays unsupported: the canvas has no answer route',
+  ok('an action outside the surface is unsupported',
     error instanceof SessionError && error.code === 'unsupported', error && `${error.code}: ${error.message}`);
 
   const opened = await bridge.invoke('openSession', { sessionId: 's1' });

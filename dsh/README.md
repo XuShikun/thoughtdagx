@@ -149,13 +149,14 @@ hides the entry rather than offering a failing control.
 
 When a turn launched from the canvas needs the person's approval (the
 harness's sandbox asking to escalate, a policy hook answering `ask`), the
-plugin answers first: it registers ahead of the harness's own panel on the
-`approval/request` waterfall for the sessions it is running, streams the
-question to the canvas as an `approval` frame, and the node shows it —
-tool, command, the harness's reason, allow once or reject. The decision
-returns through `POST /thoughtdag/api/approvals/:id` and stays on the node
-as part of the turn's record. If the canvas stream is gone, the request
-is handed down the chain to the harness's panel unchanged.
+plugin observes the request ahead of the harness's own panel, streams it to
+the canvas as a read-only `approval` frame, and hands the request straight
+to the native handler. The node shows the tool, command and reason with a
+「去会话处理」 action that switches the harness to the turn's session; the
+person answers in the session composer's takeover, and the composer's
+outcome comes back to the node as the turn's record. The canvas never
+answers, and there is no approval answer route. A canvas for another turn
+passes through unchanged.
 
 Inside the iframe the canvas runs with this bridge as its session source
 (the SPA is built with the relative `VITE_DSH_BRIDGE=api`): Session Atlas

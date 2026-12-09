@@ -27,6 +27,7 @@ export function stripTransient(nodes: ThoughtNode[]): ThoughtNode[] {
       isEditingResponse: false,
       restreaming: undefined,
       pendingApprovals: undefined,
+      harnessSessionId: undefined,
       agentTrace: undefined,
       attachments: (n.data.attachments || []).map((a) =>
         a.isExtracting ? { ...a, isExtracting: false } : a

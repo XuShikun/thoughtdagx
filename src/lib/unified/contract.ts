@@ -100,7 +100,6 @@ export const BRIDGE_ACTIONS = [
   'listWorkspaces',
   'pickDirectory',
   'releaseCanvas',
-  'answerApproval',
   'listModels',
   'generateCanvas',
 ] as const;
