@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { Bot, ChevronRight, X } from 'lucide-react';
 import { useI18n, useT } from '../i18n';
@@ -38,9 +38,13 @@ export default function SubagentRunsDialog({
 }: SubagentRunsDialogProps) {
   const t = useT();
   const lang = useI18n((state) => state.lang);
+  const panelRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!sourceBranchNodeId) return;
+    // Move focus into the dialog so the keyboard and a screen reader start
+    // inside it; the canvas below keeps its own shortcuts otherwise.
+    panelRef.current?.focus();
     const onKeyDown = (event: KeyboardEvent) => {
       event.stopPropagation();
       if (event.key === 'Escape') onClose();
@@ -58,19 +62,25 @@ export default function SubagentRunsDialog({
       data-subagent-runs-dialog
     >
       <div
-        className="bg-surface rounded-2xl shadow-2xl border border-line w-[min(680px,94vw)] max-h-[80vh] flex flex-col p-5"
+        ref={panelRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="subagent-runs-title"
+        aria-describedby="subagent-runs-hint"
+        tabIndex={-1}
+        className="bg-surface rounded-2xl shadow-2xl border border-line w-[min(680px,94vw)] max-h-[80vh] flex flex-col p-5 focus:outline-none"
         onClick={(event) => event.stopPropagation()}
       >
         <div className="flex items-start justify-between gap-3 mb-1">
           <div className="min-w-0">
-            <div className="text-sm font-semibold text-ink flex items-center gap-2">
+            <div id="subagent-runs-title" className="text-sm font-semibold text-ink flex items-center gap-2">
               <Bot size={16} strokeWidth={1.75} className="text-accent" />
               {t('session.subagent.runList.title')}
               <span className="font-mono text-2xs font-normal text-ink-faint truncate">
                 {sourceBranchNodeId}
               </span>
             </div>
-            <p className="text-2xs text-ink-muted mt-1 leading-relaxed">
+            <p id="subagent-runs-hint" className="text-2xs text-ink-muted mt-1 leading-relaxed">
               {t('session.subagent.runList.hint')}
             </p>
           </div>
@@ -79,6 +89,7 @@ export default function SubagentRunsDialog({
             onClick={onClose}
             className="w-7 h-7 shrink-0 rounded-lg text-ink-faint hover:bg-wash hover:text-ink flex items-center justify-center transition-colors"
             title={t('common.cancel')}
+            aria-label={t('common.cancel')}
           >
             <X size={15} strokeWidth={1.75} />
           </button>
