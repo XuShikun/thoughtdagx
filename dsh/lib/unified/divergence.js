@@ -18,6 +18,8 @@
 // that cannot be read is treated as "cannot prove divergence", never as a
 // match or as a reason to block: the external session may legitimately be gone.
 
+import { importSourceOf } from './contract.js'
+
 /**
  * The leaf named by the latest turn that carries a provider anchor. A turn
  * prefers its `fork` (last chain entry) over its `rewind` (user message). The
@@ -26,7 +28,7 @@
  * @param {Array<{turnId?: string, providerIndex?: number|null, rewind?: string|null, fork?: string|null}>} anchors
  * @returns {string|null}
  */
-export function lastAnchorLeafOf(anchors) {
+function lastAnchorLeafOf(anchors) {
   let best = null
   for (let position = 0; position < (anchors?.length ?? 0); position++) {
     const anchor = anchors[position]
@@ -61,12 +63,12 @@ export function createDivergenceTracker({
   if (!registry) throw new TypeError('divergence needs a registry')
 
   function sourceFacts(record) {
-    const providerSessionId = record?.providerSessionId ?? record?.importSource?.providerSessionId ?? null
-    if (typeof providerSessionId !== 'string' || providerSessionId === '') return null
+    const facts = importSourceOf(record)
+    if (!facts?.providerSessionId) return null
     return {
-      provider: record?.provider ?? record?.importSource?.provider ?? defaultProvider,
-      providerSessionId,
-      cwd: record?.importSource?.cwd ?? undefined,
+      provider: facts.provider ?? defaultProvider,
+      providerSessionId: facts.providerSessionId,
+      cwd: facts.cwd,
     }
   }
 
@@ -126,9 +128,5 @@ export function createDivergenceTracker({
     return registry.get(sessionId)?.divergence ?? null
   }
 
-  async function clear(sessionId) {
-    await registry.put(sessionId, { divergence: null })
-  }
-
-  return { detect, check, of, clear, currentLeafOf, baselineLeafOf }
+  return { check, of, currentLeafOf }
 }

@@ -30,18 +30,12 @@ const STATUS_VIEW: Record<SessionFrameData['status'], { key: MessageKey; tone: s
   divergence: { key: 'session.status.divergence', tone: 'bg-amber-500/10 text-amber-600 border-amber-500/30' },
 };
 
-/** The header pill's wording for an imported session's lock fact (#42). */
-const LOCK_REASON_KEY: Record<NonNullable<SessionFrameData['lockReason']>, MessageKey> = {
-  'source-busy': 'session.lock.source-busy',
-  unverified: 'session.lock.unverified',
-  'user-override': 'session.lock.user-override',
-};
-
-/** The locked banner explains the concrete reason and the exit it allows. */
-const LOCKED_HINT_KEY: Record<NonNullable<SessionFrameData['lockReason']>, MessageKey> = {
-  'source-busy': 'session.import.locked.source-busy',
-  unverified: 'session.import.locked.unverified',
-  'user-override': 'session.import.locked.user-override',
+/** An imported session's lock wording (#42): the header pill names the reason,
+ *  the banner explains the exit it allows. */
+const LOCK_REASON_TEXT: Record<NonNullable<SessionFrameData['lockReason']>, { pill: MessageKey; hint: MessageKey }> = {
+  'source-busy': { pill: 'session.lock.source-busy', hint: 'session.import.locked.source-busy' },
+  unverified: { pill: 'session.lock.unverified', hint: 'session.import.locked.unverified' },
+  'user-override': { pill: 'session.lock.user-override', hint: 'session.import.locked.user-override' },
 };
 
 /** One line per concrete blocker; the canvas layer names the code, the UI
@@ -329,11 +323,11 @@ export default function SessionFrameNode({ data, selected }: NodeProps<ThoughtNo
         {value.lockReason && (
           <span
             className="text-2xs px-1.5 py-0.5 rounded border border-amber-500/40 bg-amber-500/10 text-amber-700 shrink-0 flex items-center gap-1"
-            title={t(LOCK_REASON_KEY[value.lockReason])}
+            title={t(LOCK_REASON_TEXT[value.lockReason].pill)}
             data-session-lock-reason={value.lockReason}
           >
             <Lock size={10} strokeWidth={2} />
-            {t(LOCK_REASON_KEY[value.lockReason])}
+            {t(LOCK_REASON_TEXT[value.lockReason].pill)}
           </span>
         )}
         <span className={`text-2xs px-1.5 py-0.5 rounded border shrink-0 ${status.tone}`}>
@@ -647,13 +641,13 @@ export default function SessionFrameNode({ data, selected }: NodeProps<ThoughtNo
             </span>
             {!isViewerMode && (
               <span className="shrink-0 flex gap-2">
-                {value.canReimportGeneration && (
+                {value.canImportGeneration && (
                   <button
                     type="button"
                     className="nodrag underline hover:no-underline"
                     onClick={(event) => {
                       event.stopPropagation();
-                      value.onReimportGeneration?.(value.sessionId);
+                      value.onImportGeneration?.(value.sessionId);
                     }}
                     data-session-import-generation
                   >
@@ -689,7 +683,7 @@ export default function SessionFrameNode({ data, selected }: NodeProps<ThoughtNo
             <Lock size={11} strokeWidth={2} className="shrink-0 mt-0.5" />
             <span className="flex-1 leading-snug">
               {value.lockReason
-                ? t(LOCKED_HINT_KEY[value.lockReason])
+                ? t(LOCK_REASON_TEXT[value.lockReason].hint)
                 : t('session.import.locked.generic')}
             </span>
             {!isViewerMode && (

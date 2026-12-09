@@ -26,7 +26,14 @@
 // records; it never rewrites an existing domain in place.
 
 import { z } from 'zod'
-import { SessionError, createSessionQueue, messageOf, registrySetAside, sessionState } from './contract.js'
+import {
+  SessionError,
+  createSessionQueue,
+  importSourceOf,
+  messageOf,
+  registrySetAside,
+  sessionState,
+} from './contract.js'
 
 /** Domain name for authoritative session metadata. Breaking schema changes
  *  declare a NEW name and copy records; they never rewrite this one in place. */
@@ -321,14 +328,10 @@ export async function createStorageRegistry({ storageDomain, logger = console } 
     if (!sessions) return []
     // Old records may carry the source facts only under `importSource`; the
     // divergence baseline already accepts them, so generation lookup must too.
-    const sourceOf = (record) => ({
-      provider: record.provider ?? record.importSource?.provider,
-      providerSessionId: record.providerSessionId ?? record.importSource?.providerSessionId,
-    })
     return [...sessions.entries()]
       .filter(([, record]) => {
-        const source = sourceOf(record)
-        return source.providerSessionId === providerSessionId
+        const source = importSourceOf(record)
+        return source?.providerSessionId === providerSessionId
           && (provider === undefined || provider === null || source.provider === provider)
       })
       .map(([sessionId, record]) => ({ sessionId, record }))

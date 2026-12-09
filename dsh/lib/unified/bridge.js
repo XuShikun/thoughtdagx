@@ -14,6 +14,7 @@ import {
   ACTION_CAPABILITY,
   SessionError,
   asSessionError,
+  importSourceOf,
   registrySetAside,
   statusForError,
   unsupported,
@@ -323,7 +324,7 @@ export function createCanvasBridge({
       const { importId, record } = importRecordOf(input)
       const providerSessionId = typeof input.providerSessionId === 'string' && input.providerSessionId !== ''
         ? input.providerSessionId
-        : record?.providerSessionId ?? importId
+        : importSourceOf(record)?.providerSessionId ?? importId
       if (typeof providerSessionId !== 'string' || providerSessionId === '') {
         throw new SessionError('bad-request', 'importGeneration needs a provider session id')
       }

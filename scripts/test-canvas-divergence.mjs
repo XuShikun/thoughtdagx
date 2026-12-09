@@ -375,6 +375,12 @@ try {
       registry.get(imported.sessionId)?.lease === 'owned'
         && registry.get(imported.sessionId)?.lockReason === 'user-override',
       JSON.stringify(registry.get(imported.sessionId)));
+    const recheckedAgain = await recovery.recheckAndTakeOver(imported.sessionId);
+    ok('a later unprovable recheck drops the override and re-locks as unverified',
+      recheckedAgain.lease === 'observed'
+        && recheckedAgain.lockReason === 'unverified'
+        && registry.get(imported.sessionId)?.lockReason === 'unverified',
+      JSON.stringify(recheckedAgain));
   }
 
   {

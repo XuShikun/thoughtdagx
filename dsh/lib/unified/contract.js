@@ -121,6 +121,23 @@ export function sessionState(record) {
   return 'owned'
 }
 
+/**
+ * The provider source of a session record. Old records may carry the provider
+ * facts only under `importSource`; the top-level fields win. `providerSessionId`
+ * is null when the record is not an import.
+ */
+export function importSourceOf(record) {
+  if (!record) return null
+  const providerSessionId = record.providerSessionId ?? record.importSource?.providerSessionId ?? null
+  return {
+    provider: record.provider ?? record.importSource?.provider ?? null,
+    providerSessionId: typeof providerSessionId === 'string' && providerSessionId !== ''
+      ? providerSessionId
+      : null,
+    cwd: record.importSource?.cwd ?? undefined,
+  }
+}
+
 /** Reasons carried in `SessionError.detail.reason` under `invalid-state`. */
 export const INVALID_STATE_REASONS = Object.freeze([
   'session-started',

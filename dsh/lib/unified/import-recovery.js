@@ -20,16 +20,12 @@
 // The generation + 1 exit lives in the import driver, next to the idempotent
 // import it reuses.
 
-import { SessionError } from './contract.js'
-
-function sourceIdOf(record) {
-  return record?.providerSessionId ?? record?.importSource?.providerSessionId ?? null
-}
+import { SessionError, importSourceOf } from './contract.js'
 
 function requireImported(registry, sessionId) {
   const record = registry.get(sessionId)
   if (!record) throw new SessionError('not-found', `no such session: ${sessionId}`, { sessionId })
-  const providerSessionId = sourceIdOf(record)
+  const providerSessionId = importSourceOf(record)?.providerSessionId ?? null
   if (!providerSessionId) {
     throw new SessionError('invalid-state', `session ${sessionId} is not an import`, {
       sessionId,
@@ -72,12 +68,8 @@ export function createImportRecovery({
   }
 
   /** Recheck the writer and apply the tri-state. An explicit force only ever
-   *  applies where the lock is `unverified`; a `source-busy` lock refuses it.
-   *  The function supports `(sessionId, input)` and an object form. */
-  async function recheckAndTakeOver(sessionIdOrInput, maybeInput = {}) {
-    const objectForm = sessionIdOrInput !== null && typeof sessionIdOrInput === 'object'
-    const sessionId = objectForm ? sessionIdOrInput.sessionId : sessionIdOrInput
-    const input = objectForm ? sessionIdOrInput : maybeInput
+   *  applies where the lock is `unverified`; a `source-busy` lock refuses it. */
+  async function recheckAndTakeOver(sessionId, input = {}) {
     if (typeof sessionId !== 'string' || sessionId === '') {
       throw new SessionError('bad-request', 'recheckAndTakeOver needs a session id')
     }
@@ -117,12 +109,10 @@ export function createImportRecovery({
       }
       lease = 'owned'
       lockReason = 'user-override'
-    } else if (record.lockReason === 'user-override') {
-      // A previous explicit override survives a later unprovable read; the
-      // person already accepted the risk. Only a proven holder re-locks it.
-      lease = 'owned'
-      lockReason = 'user-override'
     } else {
+      // An earlier override does not survive a recheck that cannot prove
+      // idleness: the person must force again. Only a fresh explicit force
+      // records `user-override` (AC7).
       lease = 'observed'
       lockReason = 'unverified'
     }
@@ -204,7 +194,7 @@ export function createSendPreflight({ registry, liveness, divergence = null } = 
   return async function preflight(sessionId) {
     const record = registry.get(sessionId)
     if (!record) return
-    const providerSessionId = sourceIdOf(record)
+    const providerSessionId = importSourceOf(record)?.providerSessionId ?? null
     if (!providerSessionId) return
     const found = divergence
       ? await divergence.check(sessionId)
