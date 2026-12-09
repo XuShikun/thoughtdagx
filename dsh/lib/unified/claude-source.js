@@ -211,6 +211,22 @@ export function linkClaudeSessionParents(sessions) {
   return parents
 }
 
+/** The compact form the scan needs: no question/answer text, so a cached
+ *  store costs a fraction of the transcripts themselves. */
+function scanRecordOf(transcript) {
+  return {
+    providerSessionId: transcript.providerSessionId,
+    title: transcript.title ?? null,
+    cwd: transcript.cwd ?? null,
+    leaf: transcript.leaf ?? null,
+    skippedLines: transcript.skipped ?? 0,
+    turnCount: transcript.turns.filter((turn) => !isSyntheticUserLine(turn.question)).length,
+    updatedAt: transcript.updatedAt ?? null,
+    uuids: transcript.uuids ?? [],
+    parentHints: transcript.parentHints ?? [],
+  }
+}
+
 /**
  * Scan the provider's transcript store (#41).
  *
@@ -220,12 +236,18 @@ export function linkClaudeSessionParents(sessions) {
  * (permissions, auth) is a dialog-level `source-unreadable`; a missing
  * directory is simply "no sessions".
  *
+ * A scan is cheap to repeat when the caller supplies a `cache` (#41): files
+ * whose `mtimeMs`/`size` are unchanged are served from it instead of being
+ * read and folded again. Entries for files that disappeared are pruned, so
+ * the cache tracks the store rather than growing with every scan.
+ *
  * @param {object} [options]
  * @param {string} [options.provider]
  * @param {string} [options.projectsDir]
  * @param {typeof readFile} [options.readFile]
  * @param {typeof readdir} [options.readDir]
  * @param {typeof stat} [options.statFile]
+ * @param {Map<string, {mtimeMs: number, size: number, record: object}>} [options.cache]
  * @param {object} [options.logger]
  */
 export async function scanClaudeSessions({
@@ -234,6 +256,7 @@ export async function scanClaudeSessions({
   readFile: readText = readFile,
   readDir = readdir,
   statFile = stat,
+  cache = null,
   logger = console,
 } = {}) {
   if (provider !== 'claude') {
@@ -253,6 +276,7 @@ export async function scanClaudeSessions({
 
   const skipped = []
   const parsed = []
+  const seenFiles = new Set()
   const projectNames = projectEntries
     .filter((entry) => entry?.isDirectory?.())
     .map((entry) => entry.name)
@@ -272,30 +296,45 @@ export async function scanClaudeSessions({
       .sort()
     for (const fileName of fileNames) {
       const filePath = join(projectPath, fileName)
-      let text
+      let info = null
       try {
-        text = await readText(filePath, 'utf8')
-      } catch (error) {
-        skipped.push({ file: filePath, reason: 'unreadable', error: messageOf(error) })
-        logger?.warn?.(`[dsh-unified-canvas] transcript unreadable: ${filePath}: ${messageOf(error)}`)
-        continue
-      }
-      let transcript
-      try {
-        transcript = parseClaudeTranscript(text, { providerSessionId: fileName.replace(/\.jsonl$/, '') })
-      } catch (error) {
-        skipped.push({ file: filePath, reason: 'unparsable', error: messageOf(error) })
-        logger?.warn?.(`[dsh-unified-canvas] transcript unparsable: ${filePath}: ${messageOf(error)}`)
-        continue
-      }
-      let updatedAt = transcript.updatedAt ?? null
-      try {
-        const info = await statFile(filePath)
-        if (typeof info?.mtimeMs === 'number') updatedAt = new Date(info.mtimeMs).toISOString()
+        info = await statFile(filePath)
       } catch {
-        /* the row timestamps remain the fallback */
+        /* the row timestamps remain the fallback, and nothing can be cached */
       }
-      parsed.push({ ...transcript, filePath, updatedAt })
+      const stamp = typeof info?.mtimeMs === 'number' ? info.mtimeMs : null
+      let record = null
+      if (cache && stamp !== null) {
+        const hit = cache.get(filePath)
+        if (hit && hit.mtimeMs === stamp && hit.size === info.size) record = hit.record
+      }
+      if (!record) {
+        let text
+        try {
+          text = await readText(filePath, 'utf8')
+        } catch (error) {
+          skipped.push({ file: filePath, reason: 'unreadable', error: messageOf(error) })
+          logger?.warn?.(`[dsh-unified-canvas] transcript unreadable: ${filePath}: ${messageOf(error)}`)
+          continue
+        }
+        let transcript
+        try {
+          transcript = parseClaudeTranscript(text, { providerSessionId: fileName.replace(/\.jsonl$/, '') })
+        } catch (error) {
+          skipped.push({ file: filePath, reason: 'unparsable', error: messageOf(error) })
+          logger?.warn?.(`[dsh-unified-canvas] transcript unparsable: ${filePath}: ${messageOf(error)}`)
+          continue
+        }
+        record = scanRecordOf(transcript)
+        if (cache && stamp !== null) cache.set(filePath, { mtimeMs: stamp, size: info.size, record })
+      }
+      seenFiles.add(filePath)
+      parsed.push(stamp !== null ? { ...record, updatedAt: new Date(stamp).toISOString() } : record)
+    }
+  }
+  if (cache) {
+    for (const filePath of cache.keys()) {
+      if (!seenFiles.has(filePath)) cache.delete(filePath)
     }
   }
 
@@ -318,8 +357,8 @@ export async function scanClaudeSessions({
       cwd: transcript.cwd ?? null,
       updatedAt: transcript.updatedAt ?? null,
       leaf: transcript.leaf ?? null,
-      turnCount: transcript.turns.filter((turn) => !isSyntheticUserLine(turn.question)).length,
-      skippedLines: transcript.skipped ?? 0,
+      turnCount: transcript.turnCount ?? 0,
+      skippedLines: transcript.skippedLines ?? 0,
       parentProviderSessionId: parents.get(transcript.providerSessionId) ?? null,
     }))
     .sort((a, b) => String(b.updatedAt ?? '').localeCompare(String(a.updatedAt ?? ''))
@@ -372,12 +411,15 @@ export function createClaudeSource({
   statFile = stat,
   logger = console,
 } = {}) {
+  // One source instance lives for the host's lifetime, so repeated scans
+  // (dialog reopen, retry) reuse the parse of every untouched transcript.
+  const scanCache = new Map()
   return {
     provider: 'claude',
     /** Listing is the same read-only parse as `read`, across the store
      *  (#41); a per-entry failure is reported, never thrown. */
     scan({ provider = 'claude' } = {}) {
-      return scanClaudeSessions({ provider, projectsDir, readFile: readText, readDir, statFile, logger })
+      return scanClaudeSessions({ provider, projectsDir, readFile: readText, readDir, statFile, cache: scanCache, logger })
     },
     async read({ provider, providerSessionId, cwd = null } = {}) {
       if (provider && provider !== 'claude') {

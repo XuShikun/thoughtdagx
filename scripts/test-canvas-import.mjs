@@ -26,6 +26,7 @@
 //
 // Run: node scripts/test-canvas-import.mjs
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { readFile as readFs } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -605,6 +606,54 @@ try {
         missing.sessions.length === 0 && missing.skipped.length === 0, JSON.stringify(missing));
       const badProvider = await scanClaudeSessions({ projectsDir: dir, provider: 'other' }).catch((e) => e);
       ok('another provider is refused instead of misread', badProvider?.code === 'bad-request', badProvider?.code);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  console.log('\nAn unchanged transcript is not re-read (#41 perf)');
+  {
+    const dir = mkdtempSync(join(tmpdir(), 'tdag-scan-cache-'));
+    try {
+      mkdirSync(join(dir, 'proj'), { recursive: true });
+      const file = join(dir, 'proj', 'p-1.jsonl');
+      writeFileSync(file, [
+        { type: 'user', uuid: 'root-1', parentUuid: null, sessionId: 'p-1', cwd: '/work', message: { content: 'Cached?' } },
+        { type: 'assistant', uuid: 'leaf-root', parentUuid: 'root-1', message: { content: [{ type: 'text', text: 'Yes.' }] } },
+      ].map((row) => JSON.stringify(row)).join('\n'));
+
+      const cache = new Map();
+      const reads = [];
+      const scanWith = (statFile) => scanClaudeSessions({
+        projectsDir: dir,
+        cache,
+        readFile: async (path, encoding) => {
+          reads.push(path);
+          return readFs(path, encoding);
+        },
+        statFile,
+      });
+
+      const first = await scanWith(async () => ({ mtimeMs: 1000, size: 100 }));
+      ok('the first scan reads the transcript', reads.length === 1 && first.sessions.length === 1,
+        JSON.stringify(reads));
+
+      await scanWith(async () => ({ mtimeMs: 1000, size: 100 }));
+      ok('an unchanged file is served from the scan cache', reads.length === 1,
+        JSON.stringify(reads));
+
+      const touched = await scanWith(async () => ({ mtimeMs: 2000, size: 100 }));
+      ok('a changed mtime reparses the file',
+        reads.length === 2 && touched.sessions[0]?.updatedAt === new Date(2000).toISOString(),
+        JSON.stringify({ reads, updatedAt: touched.sessions[0]?.updatedAt }));
+
+      await scanWith(async () => ({ mtimeMs: 2000, size: 101 }));
+      ok('a changed size reparses the file', reads.length === 3, JSON.stringify(reads));
+
+      rmSync(file);
+      const gone = await scanWith(async () => ({ mtimeMs: 2000, size: 101 }));
+      ok('a removed transcript leaves the cache', cache.size === 0 && gone.sessions.length === 0,
+        JSON.stringify({ cached: [...cache.keys()], sessions: gone.sessions.length }));
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
