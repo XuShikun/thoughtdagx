@@ -32,6 +32,9 @@ export interface ImportedSessionDraft {
 export interface BindSessionTarget {
   sessionId: string;
   title?: string | null;
+  /** The row's provider, when the host exposes it. Binding records it rather
+   *  than inventing one; a native session may legitimately have none. */
+  provider?: string | null;
 }
 
 export interface ImportExternalDialogProps {
@@ -164,7 +167,7 @@ export default function ImportExternalDialog({
       // Home/link only: the host neither creates a DSH session nor seeds a
       // transcript. A session already homed elsewhere answers with that
       // home, which the canvas then follows.
-      const result = await provider.bindToCanvas(bind.sessionId, canvasId);
+      const result = await provider.bindToCanvas(bind.sessionId, canvasId, bind.provider ?? null);
       setBound(result);
       setImported({ sessionId: bind.sessionId, generation: 0, reused: result.reused });
       setStep('done');

@@ -21,6 +21,15 @@ import type { StoreState } from '../../store/types';
 import { liveTailPlan } from './live-log';
 import { useUiStore } from '../ui-store';
 
+/** The sidebar's session-row action, forwarded from the plugin client half. */
+export interface DshSessionAction {
+  action: string | null;
+  sessionId: string | null;
+  canvasId: string | null;
+  provider: string | null;
+  via: string | null;
+}
+
 type Bridge = NonNullable<Window['desktopSessions']>;
 type Root = Awaited<ReturnType<Bridge['roots']>>[number];
 type Listed = Awaited<ReturnType<Bridge['list']>>[number];
@@ -317,6 +326,7 @@ export function installDshSessionsBridge(apiBase: string): void {
       action?: string;
       sessionId?: string;
       canvasId?: string;
+      provider?: string;
       via?: string;
     } | null;
     if (ev.origin !== window.location.origin || d?.source !== 'dsh-unified-canvas') return;
@@ -344,8 +354,9 @@ export function installDshSessionsBridge(apiBase: string): void {
           action: typeof d.action === 'string' ? d.action : null,
           sessionId: typeof d.sessionId === 'string' ? d.sessionId : null,
           canvasId: typeof d.canvasId === 'string' ? d.canvasId : null,
+          provider: typeof d.provider === 'string' ? d.provider : null,
           via: typeof d.via === 'string' ? d.via : null,
-        },
+        } satisfies DshSessionAction,
       }));
     }
     if (d.type === 'td:view') {

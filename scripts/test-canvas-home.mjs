@@ -312,9 +312,12 @@ try {
     });
     const canvas = await openCanvas(host, 'canvas-attach', []);
     const framesOf = () => canvas.frames().filter((frame) => frame.sessionId === 's1');
-    const bound = await canvas.bindSession('s1');
+    const bound = await canvas.bindSession('s1', { provider: 'claude' });
     ok('binding reuses the existing DSH session id',
       bound.sessionId === 's1' && host.calls.bind.length === 1, JSON.stringify(bound));
+    ok('binding forwards the row provider instead of inventing one',
+      host.calls.bind[0][2] === 'claude' && host.sessions.get('s1').provider === 'claude',
+      JSON.stringify(host.calls.bind[0]));
     ok('binding never creates a session and never sends a seed',
       host.calls.send.length === 0 && host.calls.fork.length === 0
       && host.sessions.get('s1').turns.length === 1,
@@ -463,14 +466,15 @@ function fakeHost(initial) {
     async redo() {
       return { status: 'complete', turnId: 'turn-1', childSessionId: 'child', cutIndex: 1, files: ['a.ts'], skipped: [] };
     },
-    // Sidebar attach (#43): home/link only — no provider transcript access.
-    async bindToCanvas(sessionId, canvasId) {
-      calls.bind.push([sessionId, canvasId]);
+    // Sidebar binding (#43): home/link only — no provider transcript access.
+    async bindToCanvas(sessionId, canvasId, provider = null) {
+      calls.bind.push([sessionId, canvasId, provider]);
       const session = sessions.get(sessionId);
       if (!session) throw new SessionError('not-found', `no session ${sessionId}`);
       const home = session.homeCanvasId ?? null;
       if (home !== null) return { sessionId, canvasId: home, homeCanvasId: home, reused: true };
       session.homeCanvasId = canvasId;
+      if (provider) session.provider = provider;
       return { sessionId, canvasId, homeCanvasId: canvasId, reused: false };
     },
     async migrateHome(sessionId, canvasId) {

@@ -2109,6 +2109,8 @@ export async function apply(ctx, config) {
     const stopArchiveRelease = observeArchivedRuntimes({
       ctx: wctx,
       workspaceRegistry: svc,
+      // Best effort: archiving is never blocked by a failed teardown; the
+      // host's idle sweep is the backstop.
       release: (sessionId) => {
         Promise.resolve(claudeTurns.releaseRuntime(sessionId)).catch((error) => {
           ctx.logger?.warn?.(`[dsh-unified-canvas] could not release archived session ${sessionId}:`, error)

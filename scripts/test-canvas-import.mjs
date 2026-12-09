@@ -429,7 +429,8 @@ try {
       sessionId: 's-native', canvasId: 'canvas-a', provider: 'claude',
     });
     ok('an unseen native session is recorded, never created', native.reused === false
-      && registry.get('s-native')?.link === 'linked' && calls.create === 0,
+      && registry.get('s-native')?.link === 'linked'
+      && registry.get('s-native')?.provider === 'claude' && calls.create === 0,
       JSON.stringify({ result: native, record: registry.get('s-native'), calls }));
     await bridge.invoke('bindToCanvas', { sessionId: 's-native-anon', canvasId: 'canvas-b' });
     ok('binding does not invent a provider for an unknown native session',
@@ -507,16 +508,34 @@ try {
       internals.canDragSessionRow({ blank: true }) === false
       && internals.canDragSessionRow({ archived: true }) === false);
 
+    const menuIds = (row) => internals.sessionMenuActions(row).map((action) => action.id).join(',');
     ok('a blank row has no menu, so search rows stay menu-free too',
-      internals.sessionMenuActions({ blank: true, archived: false, homeCanvasId: null, activeCanvasId: 'canvas-a' }).length === 0);
+      menuIds({ blank: true, archived: false, homeCanvasId: null, activeCanvasId: 'canvas-a' }) === '');
     ok('an archived row offers bind',
-      internals.sessionMenuActions({ archived: true, homeCanvasId: 'canvas-a', activeCanvasId: 'canvas-a' }).join(',') === 'bind');
+      menuIds({ archived: true, homeCanvasId: 'canvas-a', activeCanvasId: 'canvas-a' }) === 'bind');
     ok('a session with no home offers bind',
-      internals.sessionMenuActions({ archived: false, homeCanvasId: null, activeCanvasId: 'canvas-a' }).join(',') === 'bind');
+      menuIds({ archived: false, homeCanvasId: null, activeCanvasId: 'canvas-a' }) === 'bind');
     ok('a session homed here offers locate',
-      internals.sessionMenuActions({ archived: false, homeCanvasId: 'canvas-a', activeCanvasId: 'canvas-a' }).join(',') === 'locate');
+      menuIds({ archived: false, homeCanvasId: 'canvas-a', activeCanvasId: 'canvas-a' }) === 'locate');
     ok('a session homed elsewhere offers open-home',
-      internals.sessionMenuActions({ archived: false, homeCanvasId: 'canvas-home', activeCanvasId: 'canvas-a' }).join(',') === 'open-home');
+      menuIds({ archived: false, homeCanvasId: 'canvas-home', activeCanvasId: 'canvas-a' }) === 'open-home');
+    ok('a row that cannot be dragged keeps the menu for touch',
+      internals.canDragSessionRow({ archived: true }) === false
+      && menuIds({ archived: true, homeCanvasId: null, activeCanvasId: 'canvas-a' }) === 'bind');
+    ok('a menu entry names its own label key',
+      internals.sessionMenuActions({ archived: true, homeCanvasId: null, activeCanvasId: null })[0]?.label === 'importSession');
+
+    ok('a session row drag accepts the host payload',
+      internals.sessionIdFromDrag({
+        types: ['application/x-dsh-session'], payload: 's1', rowKey: '',
+      }) === 's1');
+    ok('a session row drag falls back to the row key',
+      internals.sessionIdFromDrag({
+        types: ['application/x-dsh-session'], payload: '', rowKey: 'session:s2',
+      }) === 's2');
+    ok('a search-result drag is ignored even when it bubbles to the document',
+      internals.sessionIdFromDrag({ types: ['text/plain'], payload: 's1', rowKey: 'search:s1' }) === null
+      && internals.sessionIdFromDrag({ types: [], payload: '', rowKey: 'search:s1' }) === null);
 
     const fallback = internals.createDragFallback(10);
     let shown = 0;

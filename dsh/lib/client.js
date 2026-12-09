@@ -37,17 +37,31 @@ window.__ModuleLoader__.load({
     // The pure half of #43 (menu decisions, drag eligibility, the iframe drag
     // fallback clock) ships on the module itself: the browser half below is
     // DOM-bound, so S1/S2 drive these without a window.
+    const SESSION_DRAG_TYPE = 'application/x-dsh-session'
     module.exports.__internals = {
-      SESSION_DRAG_TYPE: 'application/x-dsh-session',
+      SESSION_DRAG_TYPE,
       canDragSessionRow: row => row?.blank !== true && row?.archived !== true,
+      // The host payload is the only accepted drag source. Search-result rows
+      // carry neither the type nor a session row key, so they never become a
+      // drop, even if a drag event bubbles from inside the results list.
+      sessionIdFromDrag: ({ types, payload, rowKey } = {}) => {
+        if (!Array.isArray(types) || !types.includes(SESSION_DRAG_TYPE)) return null
+        if (typeof payload === 'string' && payload !== '') return payload
+        return typeof rowKey === 'string' && rowKey.startsWith('session:') && rowKey.length > 'session:'.length
+          ? rowKey.slice('session:'.length)
+          : null
+      },
       sessionMenuActions: ({ blank, archived, homeCanvasId, activeCanvasId }) => {
         // A blank session has no conversation to bind, and search-result rows
-        // never ask (the host gives them no menu target).
+        // never ask (the host gives them no menu target). The menu is the touch
+        // fallback, so eligibility depends on the row state, never on dragging.
         if (blank === true) return []
-        if (archived) return ['bind']
-        if (homeCanvasId === null || homeCanvasId === undefined) return ['bind']
-        if (activeCanvasId !== null && activeCanvasId !== undefined && homeCanvasId === activeCanvasId) return ['locate']
-        return ['open-home']
+        if (archived) return [{ id: 'bind', label: 'importSession' }]
+        if (homeCanvasId === null || homeCanvasId === undefined) return [{ id: 'bind', label: 'importSession' }]
+        if (activeCanvasId !== null && activeCanvasId !== undefined && homeCanvasId === activeCanvasId) {
+          return [{ id: 'locate', label: 'locate' }]
+        }
+        return [{ id: 'open-home', label: 'openHome' }]
       },
       createDragFallback: (delayMs = 250) => {
         let timer = null
@@ -139,7 +153,9 @@ window.__ModuleLoader__.load({
       // ── sidebar facts and the drag contract (#43) ──
       // The pure helpers live on the module (`__internals`) so S2 can hold the
       // state machine; the DOM work below is the only browser-bound part.
-      const { SESSION_DRAG_TYPE, canDragSessionRow, sessionMenuActions, createDragFallback } = module.exports.__internals
+      const {
+        SESSION_DRAG_TYPE, canDragSessionRow, sessionIdFromDrag, sessionMenuActions, createDragFallback,
+      } = module.exports.__internals
       let workspaces = ctx.workspaces ?? null
       if (!workspaces && typeof ctx.inject === 'function') {
         try {
@@ -152,14 +168,15 @@ window.__ModuleLoader__.load({
         } catch { /* an older host keeps the menu without the archived fact */ }
       }
       let activeCanvas = null
-      const archivedSessionIds = () => {
-        try {
-          return new Set((workspaces?.list?.getSnapshot?.()?.archivedSessionIds ?? []).map(String))
-        } catch { return new Set() }
+      const workspaceSnapshot = () => {
+        try { return workspaces?.list?.getSnapshot?.() ?? null } catch { return null }
       }
-      const sessionRowOf = sessionId => {
-        try { return ctx.sessions.list.getSnapshot().byId[sessionId] ?? null } catch { return null }
+      const archivedSessionIds = () => new Set((workspaceSnapshot()?.archivedSessionIds ?? []).map(String))
+      const sessionsSnapshot = () => {
+        try { return ctx.sessions?.list?.getSnapshot?.() ?? null } catch { return null }
       }
+      const sessionRowOf = sessionId => sessionsSnapshot()?.byId?.[sessionId] ?? null
+      const providerOf = row => (typeof row?.provider === 'string' && row.provider !== '' ? row.provider : null)
       const canvasApi = (method, path, body) => fetch(mountPrefix + '/api/canvas' + path, {
         method,
         credentials: 'same-origin',
@@ -409,6 +426,7 @@ window.__ModuleLoader__.load({
             resolve: async ({ sessionId }) => {
               if (typeof sessionId !== 'string' || sessionId === '') return []
               const row = sessionRowOf(sessionId)
+              const provider = providerOf(row)
               const archived = archivedSessionIds().has(sessionId)
               const homeCanvasId = archived ? null : await sessionHome(sessionId)
               const actions = sessionMenuActions({
@@ -417,11 +435,12 @@ window.__ModuleLoader__.load({
                 homeCanvasId,
                 activeCanvasId: activeCanvas,
               })
-              return actions.map(action => action === 'locate'
-                ? { id: 'locate', label: t('locate'), run: () => requestAction({ action: 'locate', sessionId }) }
-                : action === 'open-home'
-                  ? { id: 'open-home', label: t('openHome'), run: () => requestAction({ action: 'open-home', sessionId, canvasId: homeCanvasId }) }
-                  : { id: 'bind', label: t('importSession'), run: () => requestAction({ action: 'bind', sessionId, via: 'menu' }) })
+              const bodyFor = {
+                locate: () => ({ action: 'locate', sessionId }),
+                'open-home': () => ({ action: 'open-home', sessionId, canvasId: homeCanvasId }),
+                bind: () => ({ action: 'bind', sessionId, provider, via: 'menu' }),
+              }
+              return actions.map(({ id, label }) => ({ id, label: t(label), run: () => requestAction(bodyFor[id]()) }))
             },
           }), 'dsh-unified-canvas: session menu')
         } catch (error) {
@@ -443,6 +462,7 @@ window.__ModuleLoader__.load({
       const canvasOpen = () => pageEl !== null || !overlay.hidden
       const dragFallback = createDragFallback(250)
       let dragSessionId = null
+      let dragProvider = null
       const hideDropzone = () => { dropzone.hidden = true; dropzone.textContent = '' }
       const showDropzone = () => { dropzone.textContent = t('dropHint'); dropzone.hidden = false }
       const carriesSession = event => Array.from(event.dataTransfer?.types ?? []).includes(SESSION_DRAG_TYPE)
@@ -451,27 +471,34 @@ window.__ModuleLoader__.load({
         // the row's own payload is the authoritative id (setData is readable
         // in dragstart); the row key is the fallback for a host that omits it
         const key = event.target?.closest?.('[data-row-key]')?.getAttribute?.('data-row-key') ?? ''
-        const id = event.dataTransfer.getData(SESSION_DRAG_TYPE)
-          || (key.startsWith('session:') ? key.slice('session:'.length) : null)
+        const id = sessionIdFromDrag({
+          types: Array.from(event.dataTransfer?.types ?? []),
+          payload: event.dataTransfer.getData(SESSION_DRAG_TYPE),
+          rowKey: key,
+        })
         const row = id ? sessionRowOf(id) : null
         // Only workspace-tree rows that are neither blank nor archived may
         // start a drag; search-result rows never carry this payload.
         dragSessionId = id && canDragSessionRow({ blank: row?.blank === true, archived: archivedSessionIds().has(id) })
           ? id
           : null
+        dragProvider = dragSessionId ? providerOf(row) : null
         if (dragSessionId !== null && canvasOpen()) dragFallback.begin(showDropzone)
       })
       document.addEventListener('dragend', () => {
         dragSessionId = null
+        dragProvider = null
         dragFallback.end(hideDropzone)
       })
       dropzone.addEventListener('dragover', event => { if (carriesSession(event)) event.preventDefault() })
       dropzone.addEventListener('drop', event => {
         event.preventDefault()
         const sessionId = dragSessionId ?? event.dataTransfer?.getData(SESSION_DRAG_TYPE) ?? ''
+        const provider = dragProvider
         dragSessionId = null
+        dragProvider = null
         dragFallback.end(hideDropzone)
-        if (sessionId !== '') requestAction({ action: 'bind', sessionId, via: 'drop' })
+        if (sessionId !== '') requestAction({ action: 'bind', sessionId, provider, via: 'drop' })
       })
 
       window.addEventListener('message', event => {

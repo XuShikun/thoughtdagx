@@ -69,6 +69,7 @@ import ConfirmDialog from './components/ui/ConfirmDialog';
 import Toaster from './components/ui/Toaster';
 import NewSessionDialog, { type EditableBlankSession } from './components/NewSessionDialog';
 import ImportExternalDialog, { type BindSessionTarget, type ImportExternalTarget } from './components/ImportExternalDialog';
+import type { DshSessionAction } from './lib/atlas/dsh-bridge';
 import BranchDialog, { type BranchTarget } from './components/BranchDialog';
 import RedoDialog, { type RedoTarget } from './components/RedoDialog';
 import RestoreFilesDialog, { type RestoreTarget } from './components/RestoreFilesDialog';
@@ -611,7 +612,7 @@ function Canvas() {
 
   // Idempotent bind + place + follow; the frame may be missing from a local
   // document even though this canvas is already its home.
-  const bindAndFollow = useCallback((sessionId: string, options: { position?: CanvasPosition } = {}) => {
+  const bindAndFollow = useCallback((sessionId: string, options: { position?: CanvasPosition; provider?: string | null } = {}) => {
     const canvas = sessionCanvasRef.current;
     if (!canvas) return;
     void canvas.bindSession(sessionId, options)
@@ -639,16 +640,11 @@ function Canvas() {
   // half's boot handshake; a drop binds directly.
   useEffect(() => {
     const onSession = (event: Event) => {
-      const detail = (event as CustomEvent<{
-        action?: string | null;
-        sessionId?: string | null;
-        canvasId?: string | null;
-        via?: string | null;
-      }>).detail;
+      const detail = (event as CustomEvent<Partial<DshSessionAction>>).detail;
       const sessionId = detail?.sessionId;
       if (!sessionId) return;
       if (detail.action === 'locate') {
-        if (sessionCanvasRef.current) bindAndFollow(sessionId);
+        if (sessionCanvasRef.current) bindAndFollow(sessionId, { provider: detail.provider });
         else locateFrame(sessionId);
         return;
       }
@@ -657,8 +653,8 @@ function Canvas() {
         return;
       }
       if (detail.action === 'bind') {
-        if (detail.via === 'menu') setBindTarget({ sessionId });
-        else bindAndFollow(sessionId);
+        if (detail.via === 'menu') setBindTarget({ sessionId, provider: detail.provider ?? null });
+        else bindAndFollow(sessionId, { provider: detail.provider });
       }
     };
     window.addEventListener('td:dsh-session', onSession);

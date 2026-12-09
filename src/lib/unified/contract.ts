@@ -649,7 +649,7 @@ export interface SessionProvider {
   releaseCanvas?(canvasId: string): Promise<ReleaseCanvasResult>;
   /** Sidebar binding (#43): bind an existing DSH session to `canvasId` without
    *  creating or seeding anything; a repeat opens the existing home. */
-  bindToCanvas?(sessionId: string, canvasId: string): Promise<BindToCanvasResult>;
+  bindToCanvas?(sessionId: string, canvasId: string, provider?: string | null): Promise<BindToCanvasResult>;
 }
 
 /** The host-side contract per provider: the provider surface plus the

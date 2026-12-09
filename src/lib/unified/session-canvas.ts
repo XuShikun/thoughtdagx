@@ -1338,13 +1338,13 @@ export class SessionCanvas {
    *  a repeat on this canvas is an idempotent refresh. */
   async bindSession(
     sessionId: string,
-    input: { position?: CanvasPosition } = {},
+    input: { position?: CanvasPosition; provider?: string | null } = {},
   ): Promise<BindToCanvasResult> {
     if (!this.provider || typeof this.provider.bindToCanvas !== 'function') {
       throw new SessionError('unsupported', 'this host cannot bind sessions from the sidebar');
     }
     await this.ensureLoaded();
-    const bound = await this.provider.bindToCanvas(sessionId, this.canvasId);
+    const bound = await this.provider.bindToCanvas(sessionId, this.canvasId, input.provider ?? null);
     if (bound.homeCanvasId !== null && bound.homeCanvasId !== this.canvasId) return bound;
     if (!this.doc.frames.some((frame) => frame.sessionId === sessionId)) {
       this.doc = addFrame(this.doc, {
