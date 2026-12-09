@@ -23,6 +23,7 @@ import type {
   RuntimeState,
   SessionCapabilities,
   SessionSnapshot,
+  SubagentRun,
   ToolRecord,
   TurnAnchor,
   TurnSnapshot,
@@ -52,6 +53,9 @@ export interface TurnProjection {
   usage?: TurnTokenUsage;
   compaction?: CompactionRecord;
   approval?: ApprovalRequest;
+  /** Subagent runs dispatched by this turn (#47). A retry is a new turn, so
+   *  the old run stays on the old card. */
+  subagentRuns?: SubagentRun[];
   /** The host's two anchors and checkpoint owner (#37). Absent means the
    *  frame cannot judge this turn redoable; redo never guesses. */
   anchor?: TurnAnchor;
@@ -91,6 +95,10 @@ export interface FrameProjection {
    *  `approval` status and drives the reminders; resolved ones stay as the
    *  audit record on their turn. */
   approvals: ApprovalRequest[];
+  /** Every subagent run the host retains for this session (#47). The run is
+   *  also attached to its dispatch turn; this list keeps a run whose turn is
+   *  no longer in the projection from disappearing. */
+  subagentRuns?: SubagentRun[];
   turns: TurnProjection[];
   /** Every compaction the host has reported, in durable order. A turn's own
    *  compaction is mirrored on the turn; between-turn records live here only. */
@@ -208,14 +216,30 @@ export class SessionProjection {
     for (const request of approvals) {
       if (request.turnId) approvalByTurn.set(request.turnId, request);
     }
+    // Subagent runs are a host ledger keyed by the dispatch turn. The snapshot
+    // list is authoritative; the turn-level list is the fallback for a host
+    // that mirrors only the turn.
+    const turnRuns = snapshot.turns.flatMap((turn) => turn.subagentRuns ?? []);
+    const subagentRuns = snapshot.subagentRuns
+      ?? (turnRuns.length > 0 ? turnRuns : frame.subagentRuns ?? []);
+    const runsByTurn = new Map<string, SubagentRun[]>();
+    for (const run of subagentRuns) {
+      if (!run.dispatchTurnId) continue;
+      const list = runsByTurn.get(run.dispatchTurnId) ?? [];
+      list.push(run);
+      runsByTurn.set(run.dispatchTurnId, list);
+    }
     for (const turn of snapshot.turns) {
       seen.add(turn.turnId);
       const projected = projectSnapshotTurn(turn, previous.get(turn.turnId));
       const approval = approvalByTurn.get(turn.turnId) ?? turn.approval;
       if (approval) projected.approval = approval;
+      const runs = runsByTurn.get(turn.turnId) ?? turn.subagentRuns;
+      if (runs) projected.subagentRuns = runs;
       turns.push(projected);
     }
     frame.approvals = approvals;
+    frame.subagentRuns = subagentRuns;
     // Reconcile: a turn the host no longer reports is a placeholder, not a
     // deletion. Its last question/answer stays readable. A pending turn is
     // canvas optimism, not a host fact, so it is not demoted.
@@ -472,6 +496,7 @@ function projectSnapshotTurn(turn: TurnSnapshot, previous?: TurnProjection): Tur
     usage: turn.usage,
     compaction: turn.compaction,
     approval: turn.approval ?? previous?.approval,
+    subagentRuns: turn.subagentRuns ?? previous?.subagentRuns,
     anchor: turn.anchor,
     // A snapshot is durable content: it replaces the transient stream.
     transientText: undefined,

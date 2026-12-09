@@ -68,6 +68,11 @@ export function createProjectionDriver({
   // the live stream as a payload-free refresh.
   approvalsOf = () => [],
   subscribeApproval = null,
+  // Subagent runs (#47): the registry's run ledger. The snapshot carries the
+  // session list plus each dispatch turn's own runs; a change is signalled by
+  // the same payload-free refresh as an approval.
+  subagentRunsOf = () => [],
+  subscribeSubagent = null,
 } = {}) {
   if (!host) throw new TypeError('createProjectionDriver needs a host adapter')
 
@@ -171,6 +176,24 @@ export function createProjectionDriver({
         projected.status = 'approval'
       }
     }
+    // A subagent run is anchored to the dispatch turn, but the run ledger is a
+    // registry fact: a reloaded canvas still needs it even when the turn is a
+    // pending node or already fell out of the durable log.
+    const runs = subagentRunsOf(sessionId)
+    if (Array.isArray(runs) && runs.length > 0) {
+      const byTurn = new Map()
+      for (const run of runs) {
+        if (!run?.dispatchTurnId) continue
+        const list = byTurn.get(run.dispatchTurnId) ?? []
+        list.push(run)
+        byTurn.set(run.dispatchTurnId, list)
+      }
+      projected.turns = projected.turns.map((turn) => {
+        const attached = byTurn.get(turn.turnId)
+        return attached ? { ...turn, subagentRuns: attached } : turn
+      })
+      projected.subagentRuns = runs
+    }
     return withImportFacts(withHome(projected, sessionId), sessionId, state)
   }
 
@@ -185,12 +208,17 @@ export function createProjectionDriver({
     // normalizer state still sees durable events in order.
     const listensHome = typeof subscribeHome === 'function'
     const listensApproval = typeof subscribeApproval === 'function'
-    const queue = (typeof host.subscribeEvents === 'function' || listensHome || listensApproval)
+    const listensSubagent = typeof subscribeSubagent === 'function'
+    const queue = (typeof host.subscribeEvents === 'function'
+      || listensHome
+      || listensApproval
+      || listensSubagent)
       ? createEventQueue()
       : null
     let unsubscribe = null
     let unsubscribeHome = null
     let unsubscribeApproval = null
+    let unsubscribeSubagent = null
     if (queue && typeof host.subscribeEvents === 'function') {
       unsubscribe = host.subscribeEvents(sessionId, (event) => queue.push({ row: event }))
     }
@@ -199,6 +227,9 @@ export function createProjectionDriver({
     }
     if (queue && listensApproval) {
       unsubscribeApproval = subscribeApproval(sessionId, () => queue.push({ approval: true }))
+    }
+    if (queue && listensSubagent) {
+      unsubscribeSubagent = subscribeSubagent(sessionId, () => queue.push({ subagent: true }))
     }
     try {
       let raw = null
@@ -231,6 +262,10 @@ export function createProjectionDriver({
           yield { type: 'refresh', reason: 'approval' }
           continue
         }
+        if (next.value?.subagent === true) {
+          yield { type: 'refresh', reason: 'subagent' }
+          continue
+        }
         for (const projected of normalizer.normalize(next.value.row)) {
           const revision = projected.revision
           if (typeof revision === 'number' && revision <= lastRevision) continue
@@ -245,6 +280,8 @@ export function createProjectionDriver({
       else if (typeof unsubscribeHome?.dispose === 'function') unsubscribeHome.dispose()
       if (typeof unsubscribeApproval === 'function') unsubscribeApproval()
       else if (typeof unsubscribeApproval?.dispose === 'function') unsubscribeApproval.dispose()
+      if (typeof unsubscribeSubagent === 'function') unsubscribeSubagent()
+      else if (typeof unsubscribeSubagent?.dispose === 'function') unsubscribeSubagent.dispose()
       queue?.close()
     }
   }

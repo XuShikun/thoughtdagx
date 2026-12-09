@@ -62,6 +62,7 @@ export const SESSION_ACTIONS = [
   'events',
   'send',
   'cancelTurn',
+  'cancelSubagent',
   'fork',
   'previewRewind',
   'applyRewind',
@@ -312,6 +313,54 @@ export interface ApprovalRequest {
   decision?: ApprovalDecision;
 }
 
+/** A subagent run's closed status vocabulary (ADR 0008, #47). `running` and
+ *  `approval` are active; every other status is terminal. The host reconciles
+ *  an unfinished run to `interrupted` on restart, so a badge never sticks. */
+export type SubagentRunStatus =
+  | 'running'
+  | 'approval'
+  | 'completed'
+  | 'empty'
+  | 'failed'
+  | 'permission'
+  | 'cancelled'
+  | 'timeout'
+  | 'interrupted';
+
+/** How the run executed. `native` is the session model's Agent tool: it
+ *  shares the parent session's runtime. `fallback` is the host fork, which
+ *  takes a runtime slot of its own (ADR 0011). */
+export type SubagentRunMode = 'native' | 'fallback';
+
+/** The host's durable record of one subagent dispatch. The ticket's field
+ *  list is authoritative: id, parent session, source branch, provider agent
+ *  id, tool-use id, status, timestamps, result, usage, sidechain path, error,
+ *  and the optional dispatch turn that anchors the card. */
+export interface SubagentRun {
+  runId: string;
+  parentSessionId: string;
+  sourceBranchNodeId: string;
+  providerAgentId: string | null;
+  toolUseId: string | null;
+  dispatchTurnId: string | null;
+  status: SubagentRunStatus;
+  /** Epoch milliseconds. */
+  startedAt: number | null;
+  endedAt: number | null;
+  result: string | null;
+  usage: Record<string, unknown> | null;
+  /** The provider transcript sidechain under the parent session. */
+  sidechainPath: string | null;
+  error: string | null;
+  mode: SubagentRunMode | null;
+}
+
+export function isActiveSubagentStatus(
+  status: SubagentRunStatus | null | undefined,
+): boolean {
+  return status === 'running' || status === 'approval';
+}
+
 /** The client event vocabulary. `revision` is monotonic per session; a
  *  subscriber passes the last value it applied as `since`. */
 export type ClientEvent =
@@ -336,7 +385,9 @@ export type ClientEvent =
   | { type: 'home' }
   // An approval observation changed (#46). Payload-free like `home`: the
   // canvas re-reads the snapshot, which carries the read-only record.
-  | { type: 'refresh'; reason?: 'approval' }
+  // A subagent run changed (#47) follows the same rule: the payload-free
+  // refresh makes the canvas re-read the run ledger.
+  | { type: 'refresh'; reason?: 'approval' | 'subagent' }
   | { type: 'end'; turnId: string; outcome: 'completed' | 'failed' | 'cancelled' | 'interrupted'; revision?: number };
 
 export interface TurnAnchor {
@@ -361,6 +412,9 @@ export interface TurnSnapshot {
   compaction?: CompactionRecord;
   /** The read-only approval record the host observed for this turn (#46). */
   approval?: ApprovalRequest;
+  /** The subagent runs dispatched by this turn (#47). A run appears on the
+   *  dispatch turn's Agent card; a retry is a new turn with its own run. */
+  subagentRuns?: SubagentRun[];
   anchor?: TurnAnchor;
   revision?: number;
 }
@@ -413,6 +467,10 @@ export interface SessionSnapshot {
    *  They are host observations, not turn content: a canvas renders them
    *  read-only and never answers them. */
   approvals?: ApprovalRequest[];
+  /** Every subagent run the host retains for this session, oldest first
+   *  (#47). The dispatch turn also carries its own runs; this list keeps a
+   *  run visible even when the client lost the dispatch turn's binding. */
+  subagentRuns?: SubagentRun[];
   /** The one canvas this session belongs to. Only that canvas may stage,
    *  inject, send, fork or switch its configuration; every other canvas is a
    *  read-only link. `null` means no home: a canvas may take it only through
@@ -536,10 +594,17 @@ export interface BlankReconfigureResult {
 }
 
 export interface SubagentDispatchInput {
-  /** The canvas branch the subagent runs against. */
+  /** The canvas branch the subagent runs against. The turn carries only this
+   *  reference; the payload is loaded by the subagent's read-only canvas
+   *  tool, never serialized into the turn (ADR 0008). */
   sourceBranchNodeId: string;
   /** Opaque payload reference; the subagent loads it through canvas tools. */
   payloadRef?: unknown;
+  /** The turn the person sent. It anchors the Agent card and makes a retry a
+   *  visibly new dispatch. */
+  dispatchTurnId?: string;
+  /** The pre-filled dispatch instruction. It restates the four mandatory
+   *  semantics even when the person edits the wording. */
   instruction?: string;
 }
 
@@ -696,6 +761,9 @@ export interface SessionProvider {
   reconfigureBlankSession(sessionId: string, input: BlankReconfigureInput): Promise<BlankReconfigureResult>;
   discardBlankSession(sessionId: string): Promise<void>;
   dispatchSubagent(sessionId: string, input: SubagentDispatchInput): Promise<{ runId: string }>;
+  /** Stop a running subagent. The dispatch turn itself is cancelled through
+   *  `cancelTurn`; this only settles the run record. */
+  cancelSubagent(sessionId: string, runId: string): Promise<void>;
   importSession(input: ImportSessionInput): Promise<{ sessionId: string; generation: number; reused?: boolean }>;
   releaseRuntime(sessionId: string): Promise<void>;
 

@@ -102,9 +102,12 @@ const redoRecord = z.object({
   at: z.number().finite().optional(),
 })
 
-/** ADR 0008's run record: `running`/`approval` are active, the rest terminal. */
+/** ADR 0008's run record: `running`/`approval` are active, the rest terminal.
+ *  `parentSessionId` repeats the ledger's session key so a record exported on
+ *  its own still names its owner (#47). Timestamps are epoch milliseconds. */
 const subagentRecord = z.object({
   runId: z.string(),
+  parentSessionId: nullableString,
   sourceBranchNodeId: z.string(),
   providerAgentId: nullableString,
   toolUseId: nullableString,
@@ -120,10 +123,15 @@ const subagentRecord = z.object({
     'timeout',
     'interrupted',
   ]).default('running'),
+  startedAt: z.number().finite().nullable().default(null),
+  endedAt: z.number().finite().nullable().default(null),
   result: nullableString,
   usage: z.record(z.string(), z.unknown()).nullable().default(null),
   sidechainPath: nullableString,
   error: nullableString,
+  /** How the run executed: the provider's native Agent tool, or the host
+   *  fork fallback that takes its own runtime slot. */
+  mode: z.enum(['native', 'fallback']).nullable().default(null),
   at: z.number().finite().optional(),
 })
 
@@ -387,6 +395,30 @@ export async function createStorageRegistry({ storageDomain, logger = console } 
     })
   }
 
+  /** A subagent run is one record per run id. A dispatch appends it; every
+   *  status/result update rewrites the same entry, so a run's history is the
+   *  final record, not a pile of intermediate ones (#47). */
+  async function recordSubagentRun(sessionId, entry) {
+    assertWritable()
+    return mutateMetadata(async () => {
+      const record = current(sessionId)
+      if (!record) throw new SessionError('not-found', `no such session: ${sessionId}`, { sessionId })
+      const runs = record.subagentRuns.filter((existing) => existing.runId !== entry?.runId)
+      const next = sessionRecord.parse({
+        ...record,
+        subagentRuns: [...runs, { ...entry, parentSessionId: entry?.parentSessionId ?? sessionId }],
+      })
+      await sessions.put(sessionId, next)
+      return next
+    })
+  }
+
+  /** Every session record, for the restart reconciliation (#47). */
+  function records() {
+    if (!sessions) return []
+    return [...sessions.entries()].map(([sessionId, record]) => ({ sessionId, record }))
+  }
+
   /** A redo record is one account per source turn: a retry updates the
    *  existing entry (a second retry is the same operation, not a new one). */
   async function recordRedo(sessionId, entry) {
@@ -475,7 +507,8 @@ export async function createStorageRegistry({ storageDomain, logger = console } 
     recordBranch: (sessionId, entry) => appendLedger(sessionId, 'branches', entry),
     recordRewind: (sessionId, entry) => appendLedger(sessionId, 'rewinds', entry),
     recordRedo,
-    recordSubagentRun: (sessionId, entry) => appendLedger(sessionId, 'subagentRuns', entry),
+    recordSubagentRun,
+    records,
     reconcile,
     forget,
     async close() {

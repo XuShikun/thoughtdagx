@@ -30,6 +30,7 @@ export const SESSION_ACTIONS = Object.freeze([
   'events',
   'send',
   'cancelTurn',
+  'cancelSubagent',
   'fork',
   'previewRewind',
   'applyRewind',
@@ -188,6 +189,7 @@ export const ACTION_CAPABILITY = Object.freeze({
   reconfigureBlankSession: 'blankReconfigure',
   discardBlankSession: 'blankDiscard',
   dispatchSubagent: 'nativeSubagent',
+  cancelSubagent: 'nativeSubagent',
   setModel: 'modelSwitch',
   setPermissionMode: 'permissionSwitch',
   acquireLease: 'leaseAdopt',
@@ -225,6 +227,7 @@ export const ACTION_CAPABILITY = Object.freeze({
  * @property {(sessionId: string, input: object) => Promise<{ sessionId: string, warning?: string }>} reconfigureBlankSession
  * @property {(sessionId: string) => Promise<void>} discardBlankSession
  * @property {(sessionId: string, input: object) => Promise<{ runId: string }>} dispatchSubagent
+ * @property {(sessionId: string, runId: string) => Promise<void>} cancelSubagent
  * @property {(input: object) => Promise<{ sessionId: string, generation: number, providerSessionId: string, reused: boolean }>} importSession
  * @property {(sessionId: string) => Promise<void>} releaseRuntime
  * @property {(sessionId: string, model: string) => Promise<void>} [setModel]

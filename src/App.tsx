@@ -117,6 +117,7 @@ import {
   type SessionTurnData,
 } from './lib/unified/session-canvas';
 import { asSessionError, type BindToCanvasResult } from './lib/unified/contract';
+import { buildDispatchInstruction } from './lib/unified/subagent';
 import type { CanvasNodeKind, EdgeRejectionReason } from './lib/unified/canvas-edges';
 import type { CanvasSourceFacts } from './lib/unified/payload';
 import { cleanupLegacyCanvasStorage, legacyCanvasStorageKeys, type CanvasPosition } from './lib/unified/canvas-document';
@@ -1157,12 +1158,33 @@ function Canvas() {
     toast('error', t(`edge.reject.${reason}` as MessageKey));
   }, [t]);
   // One place resolves a cross-context drag: the grammar decides the stroke
-  // and the reason a connection cannot exist (#33).
+  // and the reason a connection cannot exist (#33). The one rejection with an
+  // exit is the semantic cycle: the node already derives from this session, so
+  // the explicit alternative is a subagent dispatch (#47, ADR 0008).
   const drawSessionEdge = useCallback((source: string, target: string): void => {
     if (!sessionCanvas) return;
     const result = sessionCanvas.connectNodes(source, target, { alt: altHeld.current });
-    if (!result.ok) rejectEdge(result.reason);
-  }, [sessionCanvas, rejectEdge]);
+    if (result.ok) return;
+    if (result.reason === 'semantic-cycle') {
+      toast('error', t('edge.reject.semantic-cycle'), 0, {
+        label: t('edge.reject.semantic-cycle.action'),
+        run: () => {
+          const instruction = buildDispatchInstruction({
+            sourceBranchNodeId: source,
+            lang: useI18n.getState().lang,
+          });
+          const started = sessionCanvas.beginSubagentDispatch(source, target, { instruction });
+          if (!started.ok) {
+            toast('error', t(`edge.reject.${started.reason}` as MessageKey));
+            return;
+          }
+          toast('info', t('session.subagent.prefilled'));
+        },
+      });
+      return;
+    }
+    rejectEdge(result.reason);
+  }, [sessionCanvas, rejectEdge, t]);
 
   const onConnect: OnConnect = useCallback(
     (connection) => {

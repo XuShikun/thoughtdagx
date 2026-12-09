@@ -436,7 +436,7 @@ try {
       && result(r)?.models?.map((model) => model.id).join(',') === 'sonnet,opus,haiku',
     `${r.status} ${JSON.stringify(r.body)}`,
   );
-  const all = ['create', 'read', 'events', 'send', 'cancelTurn', 'fork', 'previewRewind', 'applyRewind',
+  const all = ['create', 'read', 'events', 'send', 'cancelTurn', 'cancelSubagent', 'fork', 'previewRewind', 'applyRewind',
     'previewRedo', 'redo',
     'reconfigureBlankSession', 'discardBlankSession', 'dispatchSubagent', 'importSession', 'releaseRuntime',
     'setModel', 'setPermissionMode', 'acquireLease', 'discoverSources', 'subscribe', 'scanExternalSessions',

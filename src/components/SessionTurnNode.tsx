@@ -5,6 +5,7 @@ import type { OpenSessionDisabledReason, RedoDisabledReason, RestoreDisabledReas
 import { useZoomTier } from '../lib/use-map-mode';
 import { useT, fmt } from '../i18n';
 import type { MessageKey } from '../i18n';
+import AgentCard from './ui/AgentCard';
 
 // One DSH turn is one card: the question, the answer (or its live text), and
 // the tool activity. Usage and compaction are session facts, not card content
@@ -379,6 +380,20 @@ export default function SessionTurnNode({ data, selected }: NodeProps<ThoughtNod
               ? (value.transientThinking ? t('session.turn.thinking') : t('session.turn.waiting'))
               : ''}
       </div>
+
+      {value.subagentRuns && value.subagentRuns.length > 0 && (
+        <div className="shrink-0 px-3 pb-2">
+          <AgentCard
+            runs={value.subagentRuns}
+            onCancel={(runId) => value.onCancelSubagent?.(value.sessionId, runId)}
+          />
+        </div>
+      )}
+      {value.subagentError && !value.subagentRuns?.length && (
+        <div className="shrink-0 px-3 pb-2 text-2xs text-red-600 whitespace-pre-wrap [overflow-wrap:anywhere]" data-subagent-dispatch-error>
+          {fmt(t('session.subagent.dispatchError'), { error: value.subagentError })}
+        </div>
+      )}
 
       {tools.length > 0 && (
         <div className="shrink-0 px-3 pb-2 flex flex-wrap gap-1">

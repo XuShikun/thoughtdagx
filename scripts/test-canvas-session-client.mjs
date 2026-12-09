@@ -47,7 +47,7 @@ try {
 
   console.log('The contract names every action and capability');
   const providerActions = [
-    'create', 'read', 'events', 'send', 'cancelTurn', 'fork',
+    'create', 'read', 'events', 'send', 'cancelTurn', 'cancelSubagent', 'fork',
     'previewRewind', 'applyRewind', 'previewRedo', 'redo',
     'reconfigureBlankSession', 'discardBlankSession',
     'dispatchSubagent', 'importSession', 'releaseRuntime',
@@ -203,6 +203,7 @@ function memoryProvider({ lease = 'owned', link = 'linked', capabilities = { rew
     async reconfigureBlankSession() { throw new Error('the provider should not be reached'); },
     async discardBlankSession() { throw new Error('the provider should not be reached'); },
     async dispatchSubagent() { throw new Error('the provider should not be reached'); },
+    async cancelSubagent() { throw new Error('the provider should not be reached'); },
     async importSession() { throw new Error('the provider should not be reached'); },
     async releaseRuntime() {},
     async setModel() { throw new Error('the provider should not be reached'); },

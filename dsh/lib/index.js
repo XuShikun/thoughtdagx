@@ -88,6 +88,7 @@ import { createRedoDriver } from './unified/redo-driver.js'
 import { turnBoundariesOf } from './unified/session-projection.js'
 import { createRuntimeManager, DEFAULT_CAPACITY, DEFAULT_IDLE_MS } from './unified/runtime-manager.js'
 import { createTurnDriver } from './unified/turn-driver.js'
+import { createSubagentDriver } from './unified/subagent-driver.js'
 import { createStorageRegistry } from './unified/session-registry.js'
 import { createSourceLiveness } from './unified/source-liveness.js'
 import { createOwnRuntimePredicate } from './unified/own-runtime.js'
@@ -966,6 +967,32 @@ function canvasTurnOf(agent) {
   return entry
 }
 
+/** One in-process, payload-free change board per host fact (home, approval,
+ *  subagent). Subscribers are per session; a failing listener never stops the
+ *  others. */
+function createChangeBoard() {
+  const subscribers = new Map()
+  return {
+    subscribe(sessionId, listener) {
+      let listeners = subscribers.get(sessionId)
+      if (!listeners) {
+        listeners = new Set()
+        subscribers.set(sessionId, listeners)
+      }
+      listeners.add(listener)
+      return () => {
+        listeners.delete(listener)
+        if (listeners.size === 0) subscribers.delete(sessionId)
+      }
+    },
+    publish(sessionId) {
+      for (const listener of [...(subscribers.get(sessionId) ?? [])]) {
+        try { listener() } catch { /* one canvas must not break the others */ }
+      }
+    },
+  }
+}
+
 function installApprovalAnswerer(ctx) {
   return installCanvasApprovalObserver({
     ctx,
@@ -1446,36 +1473,10 @@ export async function apply(ctx, config) {
   // delegates to it, and only records/holds: the answer entry stays the DSH
   // session composer. Pending requests keep the runtime past the idle sweep,
   // and every open canvas is signalled to re-read its snapshot.
-  const approvalSubscribers = new Map()
-  const approvalChanges = {
-    subscribe(sessionId, listener) {
-      let listeners = approvalSubscribers.get(sessionId)
-      if (!listeners) {
-        listeners = new Set()
-        approvalSubscribers.set(sessionId, listeners)
-      }
-      listeners.add(listener)
-      return () => {
-        listeners.delete(listener)
-        if (listeners.size === 0) approvalSubscribers.delete(sessionId)
-      }
-    },
-    publish(sessionId) {
-      for (const listener of [...(approvalSubscribers.get(sessionId) ?? [])]) {
-        try { listener() } catch { /* one canvas must not break the others */ }
-      }
-    },
-  }
-  const approvalHub = createApprovalHub({
-    runtimes: claudeRuntimes,
-    // Only sessions the registry knows are canvas projections; anything else
-    // keeps the native harness behaviour untouched.
-    isUnified: (sessionId) => registry?.get?.(sessionId) != null,
-    turnOf: (sessionId) => claudeTurns.runningTurnOf?.(sessionId) ?? null,
-    publish: (sessionId) => approvalChanges.publish(sessionId),
-    logger: ctx.logger,
-  })
-  ctx.effect(() => approvalHub.install(ctx), 'thoughtdag: approval hub')
+  const approvalChanges = createChangeBoard()
+  // Subagent run changes are host registry facts, like home and approval: a
+  // payload-free refresh makes every open canvas re-read the run ledger (#47).
+  const subagentChanges = createChangeBoard()
   // The fork half (#36): a branch keeps turn N, forks DSH first and the
   // provider second, and records the sibling relation in the host registry.
   // `eventsOf` is the same durable-log reader the other halves share; the DSH
@@ -1508,29 +1509,65 @@ export async function apply(ctx, config) {
     // source before it forks or rewinds files.
     divergenceOf: (sessionId) => claudeDivergence.check(sessionId),
   })
+  // The same-session branch return (#47, ADR 0008). The dispatch turn is the
+  // person's normal turn; this half owns the run it starts. `native` is the
+  // provider's Agent tool (zero-context, shares the parent runtime);
+  // `fallback` is the host fork, which takes its own runtime slot. Neither
+  // adapter ships with the canvas, so a host supplies them through config —
+  // without one the capability is false and the entry stays hidden.
+  const claudeSubagent = createSubagentDriver({
+    registry,
+    runtimes: claudeRuntimes,
+    leaseOf: (sessionId) => registry?.get?.(sessionId)?.lease ?? null,
+    stateOf: (sessionId) => registry?.stateOf?.(sessionId) ?? null,
+    divergenceOf: (sessionId) => claudeDivergence.check(sessionId),
+    native: config?.subagentNative ?? null,
+    fallback: config?.subagentFallback ?? null,
+    resolvePayload: config?.subagentResolvePayload ?? null,
+    clock: config?.clock,
+    timeoutMs: config?.subagentTimeoutMs,
+    setTimer: config?.subagentSetTimer,
+    clearTimer: config?.subagentClearTimer,
+    onChange: (sessionId) => subagentChanges.publish(sessionId),
+    logger: ctx.logger,
+  })
+  // A pending approval on the dispatch turn is the run's `approval` state. The
+  // answer itself stays in the session composer (ADR 0014); this only mirrors.
+  // Declared after the driver so the hub below can call it without a
+  // placeholder indirection.
+  function syncSubagentApproval(sessionId) {
+    const active = claudeSubagent.activeRunOf(sessionId)
+    if (!active || !active.dispatchTurnId) return
+    const pending = approvalHub.allOf(sessionId)
+      .some((request) => request.turnId === active.dispatchTurnId && request.decision === undefined)
+    if (pending) claudeSubagent.markApproval(sessionId, active.runId)
+    else claudeSubagent.clearApproval(sessionId, active.runId)
+  }
+  // Approval requests bubble to the session composer (ADR 0008) and the Agent
+  // card mirrors that state. The hub sits in front of the harness handler and
+  // only records/holds; every open canvas is signalled to re-read its snapshot.
+  const approvalHub = createApprovalHub({
+    runtimes: claudeRuntimes,
+    // Only sessions the registry knows are canvas projections; anything else
+    // keeps the native harness behaviour untouched.
+    isUnified: (sessionId) => registry?.get?.(sessionId) != null,
+    turnOf: (sessionId) => claudeTurns.runningTurnOf?.(sessionId) ?? null,
+    publish: (sessionId) => {
+      approvalChanges.publish(sessionId)
+      syncSubagentApproval(sessionId)
+    },
+    logger: ctx.logger,
+  })
+  ctx.effect(() => approvalHub.install(ctx), 'thoughtdag: approval hub')
+  // Host restart: a run that was active when the process died never settles.
+  // Reconcile it to `interrupted` before the canvas can show a stale badge.
+  void claudeSubagent.reconcile().catch((error) => {
+    ctx.logger?.warn?.(`[subagent] reconcile failed: ${error instanceof Error ? error.message : String(error)}`)
+  })
   // Home placement changes are host facts, not DSH rows: one in-process
   // broadcaster fans a payload-free refresh signal into every open canvas's
   // session stream (#39).
-  const homeSubscribers = new Map()
-  const homeChanges = {
-    subscribe(sessionId, listener) {
-      let listeners = homeSubscribers.get(sessionId)
-      if (!listeners) {
-        listeners = new Set()
-        homeSubscribers.set(sessionId, listeners)
-      }
-      listeners.add(listener)
-      return () => {
-        listeners.delete(listener)
-        if (listeners.size === 0) homeSubscribers.delete(sessionId)
-      }
-    },
-    publish(sessionId) {
-      for (const listener of [...(homeSubscribers.get(sessionId) ?? [])]) {
-        try { listener() } catch { /* one canvas must not break the others */ }
-      }
-    },
-  }
+  const homeChanges = createChangeBoard()
   // The read half (#29): the durable log projected into turn snapshots, plus
   // live harness rows. One driver per provider is the merge of all halves;
   // the blank methods stay authoritative for writes and capabilities, and the
@@ -1553,6 +1590,7 @@ export async function apply(ctx, config) {
       compaction: true,
       ...claudeFork.capabilities(),
       ...claudeRedo.capabilities(),
+      ...claudeSubagent.capabilities(),
     },
     stateOf: (sessionId) => registry?.stateOf?.(sessionId) ?? null,
     registryStatus: () => registry?.status ?? 'ok',
@@ -1580,6 +1618,9 @@ export async function apply(ctx, config) {
     // stream gets a payload-free refresh when one changes.
     approvalsOf: (sessionId) => approvalHub.allOf(sessionId),
     subscribeApproval: (sessionId, listener) => approvalChanges.subscribe(sessionId, listener),
+    // Subagent runs (#47): the registry ledger, attached to the dispatch turn.
+    subagentRunsOf: (sessionId) => claudeSubagent.runsOf(sessionId),
+    subscribeSubagent: (sessionId, listener) => subagentChanges.subscribe(sessionId, listener),
   })
   const drivers = config?.sessionDrivers ?? {
     claude: {
@@ -1588,6 +1629,7 @@ export async function apply(ctx, config) {
       ...claudeTurns,
       ...claudeFork,
       ...claudeRedo,
+      ...claudeSubagent,
       ...claudeImport,
       ...claudeRecovery,
       // The merge of the halves: the read half's usage/compaction facts plus
@@ -1598,6 +1640,7 @@ export async function apply(ctx, config) {
         ...claudeBlankDriver.capabilities(),
         ...claudeFork.capabilities(),
         ...claudeRedo.capabilities(),
+        ...claudeSubagent.capabilities(),
       }),
     },
   }

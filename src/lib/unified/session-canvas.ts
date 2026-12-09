@@ -25,6 +25,7 @@ import type {
   RuntimeState,
   SessionProvider,
   SessionSnapshot,
+  SubagentRun,
   TurnSnapshot,
 } from './contract';
 import { SessionError, asSessionError, modelRoute } from './contract';
@@ -96,6 +97,7 @@ import {
 import type {
   CrossContextSessionReference,
 } from './session-reference-resolver';
+import { buildDispatchInstruction } from './subagent';
 import { reconfigureBlankFrame, type NewSessionDraft } from './new-session';
 import {
   buildTurnTimeline,
@@ -168,6 +170,24 @@ export type SendDisabledReason =
   /** A redo child whose file rewind is still partial: keep the current files
    *  (which seeds the draft) or retry before the child can continue (#37). */
   | 'redo-pending';
+
+/** Why "run as subagent" cannot start (#47). The semantic-cycle gate is the
+ *  only entry: any other rejection keeps the ordinary injection grammar. */
+export type SubagentDispatchReason =
+  | 'read-only'
+  | 'read-only-link'
+  | 'lease-conflict'
+  | 'divergence'
+  | 'lifecycle'
+  | 'unsupported'
+  | 'turn-in-progress'
+  | 'invalid-target'
+  | 'not-semantic-cycle'
+  | EdgeRejectionReason;
+
+export type BeginSubagentDispatchResult =
+  | { ok: true; sessionId: string; nodeId: string }
+  | { ok: false; reason: SubagentDispatchReason };
 
 /** Why "open in session" cannot reach a DSH session view (#46). */
 export type OpenSessionDisabledReason =
@@ -446,6 +466,12 @@ export interface SessionTurnData {
   map: TurnMapSummary;
   /** The read-only approval record for this turn, pending or resolved. */
   approval?: ApprovalRequest;
+  /** The runs this turn dispatched (#47). A turn can carry more than one only
+   *  if a host retained a retry on the same turn; normally one. */
+  subagentRuns?: SubagentRun[];
+  /** The host refused the dispatch after the turn was sent; the turn stays,
+   *  the Agent card cannot. */
+  subagentError?: string;
   /** Read by the detail panel, never by the turn card's Q&A body. */
   detail: SessionTurnDetailData;
   /** A completed turn can be branched: the child keeps this turn and later. */
@@ -471,6 +497,8 @@ export interface SessionTurnData {
   onOpenSession?: (sessionId: string) => void;
   canOpenSession: boolean;
   openSessionDisabledReason?: OpenSessionDisabledReason;
+  /** Cancel a running subagent from its Agent card (#47). */
+  onCancelSubagent?: (sessionId: string, runId: string) => void;
 }
 
 export type SessionNodeData = SessionFrameData | SessionTurnData;
@@ -620,6 +648,9 @@ export class SessionCanvas {
   /** sessionId -> the pending node a send is waiting on. */
   private readonly sending = new Map<string, { pendingTurnId: string }>();
   private readonly sendErrors = new Map<string, string>();
+  /** Dispatch failures keyed by the dispatch turn: the turn was sent, but the
+   *  host refused or failed to start the run (#47). */
+  private readonly dispatchErrors = new Map<string, string>();
   /** provider route -> its model group; fetched once per canvas lifetime. */
   private readonly modelsByProvider = new Map<string, ModelOption[]>();
   private readonly modelsLoading = new Set<string>();
@@ -1056,6 +1087,11 @@ export class SessionCanvas {
               approval: entry.turn.approval,
             }),
             approval: entry.turn.approval,
+            subagentRuns: entry.turn.subagentRuns,
+            subagentError: entry.turn.subagentRuns?.length
+              ? undefined
+              : this.dispatchErrors.get(entry.turn.turnId),
+            onCancelSubagent: this.handleCancelSubagent,
             onOpenSession: this.handleOpenSession,
             canOpenSession: this.canOpenSession(frame),
             openSessionDisabledReason: this.openSessionDisabledReasonOf(frame),
@@ -1173,6 +1209,82 @@ export class SessionCanvas {
     this.saveSoon();
     this.notify();
     return { ok: true, edge: result.edge };
+  }
+
+  /** The explicit alternative to an injection the grammar refused as a
+   *  semantic cycle (#47, ADR 0008). It does not send anything: it verifies
+   *  that this is exactly a cycle, then pre-fills the target's draft with the
+   *  branch reference and the mandatory dispatch semantics. The person still
+   *  sends the turn. */
+  beginSubagentDispatch(
+    sourceId: string,
+    targetId: string,
+    options?: { instruction?: string },
+  ): BeginSubagentDispatchResult {
+    if (!this.writable) return { ok: false, reason: 'read-only' };
+    const provider = this.provider;
+    if (!provider
+      || typeof provider.dispatchSubagent !== 'function'
+      || provider.capabilities?.().nativeSubagent !== true) {
+      return { ok: false, reason: 'unsupported' };
+    }
+    const source = this.resolveEndpoint(sourceId);
+    const target = this.resolveEndpoint(targetId);
+    if (!source || !target || target.kind !== 'session-turn' || !target.pending) {
+      return { ok: false, reason: 'invalid-target' };
+    }
+    const frame = this.projection.frame(target.sessionId);
+    if (!frame) return { ok: false, reason: 'invalid-target' };
+    if (!this.isHome(frame)) return { ok: false, reason: 'read-only-link' };
+    // Only the semantic cycle is dispatchable. A material-only source, a
+    // duplicate, or any other rejection keeps the ordinary injection path or
+    // its existing reason; none of them silently becomes a subagent run.
+    const gate = edgeForGesture(source, target, {
+      existing: this.doc.edges,
+      turnIndex: (nodeId) => this.turnIndexOfNode(nodeId),
+      upstreamIds: this.upstreamOf,
+    });
+    if (gate.ok) return { ok: false, reason: 'not-semantic-cycle' };
+    if (gate.reason !== 'semantic-cycle') return { ok: false, reason: gate.reason };
+    if (frame.lease !== 'owned') return { ok: false, reason: 'lease-conflict' };
+    if (frame.divergence) return { ok: false, reason: 'divergence' };
+    if (!this.canSend(frame)) {
+      return {
+        ok: false,
+        reason: this.sendable(frame) ? 'turn-in-progress' : 'lifecycle',
+      };
+    }
+
+    const draft = this.composeTurn(target.sessionId);
+    if (!draft) return { ok: false, reason: 'turn-in-progress' };
+    const ref = this.doc.pendingTurns.find((turn) => turn.nodeId === draft.nodeId);
+    if (!ref) return { ok: false, reason: 'turn-in-progress' };
+    const instruction = options?.instruction?.trim()
+      || buildDispatchInstruction({ sourceBranchNodeId: sourceId });
+    const question = ref.question.trim()
+      ? `${ref.question.trim()}\n\n${instruction}`
+      : instruction;
+    this.doc = upsertPendingTurnRef(this.doc, {
+      nodeId: ref.nodeId,
+      frameId: ref.frameId,
+      sessionId: ref.sessionId,
+      turnId: ref.turnId,
+      index: ref.index,
+      question,
+      ...(ref.position ? { position: ref.position } : {}),
+      dispatchSource: { sourceBranchNodeId: sourceId },
+    });
+    // The pending node's question changes, so replace the projection entry
+    // with the same turn id; its identity (and any drawn edges) stays.
+    this.projection.removePendingTurn(ref.sessionId, ref.turnId);
+    this.projection.addPendingTurn(ref.sessionId, {
+      turnId: ref.turnId,
+      index: ref.index,
+      question,
+    });
+    this.saveSoon();
+    this.notify();
+    return { ok: true, sessionId: target.sessionId, nodeId: ref.nodeId };
   }
 
   /** Every reference edge feeding one of these project canvas nodes, with
@@ -2654,6 +2766,10 @@ export class SessionCanvas {
     void this.cancelTurn(sessionId, turnId);
   };
 
+  private readonly handleCancelSubagent = (sessionId: string, runId: string): void => {
+    void this.cancelSubagent(sessionId, runId);
+  };
+
   private readonly handleUnbind = (sessionId: string): void => {
     void this.unbind(sessionId);
   };
@@ -3155,6 +3271,10 @@ export class SessionCanvas {
     const draft = this.doc.pendingTurns.find(
       (turn) => turn.sessionId === sessionId && turn.submittedAt === undefined,
     );
+    // A dispatch draft carries only the branch reference (ADR 0008). It has
+    // no compiled payload and no staged material; the branch is frozen and
+    // the run starts after the host names the turn.
+    const dispatchSource = draft?.dispatchSource;
     const pendingTurnId = draft?.turnId ?? `${PENDING_TURN_PREFIX}${uniqueId()}`;
     const pendingNodeId = draft?.nodeId ?? `session-turn:${sessionId}:${pendingTurnId}`;
     const index = draft?.index ?? this.nextTurnIndex(sessionId);
@@ -3168,14 +3288,17 @@ export class SessionCanvas {
       question: text,
       // Written before the prompt: only a submitted pending turn is resumed.
       submittedAt,
+      ...(dispatchSource ? { dispatchSource } : {}),
     });
     // Compile and freeze what this turn carries before the host can read it:
     // from here the sources are read-only until explicitly unfrozen. The
     // compiled payload is derived from the frozen refs on a retry, so later
     // upstream edits cannot change an already sent turn (#34).
-    const stagedSources = this.collectStagedSources(pendingNodeId, options?.sourceIds);
+    const stagedSources = dispatchSource
+      ? []
+      : this.collectStagedSources(pendingNodeId, options?.sourceIds);
     const compilation = compileTurnPayload(stagedSources, text);
-    const payload = compilation.payload;
+    const payload = dispatchSource ? undefined : compilation.payload;
     const included = new Set(compilation.included);
     const frozenRefs: CanvasFrozenSourceRef[] = stagedSources
       .filter((source) => included.has(source.sourceId))
@@ -3197,17 +3320,27 @@ export class SessionCanvas {
         ...('nodeId' in source && source.nodeId ? { sourceNodeId: source.nodeId } : {}),
       }));
     this.doc = replaceFrozenSources(this.doc, pendingNodeId, frozenRefs);
-    // Freeze the node ids that actually entered the payload, plus named nodes
-    // the app cannot resolve yet: a named source is still a source the person
-    // staged (#32), while a resolved source the compiler refused (archived,
-    // not completed) must stay editable.
-    const freezeNodeIds = this.injectionSources(pendingNodeId, options?.sourceIds)
-      .filter((nodeId) => {
-        const source = this.stagedSourceOfNode(nodeId, 0);
-        return source === undefined || included.has(source.sourceId);
-      });
-    if (freezeNodeIds.length > 0) {
-      this.onFreezeSources?.(freezeNodeIds, submittedAt);
+    if (dispatchSource) {
+      // After dispatch the branch and everything upstream of it are frozen:
+      // changing either needs a new branch (ADR 0008).
+      const freezeNodeIds = new Set([
+        dispatchSource.sourceBranchNodeId,
+        ...(this.upstreamOf?.(dispatchSource.sourceBranchNodeId) ?? []),
+      ]);
+      this.onFreezeSources?.([...freezeNodeIds], submittedAt);
+    } else {
+      // Freeze the node ids that actually entered the payload, plus named
+      // nodes the app cannot resolve yet: a named source is still a source the
+      // person staged (#32), while a resolved source the compiler refused
+      // (archived, not completed) must stay editable.
+      const freezeNodeIds = this.injectionSources(pendingNodeId, options?.sourceIds)
+        .filter((nodeId) => {
+          const source = this.stagedSourceOfNode(nodeId, 0);
+          return source === undefined || included.has(source.sourceId);
+        });
+      if (freezeNodeIds.length > 0) {
+        this.onFreezeSources?.(freezeNodeIds, submittedAt);
+      }
     }
     // `addPendingTurn` appends, so replace the composed projection entry
     // rather than leaving two nodes for one pending turn.
@@ -3227,11 +3360,24 @@ export class SessionCanvas {
         idempotencyKey: pendingTurnId,
         payload,
       });
+      // Start the run before the bind: the pending ref still carries the
+      // dispatch source, so a reload in this window resumes the same turn and
+      // the host's turn-id idempotency keeps it one run (#47).
+      if (dispatchSource) {
+        await this.dispatchRun(
+          sessionId,
+          dispatchSource.sourceBranchNodeId,
+          result.turnId,
+          text,
+          { refresh: false },
+        );
+      }
       this.bindPendingTurn(sessionId, pendingTurnId, pendingNodeId, result.turnId);
       this.projection.setRuntime(sessionId, 'live');
       // The bind moves the pending node into `turns`; write it with the frozen
       // refs at once so a reload can always redo or adopt the sent turn.
       await this.flush();
+      if (dispatchSource) await this.refresh(sessionId).catch(() => {});
     } catch (error) {
       this.projection.removePendingTurn(sessionId, pendingTurnId);
       this.projection.setRuntime(sessionId, previousRuntime);
@@ -3257,6 +3403,39 @@ export class SessionCanvas {
       this.sending.delete(sessionId);
       this.notify();
     }
+  }
+
+  /** Start the run for a dispatch turn the host named. The turn is already
+   *  sent: a refusal here is shown on the turn (`subagentError`), never by
+   *  resending the question. The host treats the turn id as the dispatch's
+   *  idempotency key, so a reload cannot start a second run. */
+  private async dispatchRun(
+    sessionId: string,
+    sourceBranchNodeId: string,
+    dispatchTurnId: string,
+    instruction: string,
+    options?: { refresh?: boolean },
+  ): Promise<void> {
+    const provider = this.provider;
+    if (!provider || typeof provider.dispatchSubagent !== 'function') {
+      this.dispatchErrors.set(dispatchTurnId, 'unsupported');
+      this.notify();
+      return;
+    }
+    try {
+      await provider.dispatchSubagent(sessionId, {
+        sourceBranchNodeId,
+        dispatchTurnId,
+        instruction,
+      });
+      this.dispatchErrors.delete(dispatchTurnId);
+    } catch (error) {
+      this.dispatchErrors.set(dispatchTurnId, asSessionError(error).message);
+    }
+    // The run ledger is a host fact: read it instead of inventing a record on
+    // this side. A failure before a run exists leaves the error on the turn.
+    if (options?.refresh !== false) await this.refresh(sessionId).catch(() => {});
+    this.notify();
   }
 
   /** The host named the pending turn: the projection node keeps its place,
@@ -3310,6 +3489,23 @@ export class SessionCanvas {
     } catch (error) {
       this.sendErrors.set(sessionId, asSessionError(error).message);
     }
+    this.notify();
+  }
+
+  /** Stop a running subagent. The dispatch turn keeps its question and the
+   *  Agent card keeps the terminal `cancelled` record (#47). */
+  async cancelSubagent(sessionId: string, runId: string): Promise<void> {
+    if (!this.provider || typeof this.provider.cancelSubagent !== 'function') return;
+    const frame = this.projection.frame(sessionId);
+    if (!frame || !this.canWriteFrame(frame)) return;
+    try {
+      await this.provider.cancelSubagent(sessionId, runId);
+    } catch (error) {
+      this.sendErrors.set(sessionId, asSessionError(error).message);
+    }
+    // Cancellation is a host ledger fact: re-read rather than patching the
+    // run locally, so the stable status comes from the host.
+    await this.refresh(sessionId).catch(() => {});
     this.notify();
   }
 
@@ -3701,15 +3897,21 @@ export class SessionCanvas {
     }
     this.sending.set(ref.sessionId, { pendingTurnId: ref.turnId });
     this.sendErrors.delete(ref.sessionId);
-    // Re-derive the payload from the frozen source refs, never from the live
-    // staged items: the turn was already submitted with that set (#34).
-    const frozen = frozenSourcesOf(this.doc, ref.nodeId);
-    const sources = frozen.length > 0
-      ? frozen
-        .map((source) => this.stagedSourceFromFrozen(source))
-        .filter((source): source is StagedSource => source !== undefined)
-      : this.collectStagedSources(ref.nodeId);
-    const payload = compileTurnPayload(sources, ref.question).payload;
+    // A dispatch turn carries only the branch reference; a normal turn
+    // re-derives its payload from the frozen source refs, never from the live
+    // staged items, so a later edit cannot change an already sent turn (#34).
+    const dispatchSource = ref.dispatchSource;
+    const frozen = dispatchSource ? [] : frozenSourcesOf(this.doc, ref.nodeId);
+    const sources = dispatchSource
+      ? []
+      : frozen.length > 0
+        ? frozen
+          .map((source) => this.stagedSourceFromFrozen(source))
+          .filter((source): source is StagedSource => source !== undefined)
+        : this.collectStagedSources(ref.nodeId);
+    const payload = dispatchSource
+      ? undefined
+      : compileTurnPayload(sources, ref.question).payload;
     this.notify();
     try {
       const result = await provider.send(ref.sessionId, {
@@ -3718,11 +3920,24 @@ export class SessionCanvas {
         payload,
       });
       if (this.disposed) return;
+      // Start the run before the bind: the pending ref still carries the
+      // dispatch source, so a reload in this window resumes the same turn and
+      // the host's turn-id idempotency keeps it one run (#47).
+      if (dispatchSource) {
+        await this.dispatchRun(
+          ref.sessionId,
+          dispatchSource.sourceBranchNodeId,
+          result.turnId,
+          ref.question,
+          { refresh: false },
+        );
+      }
       this.bindPendingTurn(ref.sessionId, ref.turnId, ref.nodeId, result.turnId);
       this.projection.setRuntime(ref.sessionId, 'live');
       // The bind moves the node out of `pendingTurns`; write that at once so
       // a second reload does not re-drive an already-bound turn.
       void this.flush();
+      if (dispatchSource) await this.refresh(ref.sessionId).catch(() => {});
     } catch (error) {
       if (this.disposed) return;
       // The pending node is not discarded: the session may be temporarily

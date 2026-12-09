@@ -142,6 +142,13 @@ export interface CanvasFrozenSourceRef {
  *  turn is resumed on reconnect, so an unsent draft is never fired by a
  *  reload. Staged and frozen source refs live beside this array, never inside
  *  the pending ref (#34). */
+export interface CanvasDispatchSourceRef {
+  /** The canvas branch node the subagent runs against. The dispatch turn
+   *  carries this reference only; the branch payload is read through the
+   *  read-only canvas tool (#47, ADR 0008). */
+  sourceBranchNodeId: string;
+}
+
 export interface CanvasPendingTurnRef {
   nodeId: string;
   frameId: string;
@@ -151,6 +158,11 @@ export interface CanvasPendingTurnRef {
   question: string;
   position?: CanvasPosition;
   submittedAt?: string;
+  /** Set on a draft created by "run as subagent". The send path freezes the
+   *  branch and its upstream and starts the run after the host names the
+   *  turn; a reload keeps the intent instead of treating it as a normal
+   *  question (#47). */
+  dispatchSource?: CanvasDispatchSourceRef;
 }
 
 export interface CanvasDocument {
@@ -196,6 +208,7 @@ export interface CanvasPendingTurnRefInput {
   question: string;
   position?: CanvasPosition;
   submittedAt?: string;
+  dispatchSource?: CanvasDispatchSourceRef;
 }
 
 export function emptyCanvasDocument(canvasId: string): CanvasDocument {
@@ -364,6 +377,12 @@ function parsePendingTurnRef(raw: unknown): CanvasPendingTurnRef | null {
   const position = parsePosition(value.position);
   if (position) ref.position = position;
   if (typeof value.submittedAt === 'string' && value.submittedAt !== '') ref.submittedAt = value.submittedAt;
+  const dispatchSource = value.dispatchSource as Record<string, unknown> | undefined;
+  if (dispatchSource
+    && typeof dispatchSource.sourceBranchNodeId === 'string'
+    && dispatchSource.sourceBranchNodeId !== '') {
+    ref.dispatchSource = { sourceBranchNodeId: dispatchSource.sourceBranchNodeId };
+  }
   return ref;
 }
 
@@ -629,6 +648,7 @@ export function upsertPendingTurnRef(
   };
   if (input.position) ref.position = { x: input.position.x, y: input.position.y };
   if (input.submittedAt) ref.submittedAt = input.submittedAt;
+  if (input.dispatchSource) ref.dispatchSource = { ...input.dispatchSource };
   if (index === -1) pendingTurns.push(ref);
   else pendingTurns[index] = { ...pendingTurns[index], ...ref };
   return { ...doc, pendingTurns };

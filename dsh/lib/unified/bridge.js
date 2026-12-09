@@ -35,6 +35,7 @@ const ROUTES = Object.freeze([
   { action: 'events', method: 'GET', pattern: /^\/sessions\/(?<sessionId>[^/]+)\/events\/page$/ },
   { action: 'send', method: 'POST', pattern: /^\/sessions\/(?<sessionId>[^/]+)\/send$/ },
   { action: 'cancelTurn', method: 'POST', pattern: /^\/sessions\/(?<sessionId>[^/]+)\/turns\/(?<turnId>[^/]+)\/cancel$/ },
+  { action: 'cancelSubagent', method: 'POST', pattern: /^\/sessions\/(?<sessionId>[^/]+)\/subagent\/(?<runId>[^/]+)\/cancel$/ },
   { action: 'fork', method: 'POST', pattern: /^\/sessions\/(?<sessionId>[^/]+)\/fork$/ },
   { action: 'previewRewind', method: 'POST', pattern: /^\/sessions\/(?<sessionId>[^/]+)\/rewind\/preview$/ },
   { action: 'applyRewind', method: 'POST', pattern: /^\/sessions\/(?<sessionId>[^/]+)\/rewind\/apply$/ },
@@ -316,6 +317,17 @@ export function createCanvasBridge({
     async dispatchSubagent(input) {
       const sessionId = requireSessionId(input)
       return callDriver('dispatchSubagent', driverFor(sessionId, input), 'dispatchSubagent', sessionId, input)
+    },
+
+    async cancelSubagent(input) {
+      const sessionId = requireSessionId(input)
+      return callDriver(
+        'cancelSubagent',
+        driverFor(sessionId, input),
+        'cancelSubagent',
+        sessionId,
+        input.runId,
+      )
     },
 
     async importSession(input) {

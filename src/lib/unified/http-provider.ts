@@ -124,6 +124,8 @@ export function createHttpCanvasProvider(base: string): HttpCanvasProvider {
       request<{ turnId: string }>('POST', `/sessions/${encode(sessionId)}/send`, input),
     cancelTurn: (sessionId: string, turnId: string) =>
       request<void>('POST', `/sessions/${encode(sessionId)}/turns/${encode(turnId)}/cancel`),
+    cancelSubagent: (sessionId: string, runId: string) =>
+      request<void>('POST', `/sessions/${encode(sessionId)}/subagent/${encode(runId)}/cancel`),
     fork: (sessionId: string, cut: TurnCut, input?: ForkInput) =>
       // The cut, the optional explicit seed and the child's canvas travel in
       // one body; the host binds the child's home from `canvasId` (#36).
