@@ -92,6 +92,14 @@ _Avoid_: mirror, import
 The ordinal of an import of the same provider session; a later generation is a new DSH session, not an update of the earlier one.
 _Avoid_: re-import (when it means sync)
 
+**Upstream session**:
+A session in the provider's parent chain behind the session being imported. Importing with upstream seeds each ancestor root-first as its own DSH session; the chain stops at a root or at a session already imported as `ready`.
+_Avoid_: parent turn, history (the upstream is whole sessions, not a pick of earlier turns)
+
+**Import batch**:
+The ordered takeovers one import-dialog run performs: ancestors root-first, then the target. Stopping prevents the next step from starting but never aborts the step in flight; a failed or stopped step leaves later steps unstarted and recoverable.
+_Avoid_: bulk import, sync
+
 **Divergence**:
 The provider session's leaf has moved past the anchor the imported DSH session last wrote, because another writer appended turns.
 _Avoid_: conflict (a lease conflict is a different thing)
