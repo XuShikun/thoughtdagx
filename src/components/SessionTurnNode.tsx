@@ -386,6 +386,9 @@ export default function SessionTurnNode({ data, selected }: NodeProps<ThoughtNod
           <AgentCard
             runs={value.subagentRuns}
             onCancel={(runId) => value.onCancelSubagent?.(value.sessionId, runId)}
+            onRetry={(runId) => value.onRetrySubagent?.(value.sessionId, runId)}
+            focusRunId={value.focusedSubagentRunId}
+            focusToken={value.subagentFocusToken}
           />
         </div>
       )}

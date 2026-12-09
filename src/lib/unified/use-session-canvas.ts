@@ -9,6 +9,8 @@ import { createHttpCanvasProvider, resolveCanvasBridgeBase, type HttpCanvasProvi
 import { SessionCanvas, type SessionFlowEdge, type SessionFlowNode } from './session-canvas';
 import type { CanvasNodeKind } from './canvas-edges';
 import type { CanvasSourceFacts } from './payload';
+import { buildDispatchInstruction } from './subagent';
+import { useI18n } from '../../i18n';
 
 export interface UseSessionCanvasOptions {
   canvasId: string | null;
@@ -73,6 +75,16 @@ export function useSessionCanvas({
     return base ? createHttpCanvasProvider(base) : null;
   }, []);
 
+  // The retry pre-fill follows the UI language without pulling the i18n store
+  // into the pure canvas module. The four mandatory semantics are the same.
+  const dispatchInstructionOf = useCallback(
+    (sourceBranchNodeId: string) => buildDispatchInstruction({
+      sourceBranchNodeId,
+      lang: useI18n.getState().lang,
+    }),
+    [],
+  );
+
   const canvas = useMemo(() => {
     if (!canvasId || !provider) return null;
     return new SessionCanvas({
@@ -83,6 +95,7 @@ export function useSessionCanvas({
       canvasLabelOf,
       onOpenHomeCanvas,
       onOpenSession,
+      dispatchInstructionOf,
     });
     // `nodeKind` is refreshed through setCallbacks below; it must not rebuild
     // the controller, which would drop its streams and document lock.
@@ -108,11 +121,12 @@ export function useSessionCanvas({
       canvasLabelOf,
       onOpenHomeCanvas,
       onOpenSession,
+      dispatchInstructionOf,
     });
   }, [
     canvas, placement, onToggleCollapse, onConfigure, onFreezeSources, onOpenDetail, onBranch,
     onRedo, onRestoreFiles, onKeepRedo, nodeKind, resolveCanvasSource, upstreamOf, canvasLabelOf,
-    onOpenHomeCanvas, onOpenSession,
+    onOpenHomeCanvas, onOpenSession, dispatchInstructionOf,
   ]);
 
   const subscribe = useCallback(

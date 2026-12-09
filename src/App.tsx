@@ -72,6 +72,8 @@ import ImportExternalDialog, { type BindSessionTarget, type ImportExternalTarget
 import { openDshSession, type DshSessionAction } from './lib/atlas/dsh-bridge';
 import BranchDialog, { type BranchTarget } from './components/BranchDialog';
 import RedoDialog, { type RedoTarget } from './components/RedoDialog';
+import SubagentRunsDialog from './components/SubagentRunsDialog';
+import SubagentBadgeChip from './components/ui/SubagentBadgeChip';
 import RestoreFilesDialog, { type RestoreTarget } from './components/RestoreFilesDialog';
 import GlobalTooltip from './components/ui/GlobalTooltip';
 import RoleManagerModal from './components/ui/RoleManagerModal';
@@ -116,8 +118,8 @@ import {
   type SessionFlowNode,
   type SessionTurnData,
 } from './lib/unified/session-canvas';
-import { asSessionError, type BindToCanvasResult } from './lib/unified/contract';
-import { buildDispatchInstruction } from './lib/unified/subagent';
+import { asSessionError, type BindToCanvasResult, type SubagentRun } from './lib/unified/contract';
+import { buildDispatchInstruction, type SubagentBadgeProjection } from './lib/unified/subagent';
 import type { CanvasNodeKind, EdgeRejectionReason } from './lib/unified/canvas-edges';
 import type { CanvasSourceFacts } from './lib/unified/payload';
 import { cleanupLegacyCanvasStorage, legacyCanvasStorageKeys, type CanvasPosition } from './lib/unified/canvas-document';
@@ -134,14 +136,29 @@ const SESSION_DRAG_TYPE = 'application/x-dsh-session';
 // on each React Flow store tick is the difference between smooth and stuck
 const NodeDispatch = memo(function NodeDispatch(props: Parameters<typeof ThoughtNode>[0]) {
   const isParadigm = useProjects((s) => s.projects.find((p) => p.id === s.activeId)?.kind === 'paradigm');
-  if (props.data?.stepKind === 'frame') return <FrameNode {...props} />;
-  // Session node data is a different shape that never enters the store; the
-  // union on ThoughtData cannot name it, so widen the tag for this branch.
-  const stepKind = props.data?.stepKind as string | undefined;
-  if (stepKind === 'session-frame') return <SessionFrameNode {...props} />;
-  if (stepKind === 'session-turn') return <SessionTurnNode {...props} />;
-  if (isContentKind(props.data?.stepKind)) return <ContentNode {...props} />;
-  return isParadigm ? <ParadigmNode {...props} /> : <ThoughtNode {...props} />;
+  // #48: the source branch carries the run badge. It is transient node data
+  // injected by `displayNodes`; the run ledger lives only on the host.
+  const badge = props.data?.subagentBadge as SubagentBadgeProjection | undefined;
+  const onActivate = props.data?.onActivateSubagentBadge as ((id: string) => void) | undefined;
+  const onOpenRuns = props.data?.onOpenSubagentRuns as ((id: string) => void) | undefined;
+  let node;
+  if (props.data?.stepKind === 'frame') node = <FrameNode {...props} />;
+  else {
+    // Session node data is a different shape that never enters the store; the
+    // union on ThoughtData cannot name it, so widen the tag for this branch.
+    const stepKind = props.data?.stepKind as string | undefined;
+    if (stepKind === 'session-frame') node = <SessionFrameNode {...props} />;
+    else if (stepKind === 'session-turn') node = <SessionTurnNode {...props} />;
+    else if (isContentKind(props.data?.stepKind)) node = <ContentNode {...props} />;
+    else node = isParadigm ? <ParadigmNode {...props} /> : <ThoughtNode {...props} />;
+  }
+  if (!badge) return node;
+  return (
+    <>
+      {node}
+      <SubagentBadgeChip badge={badge} onActivate={onActivate} onOpenRuns={onOpenRuns} />
+    </>
+  );
 });
 const nodeTypes = { thought: NodeDispatch };
 // Overrides the built-in smoothstep so persisted edges need no migration.
@@ -359,6 +376,9 @@ function Canvas() {
   const [redoTarget, setRedoTarget] = useState<{ target: RedoTarget; partial?: RedoPartialState } | null>(null);
   // Standalone file restore (#38): one completed turn on an owned session.
   const [restoreTarget, setRestoreTarget] = useState<RestoreTarget | null>(null);
+  // Run record (#48): the source branch whose runs are listed. The list is
+  // read from the host projection on every render, never stored here.
+  const [subagentRunsSource, setSubagentRunsSource] = useState<string | null>(null);
   const [legacyStorageKeys, setLegacyStorageKeys] = useState<string[]>([]);
   const sessionNodesRef = useRef<SessionFlowNode[]>([]);
   const sessionCanvasRef = useRef<SessionCanvas | null>(null);
@@ -579,6 +599,72 @@ function Canvas() {
     const frame = session.nodes.find((node) => node.id === frameNodeId(sessionId));
     if (frame) centerNode({ id: frame.id, position: frame.position }, { zoom: 0.9, duration: 300 });
   }, [session.nodes, centerNode]);
+
+  // #48: jump to a run's dispatch turn and expand its Agent card. Returns
+  // false when the run has no usable dispatch turn, so the caller can fall
+  // back to the run record instead of a dead jump.
+  const revealSubagentRun = useCallback((runId: string): boolean => {
+    const canvas = sessionCanvasRef.current;
+    if (!canvas) return false;
+    const target = canvas.revealSubagentRun(runId);
+    if (!target) return false;
+    // The nodes are read fresh: a collapsed frame was just expanded, and the
+    // dispatch turn may not have been in this render's `session.nodes` yet.
+    const node = canvas.nodes().find((candidate) => candidate.id === target.nodeId);
+    if (!node) return false;
+    setSelectedNodeId(target.nodeId);
+    setSelectedNodeIds([]);
+    centerNode({ id: node.id, position: node.position }, { zoom: 1, duration: 300 });
+    return true;
+  }, [centerNode, setSelectedNodeId, setSelectedNodeIds]);
+
+  // A badge click names the current run: jump to its dispatch turn, or open
+  // the run record when that turn is unavailable (#48).
+  const activateSubagentBadge = useCallback((sourceBranchNodeId: string) => {
+    const canvas = sessionCanvasRef.current;
+    if (!canvas) return;
+    const badge = canvas.subagentBadgeOf(sourceBranchNodeId);
+    if (!badge) return;
+    if (!revealSubagentRun(badge.current.runId)) {
+      setSubagentRunsSource(sourceBranchNodeId);
+    }
+  }, [revealSubagentRun]);
+
+  const openSubagentRuns = useCallback((sourceBranchNodeId: string) => {
+    setSubagentRunsSource(sourceBranchNodeId);
+  }, []);
+
+  const selectSubagentRun = useCallback((runId: string) => {
+    if (revealSubagentRun(runId)) setSubagentRunsSource(null);
+  }, [revealSubagentRun]);
+
+  const subagentNavigationOf = useCallback(
+    (runId: string) => sessionCanvasRef.current?.subagentNavigationOf(runId),
+    [],
+  );
+
+  // The open run record follows the live projection: a new run or a restart
+  // reconciliation shows up without reopening the dialog. It closes (`null`)
+  // once the canvas projects no run for the source, e.g. after an unbind.
+  // Recomputed on every commit, like the projection itself, so no separate
+  // freshness signal is needed.
+  let subagentRunList: {
+    sourceBranchNodeId: string;
+    runs: SubagentRun[];
+    currentRunId: string;
+  } | null = null;
+  if (subagentRunsSource && session.canvas) {
+    // The badge projection is the same list the badge derives from, so the
+    // record can never order or count the runs differently.
+    const badge = session.canvas.subagentBadgeOf(subagentRunsSource);
+    if (badge) {
+      subagentRunList = {
+        sourceBranchNodeId: badge.sourceBranchNodeId,
+        runs: badge.runs,
+        currentRunId: badge.current.runId,
+      };
+    }
+  }
 
   // A home canvas this browser does not hold must not fail silently: offer
   // the explicit "make home here" exit the host validates (#43).
@@ -1556,11 +1642,33 @@ function Canvas() {
         };
       });
     }
+    // The source branch's subagent badge is derived from the host ledger on
+    // every projection change. It rides as transient node data, never in the
+    // project store, and a branch without runs gets nothing at all (#48).
+    const badges = session.canvas?.subagentBadges();
+    if (badges && badges.size > 0) {
+      out = out.map((n) => {
+        const badge = badges.get(n.id);
+        if (!badge) return n;
+        return {
+          ...n,
+          data: {
+            ...n.data,
+            subagentBadge: badge,
+            onActivateSubagentBadge: activateSubagentBadge,
+            onOpenSubagentRuns: openSubagentRuns,
+          },
+        };
+      });
+    }
     // Session frames and turns are appended last so their z-order sits above
     // the project canvas; the frame's own negative zIndex keeps it behind its
     // turn cards.
     return [...out, ...(session.nodes as unknown as ThoughtNodeType[])];
-  }, [nodes, edges, annotationsHidden, searchHitIds, focusSets, selectedNodeId, session.nodes]);
+  }, [
+    nodes, edges, annotationsHidden, searchHitIds, focusSets, selectedNodeId,
+    session.nodes, session.canvas, activateSubagentBadge, openSubagentRuns,
+  ]);
 
   const highlightedEdges = useMemo((): ThoughtEdge[] => {
     // Visual law: SOLID = structural (conversation, layout, cascade),
@@ -2883,6 +2991,15 @@ function Canvas() {
           if (!canvas) return Promise.reject(new Error('no session canvas'));
           return canvas.repairBranch(sessionId);
         }}
+      />
+
+      <SubagentRunsDialog
+        sourceBranchNodeId={subagentRunList?.sourceBranchNodeId ?? null}
+        runs={subagentRunList?.runs ?? []}
+        currentRunId={subagentRunList?.currentRunId ?? null}
+        navigationOf={subagentNavigationOf}
+        onSelect={selectSubagentRun}
+        onClose={() => setSubagentRunsSource(null)}
       />
 
       <RedoDialog

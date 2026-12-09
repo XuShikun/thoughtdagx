@@ -1,25 +1,20 @@
 import { useEffect, useState } from 'react';
 import {
-  Ban,
   Bot,
   ChevronDown,
   ChevronRight,
-  CircleCheck,
-  CircleSlash,
-  Clock,
-  Loader2,
-  ShieldAlert,
   CircleX,
-  type LucideIcon,
+  RotateCcw,
 } from 'lucide-react';
-import type { SubagentRun, SubagentRunStatus } from '../../lib/unified/contract';
+import type { SubagentRun } from '../../lib/unified/contract';
 import {
   isActiveRun,
   subagentDisclosure,
   subagentElapsedSeconds,
+  subagentUsageText,
 } from '../../lib/unified/subagent';
 import { useI18n, useT } from '../../i18n';
-import type { MessageKey } from '../../i18n';
+import { SUBAGENT_STATUS_META } from './subagent-status';
 
 // The Agent card on a dispatch turn (#47, ADR 0008). One card per run; the
 // dispatch turn is the anchor, so a retry is a new turn with a new card. The
@@ -28,20 +23,6 @@ import type { MessageKey } from '../../i18n';
 // collapses to its header without dropping the record, so a long transcript
 // can fold a settled run away and still keep its status visible.
 
-/** One row per closed status. The vocabulary is fixed by the host contract;
- *  the card never invents a tone or label for an unknown string. */
-const STATUS: Record<SubagentRunStatus, { key: MessageKey; tone: string; Icon: LucideIcon }> = {
-  running: { key: 'session.subagent.status.running', tone: 'text-accent', Icon: Loader2 },
-  approval: { key: 'session.subagent.status.approval', tone: 'text-amber-600', Icon: ShieldAlert },
-  completed: { key: 'session.subagent.status.completed', tone: 'text-emerald-600', Icon: CircleCheck },
-  empty: { key: 'session.subagent.status.empty', tone: 'text-ink-muted', Icon: CircleX },
-  failed: { key: 'session.subagent.status.failed', tone: 'text-red-600', Icon: CircleX },
-  permission: { key: 'session.subagent.status.permission', tone: 'text-amber-700', Icon: Ban },
-  cancelled: { key: 'session.subagent.status.cancelled', tone: 'text-ink-muted', Icon: CircleSlash },
-  timeout: { key: 'session.subagent.status.timeout', tone: 'text-amber-700', Icon: Clock },
-  interrupted: { key: 'session.subagent.status.interrupted', tone: 'text-ink-muted', Icon: Clock },
-};
-
 /** Minutes and seconds since the run started; the host owns the timeout, so
  *  the card shows elapsed time only and never implies a fixed deadline. */
 function formatElapsed(seconds: number): string {
@@ -49,19 +30,22 @@ function formatElapsed(seconds: number): string {
   return `${Math.floor(safe / 60)}:${String(safe % 60).padStart(2, '0')}`;
 }
 
-function usageText(usage: Record<string, unknown> | null): string | undefined {
-  if (!usage) return undefined;
-  const entries = Object.entries(usage)
-    .filter(([, value]) => value !== undefined && value !== null)
-    .map(([key, value]) => `${key}: ${typeof value === 'object' ? JSON.stringify(value) : String(value)}`);
-  return entries.length > 0 ? entries.join(' · ') : undefined;
+interface RunCardProps {
+  run: SubagentRun;
+  onCancel?: (runId: string) => void;
+  /** Retry belongs to the card only: a list row never offers it (#48). */
+  onRetry?: (runId: string) => void;
+  /** A badge/run-record click asked to reveal this run; the token is what
+   *  re-expands a card the person collapsed. */
+  focusRunId?: string;
+  focusToken?: number;
 }
 
-function RunCard({ run, onCancel }: { run: SubagentRun; onCancel?: (runId: string) => void }) {
+function RunCard({ run, onCancel, onRetry, focusRunId, focusToken }: RunCardProps) {
   const t = useT();
   const lang = useI18n((state) => state.lang);
   const active = isActiveRun(run);
-  const { key, tone, Icon } = STATUS[run.status];
+  const { key, tone, Icon } = SUBAGENT_STATUS_META[run.status];
   const [expanded, setExpanded] = useState(true);
   // The elapsed readout is the only live part; it stops as soon as the run
   // settles so a finished card never keeps a timer alive.
@@ -71,8 +55,17 @@ function RunCard({ run, onCancel }: { run: SubagentRun; onCancel?: (runId: strin
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(timer);
   }, [active]);
+  // A navigation from the source branch or the run record reveals the card,
+  // even when the person folded it before (#48). Adjust during render rather
+  // than in an effect: the first paint after the click is already expanded.
+  const focusKey = focusRunId === run.runId ? focusToken : undefined;
+  const [seenFocusKey, setSeenFocusKey] = useState(focusKey);
+  if (focusKey !== seenFocusKey) {
+    setSeenFocusKey(focusKey);
+    if (focusKey !== undefined) setExpanded(true);
+  }
 
-  const usage = usageText(run.usage);
+  const usage = subagentUsageText(run.usage);
   const showResult = run.result !== null && run.result.trim() !== '';
 
   return (
@@ -122,6 +115,21 @@ function RunCard({ run, onCancel }: { run: SubagentRun; onCancel?: (runId: strin
             }}
           >
             <CircleX size={11} strokeWidth={2} />
+          </button>
+        )}
+        {!active && onRetry && (
+          <button
+            type="button"
+            className="nodrag text-ink-faint hover:text-accent w-5 h-5 rounded flex items-center justify-center hover:bg-wash transition-colors"
+            title={t('session.subagent.retry')}
+            aria-label={t('session.subagent.retry')}
+            data-subagent-retry
+            onClick={(event) => {
+              event.stopPropagation();
+              onRetry(run.runId);
+            }}
+          >
+            <RotateCcw size={11} strokeWidth={2} />
           </button>
         )}
       </div>
@@ -183,16 +191,28 @@ function RunCard({ run, onCancel }: { run: SubagentRun; onCancel?: (runId: strin
 export interface AgentCardProps {
   runs: SubagentRun[];
   onCancel?: (runId: string) => void;
+  onRetry?: (runId: string) => void;
+  focusRunId?: string;
+  focusToken?: number;
 }
 
 /** All runs on one dispatch turn. A person sees one card in the normal case;
  *  a host that retained a retry on the same turn shows both, oldest first. */
-export default function AgentCard({ runs, onCancel }: AgentCardProps) {
+export default function AgentCard({
+  runs, onCancel, onRetry, focusRunId, focusToken,
+}: AgentCardProps) {
   if (runs.length === 0) return null;
   return (
     <>
       {runs.map((run) => (
-        <RunCard key={run.runId} run={run} onCancel={onCancel} />
+        <RunCard
+          key={run.runId}
+          run={run}
+          onCancel={onCancel}
+          onRetry={onRetry}
+          focusRunId={focusRunId}
+          focusToken={focusToken}
+        />
       ))}
     </>
   );

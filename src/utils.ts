@@ -51,3 +51,10 @@ export function formatStamp(iso: string): string {
   const p2 = (n: number) => String(n).padStart(2, '0');
   return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())} ${p2(d.getHours())}:${p2(d.getMinutes())}`;
 }
+
+/** Epoch milliseconds through the same compact stamp; an absent or invalid
+ *  time is a dash, never "Invalid Date". */
+export function formatEpochStamp(ms: number | null | undefined): string {
+  if (typeof ms !== 'number' || !Number.isFinite(ms)) return '—';
+  return formatStamp(new Date(ms).toISOString());
+}

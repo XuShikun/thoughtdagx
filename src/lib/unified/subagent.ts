@@ -14,7 +14,11 @@
 // The module is pure (no React, no i18n store) so the client tests can import
 // it directly under Node.
 
-import { isActiveSubagentStatus, type SubagentRun, type SubagentRunStatus } from './contract';
+import {
+  isActiveSubagentStatus,
+  type SubagentRun,
+  type SubagentRunStatus,
+} from './contract';
 
 export const SUBAGENT_TIMEOUT_MS = 30 * 60 * 1000;
 
@@ -108,3 +112,96 @@ export const SUBAGENT_STATUSES: readonly SubagentRunStatus[] = [
   'timeout',
   'interrupted',
 ];
+
+/** A durable start time; a record without one is older than every record
+ *  that has one, never "now". */
+const startedAtOf = (run: SubagentRun): number => (
+  typeof run.startedAt === 'number' && Number.isFinite(run.startedAt)
+    ? run.startedAt
+    : Number.NEGATIVE_INFINITY
+);
+
+/** Newest-first order. Equal start times fall back to the run id, descending,
+ *  so a projection never depends on the host's list order or on chance. */
+export function compareSubagentRunsNewestFirst(left: SubagentRun, right: SubagentRun): number {
+  const leftTime = startedAtOf(left);
+  const rightTime = startedAtOf(right);
+  // Compare, never subtract: two undated records would subtract to NaN and
+  // skip the run-id tie-break.
+  if (leftTime !== rightTime) return rightTime > leftTime ? 1 : -1;
+  return right.runId.localeCompare(left.runId);
+}
+
+export function sortSubagentRuns(runs: readonly SubagentRun[]): SubagentRun[] {
+  return [...runs].sort(compareSubagentRunsNewestFirst);
+}
+
+/** Every run a source branch spawned, newest-first. The host ledger is the
+ *  only source; the canvas stores no list, current id or count (#48). */
+export function subagentRunsForSource(
+  runs: readonly SubagentRun[],
+  sourceBranchNodeId: string,
+): SubagentRun[] {
+  return sortSubagentRuns(runs.filter((run) => run.sourceBranchNodeId === sourceBranchNodeId));
+}
+
+/**
+ * The run the badge names (#48). An active run wins over a settled one:
+ * an approval wins over any other active run, otherwise the newest active
+ * run. With no active run the newest terminal record is the current one.
+ */
+export function currentSubagentRun(runs: readonly SubagentRun[]): SubagentRun | null {
+  if (runs.length === 0) return null;
+  const active = runs.filter(isActiveRun);
+  if (active.length > 0) {
+    const approvals = active.filter((run) => run.status === 'approval');
+    return sortSubagentRuns(approvals.length > 0 ? approvals : active)[0];
+  }
+  return sortSubagentRuns(runs)[0];
+}
+
+/** The `×N` suffix; a single run has none. */
+export function subagentRunCountSuffix(total: number): string {
+  return total > 1 ? `×${total}` : '';
+}
+
+/** One source branch's badge, derived from its runs. It carries the whole
+ *  newest-first list so the run record can render the same projection. */
+export interface SubagentBadgeProjection {
+  sourceBranchNodeId: string;
+  runs: SubagentRun[];
+  current: SubagentRun;
+  total: number;
+  /** The newest start across the runs, for the tooltip. */
+  latestStartedAt: number | null;
+}
+
+/** `undefined` when the branch has no run: no badge is drawn at all. */
+export function subagentBadgeFor(
+  sourceBranchNodeId: string,
+  runs: readonly SubagentRun[],
+): SubagentBadgeProjection | undefined {
+  const ordered = subagentRunsForSource(runs, sourceBranchNodeId);
+  const current = currentSubagentRun(ordered);
+  if (!current) return undefined;
+  const times = ordered
+    .map(startedAtOf)
+    .filter((time) => Number.isFinite(time));
+  return {
+    sourceBranchNodeId,
+    runs: ordered,
+    current,
+    total: ordered.length,
+    latestStartedAt: times.length > 0 ? Math.max(...times) : null,
+  };
+}
+
+/** The provider's usage blob as one readable line; absent fields are left
+ *  out rather than shown as "undefined". */
+export function subagentUsageText(usage: Record<string, unknown> | null): string | undefined {
+  if (!usage) return undefined;
+  const entries = Object.entries(usage)
+    .filter(([, value]) => value !== undefined && value !== null)
+    .map(([key, value]) => `${key}: ${typeof value === 'object' ? JSON.stringify(value) : String(value)}`);
+  return entries.length > 0 ? entries.join(' · ') : undefined;
+}

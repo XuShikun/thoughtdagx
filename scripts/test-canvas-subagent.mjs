@@ -25,6 +25,7 @@ const ok = (name, cond, detail = '') => {
   if (cond) { passed++; console.log(`  ✓ ${name}`); }
   else { failed++; console.log(`  ✗ ${name}${detail ? ` — ${detail}` : ''}`); }
 };
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
 const {
   createSubagentDriver, DEFAULT_SUBAGENT_TIMEOUT_MS, CANVAS_BRANCH_TOOL,
@@ -545,6 +546,51 @@ console.log('\nA host restart interrupts what was left running');
   await driver.reconcile();
   ok('a terminal record is loaded unchanged', driver.runsOf('s1')[0].status === 'completed'
     && driver.runsOf('s1')[0].result === 'old work', JSON.stringify(driver.runsOf('s1')[0]));
+}
+console.log('\nA restart reconciles only the unfinished runs of a multi-run ledger');
+{
+  const record = (over) => ({
+    parentSessionId: 's1', sourceBranchNodeId: 'b', dispatchTurnId: 't0',
+    endedAt: 200, result: 'report', ...over,
+  });
+  const registry = fakeRegistry({
+    s1: {
+      sessionId: 's1',
+      subagentRuns: [
+        record({ runId: 'run-old', status: 'completed', startedAt: 100, dispatchTurnId: 't1' }),
+        record({ runId: 'run-live', status: 'running', startedAt: 300, endedAt: null, result: null, dispatchTurnId: 't2' }),
+        record({ runId: 'run-waiting', status: 'approval', startedAt: 400, endedAt: null, result: null, dispatchTurnId: 't3' }),
+        record({ runId: 'run-cut', status: 'interrupted', startedAt: 500, endedAt: 600, result: null, dispatchTurnId: 't4' }),
+      ],
+    },
+  });
+  const clock = manualClock(900);
+  const { driver } = harness({ registry, clock });
+  const interrupted = await driver.reconcile();
+  ok('reconcile names every interrupted run, including the ones active at restart',
+    same([...interrupted].sort(), ['run-cut', 'run-live', 'run-waiting']), JSON.stringify(interrupted));
+  const runs = driver.runsOf('s1');
+  ok('all four records of the branch survive the restart', runs.length === 4,
+    JSON.stringify(runs.map((run) => run.runId)));
+  const byId = Object.fromEntries(runs.map((run) => [run.runId, run]));
+  ok('only the active records become interrupted',
+    byId['run-live'].status === 'interrupted' && byId['run-waiting'].status === 'interrupted'
+    && byId['run-old'].status === 'completed' && byId['run-cut'].status === 'interrupted',
+    JSON.stringify(runs.map((run) => [run.runId, run.status])));
+  ok('the reconciled runs are ended now and explain the restart',
+    byId['run-live'].endedAt === 900 && byId['run-waiting'].endedAt === 900
+    && /restart/.test(byId['run-live'].error ?? ''), JSON.stringify([byId['run-live'], byId['run-waiting']]));
+  ok('an already-interrupted record keeps its original end and report',
+    byId['run-cut'].endedAt === 600, JSON.stringify(byId['run-cut']));
+  ok('the settled record keeps its result', byId['run-old'].result === 'report'
+    && byId['run-old'].endedAt === 200, JSON.stringify(byId['run-old']));
+  ok('every reconciled record is persisted back to the registry',
+    registry.runsOf('s1').filter((run) => run.status === 'interrupted').length === 3
+    && registry.runsOf('s1').find((run) => run.runId === 'run-live')?.endedAt === 900,
+    JSON.stringify(registry.runsOf('s1').map((run) => [run.runId, run.status])));
+  ok('no active run is left to hold a badge at running', driver.activeRunOf('s1') === null);
+  ok('all records stay grouped under their source branch',
+    runs.every((run) => run.sourceBranchNodeId === 'b'));
 }
 
 console.log('\nThe bridge routes dispatch and cancel through the driver');

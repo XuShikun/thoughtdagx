@@ -97,7 +97,13 @@ import {
 import type {
   CrossContextSessionReference,
 } from './session-reference-resolver';
-import { buildDispatchInstruction } from './subagent';
+import {
+  buildDispatchInstruction,
+  isActiveRun,
+  subagentBadgeFor,
+  subagentRunsForSource,
+  type SubagentBadgeProjection,
+} from './subagent';
 import { reconfigureBlankFrame, type NewSessionDraft } from './new-session';
 import {
   buildTurnTimeline,
@@ -188,6 +194,33 @@ export type SubagentDispatchReason =
 export type BeginSubagentDispatchResult =
   | { ok: true; sessionId: string; nodeId: string }
   | { ok: false; reason: SubagentDispatchReason };
+
+/** Why retrying a settled run cannot pre-fill the composer (#48). */
+export type RetrySubagentReason =
+  | 'not-found'
+  | 'active'
+  | 'read-only'
+  | 'read-only-link'
+  | 'turn-in-progress'
+  | 'unsupported';
+
+export type RetrySubagentResult =
+  | { ok: true; sessionId: string; nodeId: string }
+  | { ok: false; reason: RetrySubagentReason };
+
+/** Where a run's Agent card lives, for the badge and the run record (#48). */
+export interface SubagentRunNavigation {
+  sessionId: string;
+  turnId: string;
+  nodeId: string;
+}
+
+/** A badge/run-record reveal. The token distinguishes a repeated reveal of
+ *  the same run, so a card the person folded re-expands (#48). */
+export interface SubagentFocus {
+  runId: string;
+  token: number;
+}
 
 /** Why "open in session" cannot reach a DSH session view (#46). */
 export type OpenSessionDisabledReason =
@@ -499,6 +532,13 @@ export interface SessionTurnData {
   openSessionDisabledReason?: OpenSessionDisabledReason;
   /** Cancel a running subagent from its Agent card (#47). */
   onCancelSubagent?: (sessionId: string, runId: string) => void;
+  /** Retry a settled run: a new dispatch turn, pre-filled in this session's
+   *  composer. Only the Agent card offers it (#48). */
+  onRetrySubagent?: (sessionId: string, runId: string) => void;
+  /** The run a badge or run-record click asked to reveal. The Agent card
+   *  expands again when the token changes (#48). */
+  focusedSubagentRunId?: string;
+  subagentFocusToken?: number;
 }
 
 export type SessionNodeData = SessionFrameData | SessionTurnData;
@@ -576,6 +616,9 @@ export interface SessionCanvasOptions {
   /** Open the DSH session view (#46). The app owns the native navigation; the
    *  canvas only names the session, so the browser tab title never changes. */
   onOpenSession?: (sessionId: string) => void;
+  /** The localized dispatch template. Retry uses it so the pre-filled turn
+   *  follows the UI language; absent, the English template is the default. */
+  dispatchInstructionOf?: (sourceBranchNodeId: string) => string;
 }
 
 /** Either half of a frame's members: a host turn the canvas has seen, or a
@@ -656,6 +699,11 @@ export class SessionCanvas {
   private readonly modelsLoading = new Set<string>();
   private readonly configErrors = new Map<string, string>();
   private readonly makeHomeErrors = new Map<string, string>();
+  private dispatchInstructionOf: ((sourceBranchNodeId: string) => string) | undefined;
+  /** The run a badge/run-record click revealed, plus a token so a repeated
+   *  click re-expands a card the person collapsed (#48). Display state only. */
+  private subagentFocus: SubagentFocus | null = null;
+  private subagentFocusToken = 0;
 
   constructor(options: SessionCanvasOptions) {
     this.canvasId = options.canvasId;
@@ -676,6 +724,7 @@ export class SessionCanvas {
     this.canvasLabelOf = options.canvasLabelOf;
     this.onOpenHomeCanvas = options.onOpenHomeCanvas;
     this.onOpenSession = options.onOpenSession;
+    this.dispatchInstructionOf = options.dispatchInstructionOf;
     // Density is DSH's preference, advertised on the boot global; the canvas
     // never grows a setting of its own (ADR 0009).
     this.usageDensity = injectedUsageDensity();
@@ -714,6 +763,7 @@ export class SessionCanvas {
     canvasLabelOf?: (canvasId: string) => string | undefined;
     onOpenHomeCanvas?: (canvasId: string) => void;
     onOpenSession?: (sessionId: string) => void;
+    dispatchInstructionOf?: (sourceBranchNodeId: string) => string;
   }): void {
     if (callbacks.placement) this.placement = callbacks.placement;
     if (callbacks.nodeKind) this.nodeKind = callbacks.nodeKind;
@@ -730,6 +780,7 @@ export class SessionCanvas {
     if (callbacks.canvasLabelOf) this.canvasLabelOf = callbacks.canvasLabelOf;
     if (callbacks.onOpenHomeCanvas) this.onOpenHomeCanvas = callbacks.onOpenHomeCanvas;
     this.onOpenSession = callbacks.onOpenSession;
+    this.dispatchInstructionOf = callbacks.dispatchInstructionOf;
   }
 
   subscribe = (listener: () => void): (() => void) => {
@@ -1092,6 +1143,14 @@ export class SessionCanvas {
               ? undefined
               : this.dispatchErrors.get(entry.turn.turnId),
             onCancelSubagent: this.handleCancelSubagent,
+            onRetrySubagent: this.handleRetrySubagent,
+            ...(this.subagentFocus
+              && entry.turn.subagentRuns?.some((run) => run.runId === this.subagentFocus?.runId)
+              ? {
+                focusedSubagentRunId: this.subagentFocus.runId,
+                subagentFocusToken: this.subagentFocus.token,
+              }
+              : {}),
             onOpenSession: this.handleOpenSession,
             canOpenSession: this.canOpenSession(frame),
             openSessionDisabledReason: this.openSessionDisabledReasonOf(frame),
@@ -1255,15 +1314,30 @@ export class SessionCanvas {
       };
     }
 
-    const draft = this.composeTurn(target.sessionId);
+    const draft = this.prefillDispatchDraft(target.sessionId, sourceId, options?.instruction);
     if (!draft) return { ok: false, reason: 'turn-in-progress' };
+    return { ok: true, sessionId: target.sessionId, nodeId: draft.nodeId };
+  }
+
+  /** Write the dispatch intent into the session's one unsent draft: the
+   *  branch reference, the mandatory instruction and the dispatch source.
+   *  The person still sends it. Shared by the semantic-cycle entry and
+   *  retry (#47/#48). */
+  private prefillDispatchDraft(
+    sessionId: string,
+    sourceBranchNodeId: string,
+    instruction?: string,
+  ): { nodeId: string } | undefined {
+    const draft = this.composeTurn(sessionId);
+    if (!draft) return undefined;
     const ref = this.doc.pendingTurns.find((turn) => turn.nodeId === draft.nodeId);
-    if (!ref) return { ok: false, reason: 'turn-in-progress' };
-    const instruction = options?.instruction?.trim()
-      || buildDispatchInstruction({ sourceBranchNodeId: sourceId });
+    if (!ref) return undefined;
+    const text = instruction?.trim()
+      || this.dispatchInstructionOf?.(sourceBranchNodeId)
+      || buildDispatchInstruction({ sourceBranchNodeId });
     const question = ref.question.trim()
-      ? `${ref.question.trim()}\n\n${instruction}`
-      : instruction;
+      ? `${ref.question.trim()}\n\n${text}`
+      : text;
     this.doc = upsertPendingTurnRef(this.doc, {
       nodeId: ref.nodeId,
       frameId: ref.frameId,
@@ -1272,7 +1346,7 @@ export class SessionCanvas {
       index: ref.index,
       question,
       ...(ref.position ? { position: ref.position } : {}),
-      dispatchSource: { sourceBranchNodeId: sourceId },
+      dispatchSource: { sourceBranchNodeId },
     });
     // The pending node's question changes, so replace the projection entry
     // with the same turn id; its identity (and any drawn edges) stays.
@@ -1284,7 +1358,7 @@ export class SessionCanvas {
     });
     this.saveSoon();
     this.notify();
-    return { ok: true, sessionId: target.sessionId, nodeId: ref.nodeId };
+    return { nodeId: ref.nodeId };
   }
 
   /** Every reference edge feeding one of these project canvas nodes, with
@@ -2770,6 +2844,10 @@ export class SessionCanvas {
     void this.cancelSubagent(sessionId, runId);
   };
 
+  private readonly handleRetrySubagent = (sessionId: string, runId: string): void => {
+    this.retrySubagent(sessionId, runId);
+  };
+
   private readonly handleUnbind = (sessionId: string): void => {
     void this.unbind(sessionId);
   };
@@ -3532,6 +3610,123 @@ export class SessionCanvas {
     // run locally, so the stable status comes from the host.
     await this.refresh(sessionId).catch(() => {});
     this.notify();
+  }
+
+  // ---- subagent runs (#48) ------------------------------------------------
+
+  /** Every projected run, grouped by source branch and deduped by run id.
+   *  The frames are the only source; an unbound session keeps its runs in the
+   *  host registry but projects no badge here. */
+  private runsBySource(): Map<string, SubagentRun[]> {
+    const bySource = new Map<string, Map<string, SubagentRun>>();
+    for (const frame of this.projection.frames()) {
+      for (const run of frame.subagentRuns ?? []) {
+        let runs = bySource.get(run.sourceBranchNodeId);
+        if (!runs) {
+          runs = new Map();
+          bySource.set(run.sourceBranchNodeId, runs);
+        }
+        // The same record can reach two frames only through a host bug; the
+        // run id is still the identity the card and the list key on.
+        runs.set(run.runId, run);
+      }
+    }
+    const out = new Map<string, SubagentRun[]>();
+    for (const [source, runs] of bySource) out.set(source, [...runs.values()]);
+    return out;
+  }
+
+  /** All runs the host ledger holds for one source branch, newest-first. */
+  subagentRunsOfSource(sourceBranchNodeId: string): SubagentRun[] {
+    return subagentRunsForSource(
+      this.runsBySource().get(sourceBranchNodeId) ?? [],
+      sourceBranchNodeId,
+    );
+  }
+
+  /** The source branch's badge projection: current run, total and the
+   *  newest-first list. This is derived on every read, never persisted. */
+  subagentBadgeOf(sourceBranchNodeId: string): SubagentBadgeProjection | undefined {
+    return subagentBadgeFor(sourceBranchNodeId, this.subagentRunsOfSource(sourceBranchNodeId));
+  }
+
+  /** Every projected source branch's badge in one pass. The canvas node
+   *  layer injects these as transient node data; the run ledger itself is
+   *  never written into the canvas document (#48). */
+  subagentBadges(): Map<string, SubagentBadgeProjection> {
+    const badges = new Map<string, SubagentBadgeProjection>();
+    for (const [sourceBranchNodeId, runs] of this.runsBySource()) {
+      const badge = subagentBadgeFor(sourceBranchNodeId, runs);
+      if (badge) badges.set(sourceBranchNodeId, badge);
+    }
+    return badges;
+  }
+
+  private findSubagentRun(runId: string): { frame: FrameProjection; run: SubagentRun } | undefined {
+    for (const frame of this.projection.frames()) {
+      const run = (frame.subagentRuns ?? []).find((candidate) => candidate.runId === runId);
+      if (run) return { frame, run };
+    }
+    return undefined;
+  }
+
+  /** Where this run's Agent card is, or `undefined` when it has no dispatch
+   *  turn or that turn is no longer in the projection (#48). The badge then
+   *  opens the run record instead of a dead jump. */
+  subagentNavigationOf(runId: string): SubagentRunNavigation | undefined {
+    const found = this.findSubagentRun(runId);
+    if (!found) return undefined;
+    const { frame, run } = found;
+    const turnId = run.dispatchTurnId;
+    if (turnId === null) return undefined;
+    const turn = frame.turns.find((candidate) => candidate.turnId === turnId);
+    // The projection keeps a turn the host stopped reporting as an
+    // `unavailable` placeholder; it is readable history, not a live target.
+    if (!turn || turn.status === 'unavailable') return undefined;
+    return {
+      sessionId: frame.sessionId,
+      turnId,
+      nodeId: this.turnNodeIdOf(frame.sessionId, turnId),
+    };
+  }
+
+  /** Jump to a run's dispatch turn and expand its Agent card. A collapsed
+   *  frame is expanded first: its turn nodes are not rendered otherwise.
+   *  Returns `undefined` when the run has no usable dispatch turn. */
+  revealSubagentRun(runId: string): SubagentRunNavigation | undefined {
+    const target = this.subagentNavigationOf(runId);
+    if (!target) return undefined;
+    const frameRef = this.doc.frames.find((frame) => frame.sessionId === target.sessionId);
+    if (frameRef?.collapsed) {
+      this.projection.setCollapsed(target.sessionId, false);
+      this.doc = setFrameCollapsed(this.doc, target.sessionId, false);
+      this.saveSoon();
+    }
+    this.subagentFocus = { runId, token: ++this.subagentFocusToken };
+    this.notify();
+    return target;
+  }
+
+  /** Retry a settled run: a new dispatch turn, pre-filled in the run's own
+   *  session composer. The run is the authority for the branch; the host
+   *  treats the new turn id as the new dispatch's idempotency key (#48). */
+  retrySubagent(sessionId: string, runId: string): RetrySubagentResult {
+    if (!this.provider || typeof this.provider.dispatchSubagent !== 'function') {
+      return { ok: false, reason: 'unsupported' };
+    }
+    const frame = this.projection.frame(sessionId);
+    if (!frame) return { ok: false, reason: 'not-found' };
+    const run = (frame.subagentRuns ?? []).find((candidate) => candidate.runId === runId);
+    if (!run) return { ok: false, reason: 'not-found' };
+    // A retry is a second foreground run; the one-active-run rule would refuse
+    // it anyway. The card shows cancel, not retry, while a run is active.
+    if (isActiveRun(run)) return { ok: false, reason: 'active' };
+    if (!this.writable) return { ok: false, reason: 'read-only' };
+    if (!this.isHome(frame)) return { ok: false, reason: 'read-only-link' };
+    if (!this.canSend(frame)) return { ok: false, reason: 'turn-in-progress' };
+    const draft = this.prefillDispatchDraft(sessionId, run.sourceBranchNodeId);
+    if (!draft) return { ok: false, reason: 'turn-in-progress' };
+    return { ok: true, sessionId, nodeId: draft.nodeId };
   }
 
   /** Unsent turns a frame removal would discard. */
