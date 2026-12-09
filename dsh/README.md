@@ -139,13 +139,22 @@ is dispatched as a subagent run (ADR 0008, #47/#50). Two runners can answer it:
   `canvas-subagent` definition. The adapter supplies the SDK `agents` entry and
   the read-only `get_canvas_branch` tool. It is **off by default** because the
   dispatch turn is executed by the session's LLM provider and the bundled
-  relay does not forward `agents`; a host whose provider forwards the adapter's
-  option fragment supplies a runner.
+  relay does not forward `agents`; a host that owns that query sets
+  `subagentNativeTurn` (the executor of the dispatch turn) and the plugin
+  builds the runner around it. The branch tool requires a per-run token that
+  only the subagent's definition carries, so the dispatch turn's model cannot
+  read the payload into the session history.
 
 ```yaml
 config:
-  # native runner | false. Unset by default: no provider forwards the fragment.
+  # native runner | false. Unset: built when subagentNativeTurn is supplied.
   subagentNative: null
+  # the executor of the dispatch turn's SDK query (provider-owned)
+  subagentNativeTurn: null
+  # SDK handle / approval route / cwd reader for that built runner
+  subagentSdk: null
+  subagentApprove: null
+  subagentCwdOf: null
   # fallback runner | false. Default: the DSH host-fork adapter when available.
   subagentFallback: null
   # external provider name for the host fork (default: claude-code)
@@ -156,10 +165,17 @@ config:
   subagentTimeoutMs: 1800000
 ```
 
-The action appears only when at least one runner is available
-(`capabilities.nativeSubagent`). `subagentNative` and `subagentFallback` also
-accept a full `{ run(ctx), cancel(ctx) }` runner, or `false` to disable that
-path.
+The action appears when at least one runner can be built
+(`capabilities.nativeSubagent`): the host fork when the harness registers an
+external subagent provider, the native runner when a turn executor is
+supplied. With neither, it stays false — an unconfigured host whose provider
+cannot run either path does not advertise the action. `subagentNative` and
+`subagentFallback` also accept a full `{ run(ctx), cancel(ctx) }` runner, or
+`false` to disable that path.
+
+The host-fork provider reports a denial only when it ends the run (it does not
+expose the tools a successful run was denied), so `permission` is the outcome
+of a run the denial stopped, not of every denied tool call.
 
 `npm --prefix dsh run verify:subagent` is the opt-in S3 smoke against a running
 `dsh web`: one completed dispatch and one failed dispatch (an empty compiled

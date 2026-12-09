@@ -386,6 +386,14 @@ console.log('\nThe host wiring chooses a fallback by default')
     createClaudeSubagentAdapters({ ctx, config: { subagentFallback: false } }).fallback === null)
   const off = createClaudeSubagentAdapters({ ctx: {}, config: {} })
   ok('a host without the subagent seam gets no fallback', off.fallback === null)
+
+  const built = createClaudeSubagentAdapters({
+    ctx: {},
+    config: { subagentNativeTurn: async function* () {}, subagentSdk: fakeSdk() },
+    logger: { warn() {} },
+  })
+  ok('a host that supplies the dispatch turn executor gets the shipped native runner',
+    built.native?.available === true, JSON.stringify(built.native ?? null))
   // Leave no activation dangling.
   activations.length = 0
 }

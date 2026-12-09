@@ -469,9 +469,13 @@ export function createFallbackSubagentRunner({
 
 /**
  * The host-startup wiring (#50). Documented defaults:
- *   - `subagentNative` (runner | false): no default. The dispatch turn belongs
- *     to the session's LLM provider; a host whose provider forwards the
- *     adapter's option fragment supplies the runner here.
+ *   - `subagentNative` (runner | false): an explicit runner; `false` disables
+ *     the path. Unset, the plugin builds the runner when the host supplies
+ *     `subagentNativeTurn`, the executor of the dispatch turn's SDK query —
+ *     the session's LLM provider owns that query, so only a provider that
+ *     forwards the adapter's option fragment can supply it.
+ *   - `subagentSdk` / `subagentApprove` / `subagentCwdOf`: optional pieces of
+ *     that built runner (SDK handle, approval route, working-directory reader).
  *   - `subagentFallback` (runner | false): default is the DSH host-fork
  *     adapter when the harness registers an external subagent provider.
  *   - `subagentResolvePayload` (ctx => Promise<string>): default is the payload
@@ -484,7 +488,7 @@ export function createFallbackSubagentRunner({
  * @param {object} [options.logger]
  */
 export function createClaudeSubagentAdapters({ ctx = null, config = {}, logger = console } = {}) {
-  const native = config.subagentNative ?? null
+  const native = nativeFromConfig(config, logger)
   let fallback
   if (config.subagentFallback !== undefined && config.subagentFallback !== null) {
     // An explicit runner is used as is; `false` disables the path.
@@ -501,8 +505,33 @@ export function createClaudeSubagentAdapters({ ctx = null, config = {}, logger =
     fallback = adapter.available ? adapter : null
   }
   return {
-    native: config.subagentNative ?? null,
+    native,
     fallback,
     resolvePayload: config.subagentResolvePayload ?? null,
   }
+}
+
+/**
+ * The native runner, when the host owns the dispatch turn's query. A host
+ * supplies `subagentNativeTurn` (the executor that merges the option fragment
+ * into its SDK query); the plugin builds the runner around it so the fragment
+ * and the run translation always come from one place. An explicit
+ * `subagentNative` runner wins, and `false` disables the path.
+ *
+ * @param {object} config - the plugin config.
+ * @param {object} logger
+ * @returns {object|null}
+ */
+function nativeFromConfig(config, logger) {
+  const configured = config.subagentNative ?? null
+  if (configured !== null) return configured === false ? null : configured || null
+  if (typeof config.subagentNativeTurn !== 'function') return null
+  const runner = createNativeSubagentRunner({
+    sdk: config.subagentSdk ?? detectClaudeSdk(),
+    turn: config.subagentNativeTurn,
+    approve: typeof config.subagentApprove === 'function' ? config.subagentApprove : null,
+    cwdOf: typeof config.subagentCwdOf === 'function' ? config.subagentCwdOf : undefined,
+    logger,
+  })
+  return runner.available ? runner : null
 }
