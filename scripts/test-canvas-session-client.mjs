@@ -50,7 +50,7 @@ try {
     'create', 'read', 'events', 'send', 'cancelTurn', 'cancelSubagent', 'fork',
     'previewRewind', 'applyRewind', 'previewRedo', 'redo',
     'reconfigureBlankSession', 'discardBlankSession',
-    'dispatchSubagent', 'importSession', 'releaseRuntime',
+    'dispatchSubagent', 'importSession', 'releaseRuntime', 'convertSession',
     'setModel', 'setPermissionMode', 'acquireLease', 'discoverSources',
   ];
   ok('every SessionProvider action is declared', same([...SESSION_ACTIONS].sort(), [...providerActions].sort()), JSON.stringify(SESSION_ACTIONS));

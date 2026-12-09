@@ -92,6 +92,7 @@ export default function SessionTurnNode({ data, selected }: NodeProps<ThoughtNod
           selected ? 'border-accent/60 ring-1 ring-accent/30' : 'border-line'
         } ${value.status === 'unavailable' ? 'opacity-70 border-dashed' : ''}`}
         data-session-turn={value.turnId}
+        data-session-turn-converted={value.converted ? '' : undefined}
         data-session-turn-map
       >
         {approvalPending && (
@@ -228,6 +229,7 @@ export default function SessionTurnNode({ data, selected }: NodeProps<ThoughtNod
         selected ? 'border-accent/60 ring-1 ring-accent/30' : 'border-line'
       } ${value.status === 'unavailable' ? 'opacity-70 border-dashed' : ''}`}
       data-session-turn={value.turnId}
+      data-session-turn-converted={value.converted ? '' : undefined}
     >
       {/* The corner badge is the turn-level approval reminder; the frame
           ribbon and the sidebar carry the same signal at their levels (#46). */}

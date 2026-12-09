@@ -1615,6 +1615,10 @@ export async function apply(ctx, config) {
     redosOf: (sessionId) => registry?.get?.(sessionId)?.redos ?? [],
     // One home canvas per session (#39); every other canvas reads it as a link.
     homeCanvasOf: (sessionId) => registry?.get?.(sessionId)?.homeCanvasId ?? null,
+    // In-place conversion (#44): the `converted` fact is the client's only way
+    // to tell an ordinary canvas frame from a live session after the home was
+    // released.
+    convertedOf: (sessionId) => registry?.get?.(sessionId)?.converted ?? null,
     subscribeHome: (sessionId, listener) => homeChanges.subscribe(sessionId, listener),
     // Import facts (#42): the lock reason and divergence are registry facts,
     // and the recovery actions need the source/generation they name.

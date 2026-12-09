@@ -438,7 +438,7 @@ try {
   );
   const all = ['create', 'read', 'events', 'send', 'cancelTurn', 'cancelSubagent', 'fork', 'previewRewind', 'applyRewind',
     'previewRedo', 'redo',
-    'reconfigureBlankSession', 'discardBlankSession', 'dispatchSubagent', 'importSession', 'releaseRuntime',
+    'reconfigureBlankSession', 'discardBlankSession', 'dispatchSubagent', 'importSession', 'releaseRuntime', 'convertSession',
     'setModel', 'setPermissionMode', 'acquireLease', 'discoverSources', 'subscribe', 'scanExternalSessions',
     'importGeneration', 'recheckAndTakeOver', 'ignoreExternalTurns', 'bindToCanvas', 'openSession', 'forgetSession', 'approvals', 'openHomeCanvas', 'migrateHome',
     'focusFrame', 'registerWorkspace', 'listWorkspaces', 'pickDirectory', 'releaseCanvas', 'listModels', 'generateCanvas'];
@@ -1400,6 +1400,90 @@ console.log('\nMake-home validates the session and clears a home without touchin
   let missing = null;
   try { await bridge.invoke('migrateHome', { sessionId: 'never-seen', canvasId: 'canvas-b' }); } catch (error) { missing = error; }
   ok('an unknown session is not-found', missing?.code === 'not-found', JSON.stringify(missing && { code: missing.code }));
+}
+
+console.log('\nConversion releases the runtime and writes the converted fact');
+{
+  const registry = createMemoryRegistry({
+    sessions: {
+      'session-live': { provider: 'claude', homeCanvasId: 'canvas-a' },
+      'session-locked': { provider: 'claude', homeCanvasId: 'canvas-a', lease: 'observed', lockReason: 'source-busy' },
+      'session-busy': { provider: 'claude', homeCanvasId: 'canvas-a' },
+      'session-elsewhere': { provider: 'claude', homeCanvasId: 'canvas-x' },
+      'session-gone': { provider: 'claude', homeCanvasId: 'canvas-a', tombstone: true },
+    },
+  });
+  const released = [];
+  const broadcasts = [];
+  const driver = {
+    provider: 'claude',
+    capabilities: () => ({}),
+    async releaseRuntime(sessionId) { released.push(sessionId); },
+    async read(sessionId) { return { sessionId, provider: 'claude' }; },
+  };
+  const bridge = createCanvasBridge({
+    drivers: { claude: driver },
+    registry,
+    runningOf: (sessionId) => (sessionId === 'session-busy' ? 'turn-1' : null),
+    broadcastHome: (sessionId) => broadcasts.push(sessionId),
+  });
+
+  const converted = await bridge.invoke('convertSession', { sessionId: 'session-live', canvasId: 'canvas-a' });
+  ok('conversion returns the fact, a released home and an observed lease',
+    converted.converted?.canvasId === 'canvas-a' && converted.homeCanvasId === null
+    && converted.lease === 'observed' && converted.reused === false,
+    JSON.stringify(converted));
+  ok('the runtime of the converted source is released',
+    released.includes('session-live'), JSON.stringify(released));
+  ok('the record is home-less, observed and converted',
+    registry.get('session-live').homeCanvasId === null
+    && registry.get('session-live').lease === 'observed'
+    && registry.get('session-live').converted?.canvasId === 'canvas-a',
+    JSON.stringify(registry.get('session-live')));
+  ok('the registry reads the state as converted and other canvases are told',
+    registry.stateOf('session-live') === 'converted' && broadcasts.includes('session-live'),
+    JSON.stringify({ state: registry.stateOf('session-live'), broadcasts }));
+  const again = await bridge.invoke('convertSession', { sessionId: 'session-live', canvasId: 'canvas-b' });
+  ok('repeating the conversion is idempotent and never releases twice',
+    again.reused === true && again.converted?.canvasId === 'canvas-a'
+    && released.filter((sessionId) => sessionId === 'session-live').length === 1,
+    JSON.stringify({ again, released }));
+
+  const locked = await bridge.invoke('convertSession', { sessionId: 'session-locked', canvasId: 'canvas-a' });
+  ok('a locked source converts and the lock fact is replaced by conversion',
+    locked.lease === 'observed' && registry.get('session-locked').lockReason === null
+    && registry.get('session-locked').converted?.canvasId === 'canvas-a',
+    JSON.stringify({ locked, record: registry.get('session-locked') }));
+
+  let foreign = null;
+  try { await bridge.invoke('convertSession', { sessionId: 'session-elsewhere', canvasId: 'canvas-a' }); } catch (error) { foreign = error; }
+  ok('a canvas that does not own the session cannot convert it',
+    foreign?.code === 'invalid-state' && foreign?.detail?.reason === 'not-home'
+    && registry.get('session-elsewhere').converted == null
+    && registry.get('session-elsewhere').homeCanvasId === 'canvas-x',
+    JSON.stringify({ code: foreign?.code, reason: foreign?.detail?.reason, record: registry.get('session-elsewhere') }));
+
+  let busy = null;
+  try { await bridge.invoke('convertSession', { sessionId: 'session-busy', canvasId: 'canvas-a' }); } catch (error) { busy = error; }
+  ok('a running turn refuses conversion and writes nothing',
+    busy?.code === 'turn-in-progress' && registry.get('session-busy').converted == null
+    && registry.get('session-busy').homeCanvasId === 'canvas-a',
+    JSON.stringify({ code: busy?.code, record: registry.get('session-busy') }));
+
+  let gone = null;
+  try { await bridge.invoke('convertSession', { sessionId: 'session-gone', canvasId: 'canvas-a' }); } catch (error) { gone = error; }
+  ok('a tombstoned source cannot be converted',
+    gone?.code === 'invalid-state' && gone?.detail?.reason === 'not-live'
+    && registry.get('session-gone').converted == null,
+    JSON.stringify({ code: gone?.code, record: registry.get('session-gone') }));
+
+  let missing = null;
+  try { await bridge.invoke('convertSession', { sessionId: 'never-seen', canvasId: 'canvas-a' }); } catch (error) { missing = error; }
+  ok('an unknown session cannot be converted', missing?.code === 'not-found', JSON.stringify(missing && { code: missing.code }));
+
+  let naked = null;
+  try { await bridge.invoke('convertSession', { sessionId: 'session-live' }); } catch (error) { naked = error; }
+  ok('conversion names the canvas it came from', naked?.code === 'bad-request', JSON.stringify(naked && { code: naked.code }));
 }
 
 console.log('\nDeleting a canvas clears homes, not sessions');

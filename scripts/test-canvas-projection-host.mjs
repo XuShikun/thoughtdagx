@@ -334,6 +334,23 @@ console.log('\nThe driver reads snapshots, lifecycle states and event pages');
   });
   ok('read carries the session home onto the snapshot', (await homeDriver.read('s1')).homeCanvasId === 'canvas-a');
   ok('a session without a home reports null, not a guess', (await homeDriver.read('blank')).homeCanvasId === null);
+
+  // Conversion (#44) is final, outranks the lease states and clears the home;
+  // the converted canvas id is what marks the frame as ordinary canvas data.
+  const convertedDriver = createProjectionDriver({
+    host,
+    stateOf: (id) => (id === 's1' ? 'converted' : null),
+    leaseOf: () => 'observed',
+    homeCanvasOf: () => null,
+    convertedOf: (id) => (id === 's1' ? { canvasId: 'canvas-a' } : null),
+  });
+  const convertedSnapshot = await convertedDriver.read('s1');
+  ok('a converted source reads converted, observed and home-less',
+    convertedSnapshot.status === 'converted' && convertedSnapshot.lease === 'observed'
+    && convertedSnapshot.homeCanvasId === null && convertedSnapshot.convertedCanvasId === 'canvas-a',
+    JSON.stringify(convertedSnapshot));
+  ok('a session without the fact carries no converted canvas',
+    (await convertedDriver.read('blank')).convertedCanvasId === undefined);
   let error = null;
   try { await driver.read('never-seen'); } catch (caught) { error = caught; }
   ok('an unknown session is not-found, not an empty frame', error?.code === 'not-found', String(error?.code));

@@ -376,6 +376,45 @@ export async function createStorageRegistry({ storageDomain, logger = console } 
     })
   }
 
+  /** In-place conversion to canvas compiled context (#44). The source DSH
+   *  session is retained, so the record keeps its lineage and anchors; what
+   *  changes is that the home is released, the lease drops to `observed` (a
+   *  converted source is never written again) and the `converted` fact points
+   *  at the canvas that did it. The first canvas id is sticky: repeating the
+   *  call is an idempotent no-op, never a re-home. */
+  async function recordConversion(sessionId, canvasId) {
+    assertWritable()
+    return mutateMetadata(async () => {
+      const record = current(sessionId)
+      if (!record) throw new SessionError('not-found', `no such session: ${sessionId}`, { sessionId })
+      const reused = record.converted !== null && record.converted !== undefined
+      if (reused) {
+        return {
+          converted: record.converted,
+          lease: record.lease,
+          homeCanvasId: record.homeCanvasId ?? null,
+          reused: true,
+        }
+      }
+      const next = sessionRecord.parse({
+        ...record,
+        converted: { canvasId },
+        homeCanvasId: null,
+        lease: 'observed',
+        // A converted source is read-only for a stronger reason than the lock;
+        // keeping `lockReason` would report it as `locked` instead.
+        lockReason: null,
+      })
+      await sessions.put(sessionId, next)
+      return {
+        converted: next.converted,
+        lease: next.lease,
+        homeCanvasId: next.homeCanvasId ?? null,
+        reused: false,
+      }
+    })
+  }
+
   function sessionsOnCanvas(canvasId) {
     if (!sessions) return []
     return [...sessions.entries()]
@@ -503,6 +542,7 @@ export async function createStorageRegistry({ storageDomain, logger = console } 
     findByProviderSession,
     setHomeCanvas,
     moveHomeCanvas,
+    recordConversion,
     sessionsOnCanvas,
     recordBranch: (sessionId, entry) => appendLedger(sessionId, 'branches', entry),
     recordRewind: (sessionId, entry) => appendLedger(sessionId, 'rewinds', entry),

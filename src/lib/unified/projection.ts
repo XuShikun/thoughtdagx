@@ -87,6 +87,9 @@ export interface FrameProjection {
   /** The one canvas that may write this session. `null` means no home;
    *  `undefined` means the provider did not report the fact (#39). */
   homeCanvasId?: string | null;
+  /** The canvas that converted this session (#44). Conversion clears the home
+   *  but the source marker stays for the registry generation gate. */
+  convertedCanvasId?: string;
   /** Monotonic projection cursor: the last revision applied. */
   cursor: number;
   capabilities: SessionCapabilities;
@@ -168,6 +171,7 @@ export class SessionProjection {
       lease: snapshot.lease,
       link: snapshot.link,
       homeCanvasId: snapshot.homeCanvasId,
+      convertedCanvasId: snapshot.convertedCanvasId,
       cursor: snapshot.cursor,
       capabilities: snapshot.capabilities ?? {},
       collapsed: false,
@@ -191,6 +195,9 @@ export class SessionProjection {
     // A lifecycle snapshot (unavailable, tombstone) carries no placement: keep
     // the last known home instead of turning a link into a writable frame.
     if (snapshot.homeCanvasId !== undefined) frame.homeCanvasId = snapshot.homeCanvasId;
+    // The converted marker is written once and never cleared; absence on a
+    // later read means the provider does not report it, not that it vanished.
+    if (snapshot.convertedCanvasId !== undefined) frame.convertedCanvasId = snapshot.convertedCanvasId;
     frame.capabilities = snapshot.capabilities ?? frame.capabilities;
     frame.fileStateStaleFromTurnId = snapshot.fileStateStaleFromTurnId ?? null;
     frame.redos = snapshot.redos ?? [];

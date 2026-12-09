@@ -57,6 +57,30 @@ export function createMemoryRegistry(seed = {}) {
       return { previous }
     },
 
+    /** In-place conversion (#44): release the home, observe the source and
+     *  record the one canvas that converted it. Repeating is a no-op. */
+    recordConversion(sessionId, canvasId) {
+      const record = records.get(sessionId)
+      if (!record) throw new SessionError('not-found', `no such session: ${sessionId}`, { sessionId })
+      if (record.converted) {
+        return {
+          converted: record.converted,
+          lease: record.lease ?? 'observed',
+          homeCanvasId: record.homeCanvasId ?? null,
+          reused: true,
+        }
+      }
+      const next = {
+        ...record,
+        converted: { canvasId },
+        homeCanvasId: null,
+        lease: 'observed',
+        lockReason: null,
+      }
+      records.set(sessionId, next)
+      return { converted: next.converted, lease: next.lease, homeCanvasId: null, reused: false }
+    },
+
     sessionsOnCanvas(canvasId) {
       return [...records.values()]
         .filter((record) => record.homeCanvasId === canvasId)

@@ -73,6 +73,7 @@ export const SESSION_ACTIONS = [
   'dispatchSubagent',
   'importSession',
   'releaseRuntime',
+  'convertSession',
   'setModel',
   'setPermissionMode',
   'acquireLease',
@@ -171,6 +172,9 @@ export const INVALID_STATE_REASONS = [
   // Forget is the exit for an orphaned record only; a live, locked or
   // tombstoned session keeps its lineage until the frame is unbound (#46).
   'not-orphaned',
+  // Conversion is in place, so only the session's home canvas may write the
+  // converted fact (#44).
+  'not-home',
 ] as const;
 
 export type InvalidStateReason = (typeof INVALID_STATE_REASONS)[number];
@@ -477,6 +481,10 @@ export interface SessionSnapshot {
    *  an explicit "make home" migration (#39). `undefined` means a provider did
    *  not report the fact (older fakes); the canvas treats it as its own. */
   homeCanvasId?: string | null;
+  /** The canvas from which this session was converted to canvas compiled
+   *  context (#44). The fact outlives `homeCanvasId` (conversion clears the
+   *  home) and is what the registry generation gate reads. */
+  convertedCanvasId?: string;
   status: 'blank' | 'idle' | 'running' | 'approval' | 'archived' | 'converted' | 'orphaned' | 'unregistered' | 'tombstone' | 'unavailable' | 'locked' | 'divergence';
   /** Present when a runtime exists or is being acquired; absent/released for
    *  a session that has not started a turn yet. */
@@ -723,6 +731,18 @@ export interface MigrateHomeResult {
   previous: string | null;
 }
 
+/** The in-place conversion of one session into canvas compiled context (#44).
+ *  The host writes the fact, releases the runtime, clears the home and leaves
+ *  the DSH session as the retained source. */
+export interface ConvertSessionResult {
+  sessionId: string;
+  converted: { canvasId: string };
+  lease: Lease;
+  homeCanvasId: string | null;
+  /** A repeat answers the recorded conversion instead of writing again. */
+  reused?: boolean;
+}
+
 /** Canvas teardown: commented sessions keep their records (the session
  *  survives), but their `homeCanvasId` is cleared. */
 export interface ReleaseCanvasResult {
@@ -768,6 +788,10 @@ export interface SessionProvider {
   cancelSubagent(sessionId: string, runId: string): Promise<void>;
   importSession(input: ImportSessionInput): Promise<{ sessionId: string; generation: number; reused?: boolean }>;
   releaseRuntime(sessionId: string): Promise<void>;
+  /** Convert one session in place (#44). The host refuses a running turn and
+   *  accepts a locked source: conversion is a canvas operation, not a write to
+   *  the provider. */
+  convertSession(sessionId: string, canvasId: string): Promise<ConvertSessionResult>;
 
   // ── import recovery (#42) ──
   /** The divergence exit that opens the next generation; the old session is

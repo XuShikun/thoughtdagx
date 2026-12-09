@@ -46,6 +46,7 @@ const ROUTES = Object.freeze([
   { action: 'dispatchSubagent', method: 'POST', pattern: /^\/sessions\/(?<sessionId>[^/]+)\/subagent$/ },
   { action: 'importSession', method: 'POST', pattern: /^\/imports$/ },
   { action: 'releaseRuntime', method: 'POST', pattern: /^\/sessions\/(?<sessionId>[^/]+)\/runtime\/release$/ },
+  { action: 'convertSession', method: 'POST', pattern: /^\/sessions\/(?<sessionId>[^/]+)\/convert$/ },
   { action: 'setModel', method: 'PATCH', pattern: /^\/sessions\/(?<sessionId>[^/]+)\/model$/ },
   { action: 'setPermissionMode', method: 'PATCH', pattern: /^\/sessions\/(?<sessionId>[^/]+)\/permission$/ },
   { action: 'acquireLease', method: 'POST', pattern: /^\/sessions\/(?<sessionId>[^/]+)\/lease$/ },
@@ -392,6 +393,72 @@ export function createCanvasBridge({
     async releaseRuntime(input) {
       const sessionId = requireSessionId(input)
       return callDriver('releaseRuntime', driverFor(sessionId, input), 'releaseRuntime', sessionId)
+    },
+
+    /** In-place conversion (#44). It is a canvas-level fact, not a provider
+     *  write: the source DSH session is retained and must not be running. The
+     *  runtime is released first so no live writer outlives the conversion;
+     *  the record then releases the home and drops to `observed`. Repeating
+     *  the call returns the first conversion unchanged. */
+    async convertSession(input) {
+      const sessionId = requireSessionId(input)
+      if (typeof input.canvasId !== 'string' || input.canvasId === '') {
+        throw new SessionError('bad-request', 'convertSession needs a canvasId', { sessionId })
+      }
+      const record = registry?.get?.(sessionId) ?? null
+      if (!record && registry?.status !== 'unregistered') {
+        throw new SessionError('not-found', `no such session: ${sessionId}`, { sessionId })
+      }
+      if (record?.tombstone || record?.orphaned) {
+        throw new SessionError('invalid-state', `session ${sessionId} cannot be converted`, {
+          sessionId,
+          reason: 'not-live',
+          state: record.tombstone ? 'tombstone' : 'orphaned',
+        })
+      }
+      if (record?.converted) {
+        return {
+          sessionId,
+          converted: record.converted,
+          lease: record.lease ?? 'observed',
+          homeCanvasId: record.homeCanvasId ?? null,
+          reused: true,
+        }
+      }
+      // `canvasId` records provenance, not authority: the same rule as
+      // make-home, checked here so another canvas cannot convert (and so
+      // clear the home of) a session it does not own (#44).
+      if (record?.homeCanvasId !== input.canvasId) {
+        throw new SessionError('invalid-state', `session ${sessionId} does not belong to ${input.canvasId}`, {
+          sessionId,
+          reason: 'not-home',
+          homeCanvasId: record?.homeCanvasId ?? null,
+          canvasId: input.canvasId,
+        })
+      }
+      if (typeof registry?.recordConversion !== 'function') throw unsupported('convertSession')
+      const running = typeof runningOf === 'function'
+        ? runningOf(sessionId, record?.provider ?? null)
+        : null
+      if (running) {
+        throw new SessionError('turn-in-progress', `session ${sessionId} has a running turn`, {
+          sessionId,
+          turnId: running,
+        })
+      }
+      // Write the fact first: once it lands the source is `observed`, so no
+      // new turn can start while the runtime is torn down.
+      const facts = await registry.recordConversion(sessionId, input.canvasId)
+      // A missing driver is not fatal: a converted source needs no runtime.
+      let driver
+      try { driver = driverFor(sessionId, input) } catch { /* nothing to release */ }
+      if (typeof driver?.releaseRuntime === 'function') {
+        // The conversion stands even if teardown fails; ADR 0011's idle
+        // timeout releases the runtime later.
+        await callDriver('releaseRuntime', driver, 'releaseRuntime', sessionId).catch(() => {})
+      }
+      broadcastHome(sessionId)
+      return { sessionId, ...facts }
     },
 
     async setModel(input) {

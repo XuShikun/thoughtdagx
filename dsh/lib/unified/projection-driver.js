@@ -53,6 +53,10 @@ export function createProjectionDriver({
   // host without the hook leaves the fact off, which clients read as "this
   // canvas is home" for compatibility with older providers.
   homeCanvasOf = null,
+  // The canvas that converted this session in place (#44). The registry fact
+  // outlives the cleared home; a converted frame reads as ordinary canvas
+  // content, not as a lifecycle error.
+  convertedOf = () => null,
   // Registry placement changes are broadcast to every open canvas as a
   // payload-free `home` event; the client re-reads the snapshot (#39).
   subscribeHome = null,
@@ -96,6 +100,10 @@ export function createProjectionDriver({
     }
     const generation = generationOf(sessionId)
     if (Number.isInteger(generation)) snapshot.generation = generation
+    const converted = convertedOf(sessionId)
+    if (converted && typeof converted.canvasId === 'string' && converted.canvasId !== '') {
+      snapshot.convertedCanvasId = converted.canvasId
+    }
     if (!LIFECYCLE_STATUS.has(snapshot.status)) {
       if (state === 'divergence') snapshot.status = 'divergence'
       else if (state === 'locked') snapshot.status = 'locked'

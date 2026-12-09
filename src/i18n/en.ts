@@ -1079,6 +1079,9 @@ export const en = {
   'confirm.unbindTitle': 'Remove session from canvas',
   'confirm.unbindMsg': 'Remove this session’s frame from the canvas? Its turns leave the canvas; the session itself stays in the registry and sidebar.',
   'confirm.unbindPending': 'Remove this session’s frame and discard {n} unsent pending turn(s)? The session itself stays in the registry and sidebar.',
+  'confirm.convertTitle': 'Convert session to canvas',
+  'confirm.convertMsg': 'Convert this session in place into ordinary canvas nodes? Its turns stay, including the unsent pending turn. The DSH session is kept as a read-only source, but file rewind (restoring an earlier turn’s files) is no longer available. This cannot be undone.',
+  'confirm.convertLockedMsg': 'Convert this locked session in place? Its locked source is not modified: conversion is a canvas operation. The turns stay, including the unsent pending turn, but file rewind (restoring an earlier turn’s files) is no longer available. This cannot be undone.',
   'confirm.removePendingTitle': 'Remove unsent turn',
   'confirm.removePendingMsg': 'This turn was never sent to the session. Removing it will not replay it.',
 
@@ -1658,6 +1661,18 @@ export const en = {
   'session.composer.leaseConflict': 'Another canvas owns this session',
   'session.composer.divergence': 'The source session moved past this import — choose a divergence exit first',
   'session.composer.converted': 'This session was converted to a canvas — its turns stay readable but cannot be extended here',
+  // In-place conversion (#44). The frame becomes ordinary canvas content; the
+  // DSH session is retained as a read-only source, so every blocker says that
+  // rather than "lifecycle".
+  'session.convert': 'Convert to canvas',
+  'session.convert.hint': 'Turn this session into ordinary canvas nodes; the DSH session is kept as a read-only source',
+  'session.convert.disabled.read-only': 'This canvas or another tab is read-only',
+  'session.convert.disabled.read-only-link': 'Only the session’s home canvas can convert it',
+  'session.convert.disabled.no-home': 'No canvas owns this session; make this canvas its home first',
+  'session.convert.disabled.lifecycle': 'This session is no longer live',
+  'session.convert.disabled.converted': 'This session is already canvas content',
+  'session.convert.disabled.running': 'Wait for the running turn to finish',
+  'session.convert.disabled.unsupported': 'This host cannot convert a session',
   'session.composer.lifecycle': 'This session cannot take a turn in its current state',
   'session.composer.unsupported': 'This host cannot receive turns from the canvas',
   'session.composer.redoPending': 'The redo\'s file restore is incomplete — keep the current files or retry the rewind first',

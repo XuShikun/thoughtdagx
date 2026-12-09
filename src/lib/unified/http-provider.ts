@@ -12,6 +12,7 @@ import {
   type BlankReconfigureInput,
   type BlankReconfigureResult,
   type ClientEvent,
+  type ConvertSessionResult,
   type ForkInput,
   type ForkResult,
   type IgnoreExternalTurnsResult,
@@ -163,6 +164,10 @@ export function createHttpCanvasProvider(base: string): HttpCanvasProvider {
       request<IgnoreExternalTurnsResult>('POST', `/imports/${encode(sessionId)}/ignore`, {}),
     releaseRuntime: (sessionId: string) =>
       request<void>('POST', `/sessions/${encode(sessionId)}/runtime/release`),
+    // In-place conversion (#44): the canvas names itself so the host records
+    // `converted.canvasId`; the body carries no provider content.
+    convertSession: (sessionId: string, canvasId: string) =>
+      request<ConvertSessionResult>('POST', `/sessions/${encode(sessionId)}/convert`, { canvasId }),
     // The one home canvas (#39): only an explicit "make home" (or the unbind
     // that clears it) moves it.
     migrateHome: (sessionId: string, canvasId: string | null) =>

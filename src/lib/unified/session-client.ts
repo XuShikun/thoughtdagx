@@ -12,6 +12,7 @@ import type {
   BlankReconfigureResult,
   Capability,
   ClientEvent,
+  ConvertSessionResult,
   ForkInput,
   ForkResult,
   IgnoreExternalTurnsResult,
@@ -56,6 +57,7 @@ export interface CanvasSessionClient {
   dispatchSubagent(sessionId: string, input: SubagentDispatchInput): Promise<{ runId: string }>;
   importSession(input: ImportSessionInput): Promise<{ sessionId: string; generation: number; reused?: boolean }>;
   releaseRuntime(sessionId: string): Promise<void>;
+  convertSession(sessionId: string, canvasId: string): Promise<ConvertSessionResult>;
 
   importGeneration(input: ImportGenerationInput): Promise<ImportGenerationResult>;
   recheckAndTakeOver(sessionId: string, input?: RecheckInput): Promise<RecheckResult>;
@@ -83,6 +85,13 @@ export function createCanvasSessionClient(provider: SessionProvider): CanvasSess
     cancelTurn: (sessionId, turnId) => provider.cancelTurn(sessionId, turnId),
     releaseRuntime: (sessionId) => provider.releaseRuntime(sessionId),
     importSession: (input) => provider.importSession(input),
+
+    convertSession(sessionId, canvasId) {
+      // Conversion does not need an `owned` lease: a locked source is exactly
+      // what a person may want to convert, and the host repeats the running /
+      // lifecycle checks before it writes the fact (#44).
+      return provider.convertSession(sessionId, canvasId);
+    },
 
     importGeneration(input) {
       if (typeof provider.importGeneration !== 'function') throw unsupported('importGeneration');

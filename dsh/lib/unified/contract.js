@@ -41,6 +41,7 @@ export const SESSION_ACTIONS = Object.freeze([
   'dispatchSubagent',
   'importSession',
   'releaseRuntime',
+  'convertSession',
   'setModel',
   'setPermissionMode',
   'acquireLease',
@@ -118,6 +119,9 @@ export function sessionState(record) {
   if (!record) return null
   if (record.tombstone) return 'tombstone'
   if (record.orphaned) return 'orphaned'
+  // Conversion is final and outranks the lease states: a converted session is
+  // retained as the source but is no longer a live conversation (#44).
+  if (record.converted) return 'converted'
   if (record.divergence) return 'divergence'
   if (record.lease === 'observed') return record.lockReason ? 'locked' : 'observed'
   return 'owned'
@@ -171,6 +175,9 @@ export const INVALID_STATE_REASONS = Object.freeze([
   // Forget is the exit for an orphaned record only; a live, locked or
   // tombstoned session keeps its lineage until the frame is unbound (#46).
   'not-orphaned',
+  // Conversion is in place, so only the session's home canvas may write the
+  // converted fact (#44).
+  'not-home',
 ])
 
 const ERROR_SET = new Set(ERROR_CODES)

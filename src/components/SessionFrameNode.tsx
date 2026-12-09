@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { AlertTriangle, ChevronDown, ChevronLeft, ChevronRight, Download, ExternalLink, FilePlus2, Gauge, Home, Lock, Minimize2, RotateCcw, Send, Settings2, ShieldAlert, SlidersHorizontal, Square, Terminal, Trash2, Unplug, X } from 'lucide-react';
+import { AlertTriangle, ChevronDown, ChevronLeft, ChevronRight, Download, ExternalLink, FilePlus2, Gauge, Home, Layers, Lock, Minimize2, RotateCcw, Send, Settings2, ShieldAlert, SlidersHorizontal, Square, Terminal, Trash2, Unplug, X } from 'lucide-react';
 import type { NodeProps } from '@xyflow/react';
 import type { ThoughtNode as ThoughtNodeType } from '../types';
-import type { MakeHomeDisabledReason, SendDisabledReason, SessionFrameData, SessionStagedChip } from '../lib/unified/session-canvas';
+import type { ConvertDisabledReason, MakeHomeDisabledReason, SendDisabledReason, SessionFrameData, SessionStagedChip } from '../lib/unified/session-canvas';
 import { modelIdOf, type PermissionMode } from '../lib/unified/contract';
 import { useT, fmt, t as ti } from '../i18n';
 import { isViewerMode } from '../lib/viewer';
@@ -24,7 +24,9 @@ const STATUS_VIEW: Record<SessionFrameData['status'], { key: MessageKey; tone: s
   unregistered: { key: 'session.status.unregistered', tone: 'bg-red-500/10 text-red-600 border-red-500/30' },
   unavailable: { key: 'session.status.unavailable', tone: 'bg-red-500/10 text-red-600 border-red-500/30' },
   archived: { key: 'session.status.archived', tone: 'bg-emerald-500/10 text-emerald-700 border-emerald-500/30' },
-  converted: { key: 'session.status.converted', tone: 'bg-emerald-500/10 text-emerald-700 border-emerald-500/30' },
+  // Conversion is not a lifecycle end to shout about: the frame is ordinary
+  // canvas content now, so the pill stays on the neutral palette (#44).
+  converted: { key: 'session.status.converted', tone: 'bg-wash text-ink-muted border-line' },
   orphaned: { key: 'session.status.orphaned', tone: 'bg-red-500/10 text-red-600 border-red-500/30' },
   locked: { key: 'session.status.locked', tone: 'bg-amber-500/10 text-amber-600 border-amber-500/30' },
   divergence: { key: 'session.status.divergence', tone: 'bg-amber-500/10 text-amber-600 border-amber-500/30' },
@@ -50,6 +52,18 @@ const DISABLED_KEY: Record<SendDisabledReason, MessageKey> = {
   unsupported: 'session.composer.unsupported',
   'redo-pending': 'session.composer.redoPending',
   divergence: 'session.composer.divergence',
+};
+
+/** Why conversion is unavailable (#44). A locked source is still legal: the
+ *  conversion never writes to the provider. */
+const CONVERT_DISABLED_KEY: Record<ConvertDisabledReason, MessageKey> = {
+  'read-only': 'session.convert.disabled.read-only',
+  'read-only-link': 'session.convert.disabled.read-only-link',
+  'no-home': 'session.convert.disabled.no-home',
+  lifecycle: 'session.convert.disabled.lifecycle',
+  converted: 'session.convert.disabled.converted',
+  running: 'session.convert.disabled.running',
+  unsupported: 'session.convert.disabled.unsupported',
 };
 
 /** Why "make this the home canvas" is unavailable (#39); the frame still
@@ -201,6 +215,19 @@ export default function SessionFrameNode({ data, selected }: NodeProps<ThoughtNo
     });
     if (ok) value.onRemovePendingTurn?.(value.sessionId, nodeId);
   };
+  // Conversion is in place and irreversible. File rewind is the capability
+  // the person loses, so the confirmation names it explicitly — louder for a
+  // locked source, which is legal to convert precisely because nothing is
+  // written to the provider (#44).
+  const convert = async () => {
+    const ok = await confirmDialog({
+      title: ti('confirm.convertTitle'),
+      message: value.lockReason ? ti('confirm.convertLockedMsg') : ti('confirm.convertMsg'),
+      confirmLabel: ti('session.convert'),
+      danger: true,
+    });
+    if (ok) value.onConvert?.(value.sessionId);
+  };
   // Force is the one destructive takeover path: it needs a second, explicit
   // confirmation that names the risk (#42).
   const forceUnlock = async () => {
@@ -251,11 +278,16 @@ export default function SessionFrameNode({ data, selected }: NodeProps<ThoughtNo
   return (
     <div
       className={`w-full h-full rounded-xl border bg-wash/40 backdrop-blur-[1px] flex flex-col overflow-hidden transition-colors ${
-        selected || value.located ? 'border-accent/60 ring-1 ring-accent/30' : 'border-line'
-      } ${value.located ? 'ring-2 ring-accent/70 shadow-[0_0_0_4px_rgba(109,93,252,0.12)]' : ''} ${
+        value.converted
+          // A converted frame is ordinary canvas content: a solid neutral
+          // stroke, never the accent/lock treatment (#44).
+          ? 'border-line'
+          : selected || value.located ? 'border-accent/60 ring-1 ring-accent/30' : 'border-line'
+      } ${value.located && !value.converted ? 'ring-2 ring-accent/70 shadow-[0_0_0_4px_rgba(109,93,252,0.12)]' : ''} ${
         value.status === 'tombstone' || value.status === 'unregistered' ? 'opacity-70' : ''
       }`}
       data-session-frame={value.sessionId}
+      data-session-frame-converted={value.converted ? '' : undefined}
       data-session-located={value.located ? '' : undefined}
     >
       <div className="h-11 shrink-0 flex items-center gap-2 px-3 bg-card/85 border-b border-line cursor-grab active:cursor-grabbing">
@@ -287,7 +319,7 @@ export default function SessionFrameNode({ data, selected }: NodeProps<ThoughtNo
             {t('session.home.link')}
           </button>
         )}
-        {value.homeState !== 'home' && (
+        {!value.converted && value.homeState !== 'home' && (
           value.canMakeHome ? (
             <button
               className="nodrag text-2xs px-1.5 py-0.5 rounded border border-accent/40 bg-accent/10 text-accent hover:bg-accent/20 shrink-0 flex items-center gap-1"
@@ -312,6 +344,27 @@ export default function SessionFrameNode({ data, selected }: NodeProps<ThoughtNo
             </span>
           ) : null
         )}
+        {!value.converted && value.homeState === 'home' && (
+          <button
+            className={`nodrag text-2xs px-1.5 py-0.5 rounded border shrink-0 flex items-center gap-1 transition-colors ${
+              value.canConvert && !value.converting
+                ? 'border-line bg-wash text-ink-muted hover:text-accent hover:bg-wash/80'
+                : 'border-line bg-wash text-ink-faint cursor-not-allowed'
+            }`}
+            title={value.canConvert
+              ? t('session.convert.hint')
+              : t(CONVERT_DISABLED_KEY[value.convertDisabledReason ?? 'unsupported'])}
+            data-session-convert
+            disabled={!value.canConvert || value.converting}
+            onClick={(event) => {
+              event.stopPropagation();
+              if (value.canConvert && !value.converting) void convert();
+            }}
+          >
+            <Layers size={10} strokeWidth={2} />
+            {t('session.convert')}
+          </button>
+        )}
         {value.makeHomeError && (
           <span
             className="text-2xs px-1.5 py-0.5 rounded border border-red-500/40 bg-red-500/10 text-red-600 shrink-0"
@@ -326,7 +379,7 @@ export default function SessionFrameNode({ data, selected }: NodeProps<ThoughtNo
             {baseName(value.cwd)}
           </span>
         )}
-        {value.inheritedLock && (
+        {!value.converted && value.inheritedLock && (
           <span
             className="text-2xs px-1.5 py-0.5 rounded border border-line bg-wash text-ink-muted shrink-0 flex items-center gap-1"
             title={t('session.branch.inheritedLock')}
@@ -336,7 +389,7 @@ export default function SessionFrameNode({ data, selected }: NodeProps<ThoughtNo
             {t('session.branch.inheritedLock')}
           </span>
         )}
-        {value.lockReason && (
+        {!value.converted && value.lockReason && (
           <span
             className="text-2xs px-1.5 py-0.5 rounded border border-amber-500/40 bg-amber-500/10 text-amber-700 shrink-0 flex items-center gap-1"
             title={t(LOCK_REASON_TEXT[value.lockReason].pill)}
@@ -736,7 +789,10 @@ export default function SessionFrameNode({ data, selected }: NodeProps<ThoughtNo
       {/* The source moved past the import baseline: writing here would act on
           a session the source no longer matches. Neither exit syncs silently;
           the person picks one (#42). */}
-      {!collapsed && value.divergence && (
+      {/* Conversion outranks the import lifecycle: the source may still be
+          divergent, but the frame is ordinary canvas content, so the amber
+          exit banner would contradict its neutral styling (#44). */}
+      {!collapsed && value.divergence && !value.converted && (
         <div
           className="shrink-0 mx-3 mt-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 text-2xs text-amber-700"
           data-session-divergence

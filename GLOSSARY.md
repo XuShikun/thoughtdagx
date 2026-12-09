@@ -160,6 +160,10 @@ _Avoid_: draft frame, placeholder session
 Removing a session's frame, all its turn nodes and incident edges from a canvas; the session survives in the host registry.
 _Avoid_: delete session, detach (a converted session is detached from a runtime, not unbound)
 
+**Session conversion**:
+Turning one DSH session in place into canvas compiled context: the frame and turn chain stay, the unsent pending turn becomes a canvas-native pending node, and the DSH session is retained as a read-only source. The registry records `converted.canvasId`, releases the home and observes the lease; the converted turns can be sent, forked or file-rewound no further.
+_Avoid_: migration (the home moved in the past; this changes what the session is), export (nothing leaves the canvas)
+
 **Canvas document**:
 The per-canvas persisted record of frames, nodes, edges, layout, pending turns and canvas-owned state; it holds no session turn content.
 _Avoid_: canvas (a canvas is the document plus its runtime projection), project

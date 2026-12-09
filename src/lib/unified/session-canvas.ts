@@ -177,6 +177,18 @@ export type SendDisabledReason =
    *  (which seeds the draft) or retry before the child can continue (#37). */
   | 'redo-pending';
 
+/** Why "convert to canvas" cannot start (#44). A running turn is the only
+ *  live blocker; a locked source converts because conversion never writes to
+ *  the provider. */
+export type ConvertDisabledReason =
+  | 'read-only'
+  | 'read-only-link'
+  | 'no-home'
+  | 'lifecycle'
+  | 'converted'
+  | 'running'
+  | 'unsupported';
+
 /** Why "run as subagent" cannot start (#47). The semantic-cycle gate is the
  *  only entry: any other rejection keeps the ordinary injection grammar. */
 export type SubagentDispatchReason =
@@ -397,6 +409,18 @@ export interface SessionFrameData {
   homeCanvasId?: string | null;
   /** The home canvas's display name, when the app can resolve it. */
   homeCanvasLabel?: string;
+  /** This session was converted to canvas compiled context (#44): its frame
+   *  stays as the source marker, but it no longer follows a runtime. */
+  converted: boolean;
+  /** The canvas the conversion was recorded from; absent until converted. */
+  convertedCanvasId?: string;
+  /** An explicit in-place conversion is offered (and legal) for this frame. */
+  canConvert: boolean;
+  /** The concrete blocker when `canConvert` is false. */
+  convertDisabledReason?: ConvertDisabledReason;
+  /** A conversion request is in flight. */
+  converting: boolean;
+  onConvert?: (sessionId: string) => void;
   /** An explicit "make home" is offered (and legal) for this frame. */
   canMakeHome: boolean;
   /** The concrete blocker when `canMakeHome` is false. */
@@ -485,6 +509,9 @@ export interface SessionTurnData {
   sessionId: string;
   turnId: string;
   index: number;
+  /** This turn belongs to a converted session: it is canvas content now and
+   *  carries ordinary node styling, not an agent-turn signature (#44). */
+  converted: boolean;
   status: TurnProjection['status'];
   question?: string;
   answer?: string;
@@ -695,6 +722,8 @@ export class SessionCanvas {
   private readonly pendingPositions = new Map<string, CanvasPosition>();
   /** sessionId -> the pending node a send is waiting on. */
   private readonly sending = new Map<string, { pendingTurnId: string }>();
+  /** Sessions whose in-place conversion is in flight (#44). */
+  private readonly converting = new Set<string>();
   private readonly sendErrors = new Map<string, string>();
   /** Dispatch failures keyed by the dispatch turn: the turn was sent, but the
    *  host refused or failed to start the run (#47). */
@@ -1058,6 +1087,12 @@ export class SessionCanvas {
           homeCanvasLabel: frame.homeCanvasId
             ? this.canvasLabelOf?.(frame.homeCanvasId) ?? frame.homeCanvasId
             : undefined,
+          converted: frame.status === 'converted',
+          convertedCanvasId: frame.convertedCanvasId,
+          canConvert: this.canConvert(frame),
+          convertDisabledReason: this.convertDisabledReason(frame),
+          converting: this.converting.has(frame.sessionId),
+          onConvert: this.handleConvert,
           canMakeHome: this.canMakeHome(frame),
           makeHomeDisabledReason: this.makeHomeDisabledReason(frame),
           makeHomeError: this.makeHomeErrors.get(frame.sessionId),
@@ -1116,6 +1151,11 @@ export class SessionCanvas {
             sessionId: frame.sessionId,
             turnId: entry.turn.turnId,
             index: entry.turn.index,
+            // Conversion keeps the retained DSH source as the turn's
+            // projection (ADR 0005; no canvas copy of turn content). The node
+            // is ordinary canvas content for layout and edges; only its write
+            // actions are gone (#44).
+            converted: frame.status === 'converted',
             status: entry.turn.status,
             question: entry.turn.question,
             answer: entry.turn.answer,
@@ -2816,13 +2856,37 @@ export class SessionCanvas {
   sendDisabledReason(frame: FrameProjection): SendDisabledReason | undefined {
     if (!this.provider || typeof this.provider.send !== 'function') return 'unsupported';
     if (!this.writable) return 'read-only';
+    // Conversion clears the home, so the converted fact must be named before
+    // the placement check; otherwise the composer would say "no home".
+    if (frame.status === 'converted') return 'converted';
     if (!this.isHome(frame)) return frame.homeCanvasId === null ? 'no-home' : 'read-only-link';
-    if (!this.sendable(frame)) {
-      return frame.status === 'converted' ? 'converted' : 'lifecycle';
-    }
+    if (!this.sendable(frame)) return 'lifecycle';
     if (frame.divergence) return 'divergence';
     if (frame.lease !== 'owned') return 'lease-conflict';
     if (this.redoGateOf(frame)) return 'redo-pending';
+    return undefined;
+  }
+
+  /** Whether this frame may be converted in place (#44). */
+  canConvert(frame: FrameProjection): boolean {
+    return this.convertDisabledReason(frame) === undefined;
+  }
+
+  /** `canConvert` as a reason the frame can state. A locked source is legal:
+   *  conversion is a canvas operation and writes nothing to the provider. */
+  convertDisabledReason(frame: FrameProjection): ConvertDisabledReason | undefined {
+    if (!this.provider || typeof this.provider.convertSession !== 'function') return 'unsupported';
+    if (!this.writable) return 'read-only';
+    if (frame.status === 'converted') return 'converted';
+    if (LIFECYCLE_STATUS.has(frame.status)) return 'lifecycle';
+    if (!this.isHome(frame)) return frame.homeCanvasId === null ? 'no-home' : 'read-only-link';
+    // A running turn (or a send about to name one) is the one live blocker:
+    // the host refuses to pull a runtime out from under a write.
+    if (this.converting.has(frame.sessionId)
+      || this.sending.has(frame.sessionId)
+      || frame.turns.some((turn) => turn.status === 'running')) {
+      return 'running';
+    }
     return undefined;
   }
 
@@ -2856,6 +2920,10 @@ export class SessionCanvas {
 
   private readonly handleUnbind = (sessionId: string): void => {
     void this.unbind(sessionId);
+  };
+
+  private readonly handleConvert = (sessionId: string): void => {
+    void this.convertSession(sessionId).catch(() => {});
   };
 
   private readonly handleMakeHome = (sessionId: string): void => {
@@ -3777,6 +3845,49 @@ export class SessionCanvas {
       .reduce((max, turn) => Math.max(max, turn.index), baseline) + 1;
   }
 
+  /** Convert one session in place to canvas compiled context (#44). The host
+   *  writes the fact, clears the home, sets `lease: observed` and releases the
+   *  runtime; the canvas keeps the frame, every turn ref and every pending
+   *  ref (with its staged context). After the re-read no live event is
+   *  followed: a converted session produces no new usage or compaction. */
+  async convertSession(sessionId: string): Promise<void> {
+    const frame = this.projection.frame(sessionId);
+    if (!frame) throw new SessionError('not-found', `no such session: ${sessionId}`, { sessionId });
+    const reason = this.convertDisabledReason(frame);
+    if (reason) {
+      const code = reason === 'unsupported'
+        ? 'unsupported'
+        : reason === 'running'
+          ? 'turn-in-progress'
+          : 'invalid-state';
+      throw new SessionError(code, `session ${sessionId} cannot be converted: ${reason}`, {
+        sessionId,
+        reason,
+      });
+    }
+    const provider = this.provider;
+    if (!provider) throw new SessionError('unsupported', 'no session provider');
+    this.converting.add(sessionId);
+    this.sendErrors.delete(sessionId);
+    this.notify();
+    try {
+      await provider.convertSession(sessionId, this.canvasId);
+      if (this.disposed) return;
+      // The converted fact and the cleared home are host facts: re-read
+      // instead of patching the projection from local optimism.
+      await this.refresh(sessionId);
+      // Historical content stays readable; the stream would only add new
+      // usage/compaction events, so conversion is where it ends.
+      this.stopFollowing(sessionId);
+    } catch (error) {
+      this.sendErrors.set(sessionId, asSessionError(error).message);
+      throw error;
+    } finally {
+      this.converting.delete(sessionId);
+      this.notify();
+    }
+  }
+
   /** Unbind a session frame: remove the frame, its turn refs and its pending
    *  turns from this canvas, then release the runtime immediately (ADR 0011).
    *  The DSH session is not touched: it stays in the registry and sidebar,
@@ -3995,7 +4106,9 @@ export class SessionCanvas {
     this.applySnapshot(snapshot);
     const frameRef = this.doc.frames.find((frame) => frame.sessionId === snapshot.sessionId);
     if (frameRef) this.projection.setCollapsed(sessionId, frameRef.collapsed);
-    this.follow(snapshot);
+    // A converted session is canvas content now: it has no live stream to
+    // follow, and a reload or any later refresh must not re-open one (#44).
+    if (snapshot.status !== 'converted') this.follow(snapshot);
   }
 
   /** The frame is a fact the canvas owns even when the host log is gone:
@@ -4225,7 +4338,8 @@ export class SessionCanvas {
       if (!projected) return;
       if (projected.status === 'tombstone'
         || projected.status === 'unregistered'
-        || projected.status === 'unavailable') return;
+        || projected.status === 'unavailable'
+        || projected.status === 'converted') return;
       const since = projected.cursor;
       let ended = false;
       try {
