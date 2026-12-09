@@ -33,6 +33,13 @@ export function defaultClaudeProjectsDir({ env = process.env, home = homedir() }
 
 export const DEFAULT_PROJECTS_DIR = defaultClaudeProjectsDir()
 
+/** The `~/.claude/projects` directory name for a working directory: every
+ *  separator and dot becomes a dash. One owner for the layout; the sidechain
+ *  path of a subagent run (#50) reuses it. */
+export function claudeProjectSlug(cwd) {
+  return String(cwd).replace(/[/.]/g, '-')
+}
+
 function textParts(content) {
   if (typeof content === 'string') return content
   if (!Array.isArray(content)) return ''
@@ -379,7 +386,7 @@ export async function findClaudeSessionFile(providerSessionId, {
   if (typeof providerSessionId !== 'string' || providerSessionId === '') return null
   const name = `${providerSessionId}.jsonl`
   if (typeof cwd === 'string' && cwd) {
-    const guess = join(projectsDir, cwd.replace(/[/.]/g, '-'), name)
+    const guess = join(projectsDir, claudeProjectSlug(cwd), name)
     if (await canRead(guess)) return guess
   }
   try {

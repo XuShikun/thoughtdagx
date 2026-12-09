@@ -485,9 +485,15 @@ console.log('\nRuntime holds: native shares, fallback takes a slot');
   ok('the fallback reports its mode', dispatched.mode === 'fallback', JSON.stringify(dispatched));
   ok('the fallback takes a runtime slot of its own', runtimes.activeCount() === before + 1,
     `${before} -> ${runtimes.activeCount()} (${JSON.stringify(runtimes.liveRuntimes().map((runtime) => runtime.sessionId))})`);
+  // The synthetic key names no DSH session, so the manager reserves capacity
+  // instead of starting a runtime for it (#50): it is a live slot without a
+  // runtime, and the parent stays live and held for the external child.
+  const key = `s1:subagent:${dispatched.runId}`;
+  ok('the fallback runtime key is a live reserved slot',
+    runtimes.stateOf(key) === 'live', runtimes.stateOf(key));
   const keys = runtimes.liveRuntimes().map((runtime) => runtime.sessionId);
-  ok('the fallback runtime key is unique to the run',
-    keys.includes(`s1:subagent:${dispatched.runId}`), JSON.stringify(keys));
+  ok('a reserved slot is not a DSH runtime',
+    !keys.includes(key) && keys.includes('s1'), JSON.stringify(keys));
   fallbackRunner.answer(0, { result: 'done' });
   await tick(); await tick();
   ok('finishing the fallback releases its slot', runtimes.activeCount() === before,

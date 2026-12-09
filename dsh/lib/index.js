@@ -89,6 +89,7 @@ import { turnBoundariesOf } from './unified/session-projection.js'
 import { createRuntimeManager, DEFAULT_CAPACITY, DEFAULT_IDLE_MS } from './unified/runtime-manager.js'
 import { createTurnDriver } from './unified/turn-driver.js'
 import { createSubagentDriver } from './unified/subagent-driver.js'
+import { createClaudeSubagentAdapters } from './unified/claude-subagent.js'
 import { createStorageRegistry } from './unified/session-registry.js'
 import { createSourceLiveness } from './unified/source-liveness.js'
 import { createOwnRuntimePredicate } from './unified/own-runtime.js'
@@ -1510,20 +1511,28 @@ export async function apply(ctx, config) {
     divergenceOf: (sessionId) => claudeDivergence.check(sessionId),
   })
   // The same-session branch return (#47, ADR 0008). The dispatch turn is the
-  // person's normal turn; this half owns the run it starts. `native` is the
-  // provider's Agent tool (zero-context, shares the parent runtime);
-  // `fallback` is the host fork, which takes its own runtime slot. Neither
-  // adapter ships with the canvas, so a host supplies them through config —
-  // without one the capability is false and the entry stays hidden.
+  // person's normal turn; this half owns the run it starts. The Claude
+  // adapters (#50) supply both runners: `native` is the provider's Agent tool
+  // (zero-context, shares the parent runtime) and `fallback` is the DSH host
+  // fork, which reserves its own runtime slot.
+  //
+  // The native adapter needs the dispatch turn's query, which belongs to the
+  // session's LLM provider. The bundled relay does not forward `agents`, so no
+  // native runner exists by default; a host whose provider forwards the
+  // adapter's option fragment supplies `config.subagentNative`. The host fork
+  // is the default whenever the harness registers an external subagent
+  // provider, so the action works without configuration. `false` disables
+  // either path explicitly.
+  const claudeSubagentAdapters = createClaudeSubagentAdapters({ ctx, config, logger: ctx.logger })
   const claudeSubagent = createSubagentDriver({
     registry,
     runtimes: claudeRuntimes,
     leaseOf: (sessionId) => registry?.get?.(sessionId)?.lease ?? null,
     stateOf: (sessionId) => registry?.stateOf?.(sessionId) ?? null,
     divergenceOf: (sessionId) => claudeDivergence.check(sessionId),
-    native: config?.subagentNative ?? null,
-    fallback: config?.subagentFallback ?? null,
-    resolvePayload: config?.subagentResolvePayload ?? null,
+    native: claudeSubagentAdapters.native,
+    fallback: claudeSubagentAdapters.fallback,
+    resolvePayload: claudeSubagentAdapters.resolvePayload,
     clock: config?.clock,
     timeoutMs: config?.subagentTimeoutMs,
     setTimer: config?.subagentSetTimer,

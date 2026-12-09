@@ -121,6 +121,51 @@ hides the entry rather than offering a failing control.
   queue-at-cap behavior is the plugin's backpressure policy — turns are never
   rejected because of the cap (ADR 0011).
 
+### Branch return as a subagent
+
+A semantic cycle (a branch that would send back into the session it came from)
+is dispatched as a subagent run (ADR 0008, #47/#50). Two runners can answer it:
+
+- **host fork (default)**: the harness runs an external Claude Code subagent
+  through `ctx.subagents` on the compiled branch payload. It is wired whenever
+  the harness registers an external subagent provider
+  (`@deepseek-ai/dsh-subagent-claude-code`); the run takes its own reserved
+  runtime slot (no DSH runtime is started for it) and the parent runtime is
+  held for the run's life. That provider is unattended: a tool that would need
+  human approval is denied, and a run the denial ends is recorded as
+  `permission`; a denial the subagent works around still completes with its
+  report.
+- **native Agent tool**: the session model calls the Agent tool on a
+  `canvas-subagent` definition. The adapter supplies the SDK `agents` entry and
+  the read-only `get_canvas_branch` tool. It is **off by default** because the
+  dispatch turn is executed by the session's LLM provider and the bundled
+  relay does not forward `agents`; a host whose provider forwards the adapter's
+  option fragment supplies a runner.
+
+```yaml
+config:
+  # native runner | false. Unset by default: no provider forwards the fragment.
+  subagentNative: null
+  # fallback runner | false. Default: the DSH host-fork adapter when available.
+  subagentFallback: null
+  # external provider name for the host fork (default: claude-code)
+  subagentFallbackProvider: claude-code
+  # resolve the branch bytes yourself instead of the dispatched payload
+  subagentResolvePayload: null
+  # run timeout (default: 30 minutes)
+  subagentTimeoutMs: 1800000
+```
+
+The action appears only when at least one runner is available
+(`capabilities.nativeSubagent`). `subagentNative` and `subagentFallback` also
+accept a full `{ run(ctx), cancel(ctx) }` runner, or `false` to disable that
+path.
+
+`npm --prefix dsh run verify:subagent` is the opt-in S3 smoke against a running
+`dsh web`: one completed dispatch and one failed dispatch (an empty compiled
+payload, which the runner rejects). It spends one model run and is never part
+of the default test gate.
+
 ## Verified (2026-12)
 
 - `npm run dsh:build && node dsh/scripts/smoke.mjs` opens an empty canvas in a

@@ -188,8 +188,11 @@ export function createSubagentDriver({
     holds.delete(record.runId)
     try {
       runtimes.unhold(hold.key, hold.token)
-      // The fallback owns a runtime of its own; a native run only holds the
-      // parent session's runtime, which stays available for the next turn.
+      // The host fork runs under the parent agent's subagent tree; releasing
+      // the parent mid-run would drain it, so the fallback holds both.
+      if (hold.parent) runtimes.unhold(hold.parent, hold.token)
+      // The fallback owns a runtime slot of its own; a native run only holds
+      // the parent session's runtime, which stays available for the next turn.
       if (hold.own) runtimes.release(hold.key, 'subagent')
     } catch (error) {
       logger.warn?.(`[subagent] could not release ${hold.key}: ${messageOf(error)}`)
@@ -369,11 +372,18 @@ export function createSubagentDriver({
       try { runtimes.hold(sessionId, token) } catch { /* no live runtime yet */ }
     } else {
       // The host-fork fallback runs its own process, so it takes a slot. The
-      // runtime key is unique to this run; release it when the run settles.
+      // runtime key is unique to this run and names no DSH session, so the
+      // manager reserves the slot instead of starting a runtime for it. The
+      // parent runtime is held too: the host fork belongs to the parent
+      // agent's subagent tree and a release would drain it.
       const key = `${sessionId}:subagent:${runId}`
-      holds.set(runId, { key, token, own: true })
+      holds.set(runId, { key, token, own: true, parent: sessionId })
+      // Hold the parent before taking the slot. If the acquire queues, an idle
+      // sweep or an eviction in that window could release the parent runtime;
+      // the later hold would then silently no-op on a missing entry.
+      runtimes.hold(sessionId, token)
       try {
-        await runtimes.acquire(key)
+        await runtimes.acquire(key, { reserve: true })
         runtimes.hold(key, token)
       } catch (error) {
         // A failed start is the run's failure, not the dispatch's: the caller

@@ -99,6 +99,8 @@ export function createRuntimeManager({
         lastUsed: clock(),
         cancelled: false,
         waiter: null,
+        reserved: false,
+        options: null,
       }
       entries.set(sessionId, entry)
     }
@@ -116,7 +118,10 @@ export function createRuntimeManager({
   }
 
   function isIdle(entry) {
-    return entry.state === 'live' && entry.running === 0 && entry.holds.size === 0
+    // A reserved slot stands for work outside this manager (an external
+    // subagent process, #50). Only its holder's release frees it; no turn
+    // end, hold expiry or idle sweep may.
+    return entry.state === 'live' && !entry.reserved && entry.running === 0 && entry.holds.size === 0
   }
 
   function evictOne() {
@@ -134,6 +139,21 @@ export function createRuntimeManager({
     entry.state = 'starting'
     entry.lastUsed = clock()
     const begin = async () => {
+      if (options.reserve === true) {
+        // A reserved slot is capacity for a process the host starts itself
+        // (#50's host-fork subagent). It has no DSH runtime and is never
+        // resumed; the holder releases it when the process settles.
+        if (entry.cancelled) {
+          throw new SessionError('invalid-state', `runtime ${entry.sessionId} was released while starting`, {
+            sessionId: entry.sessionId,
+          })
+        }
+        entry.reserved = true
+        entry.runtime = null
+        entry.state = 'live'
+        entry.lastUsed = clock()
+        return null
+      }
       const version = typeof factory.sdkVersion === 'function' ? factory.sdkVersion() : null
       assertSupportedSdkVersion(version)
       const runtime = await factory.start(entry.sessionId, {
@@ -181,7 +201,9 @@ export function createRuntimeManager({
       if (!entry || entries.get(entry.sessionId) !== entry || entry.state !== 'queued') continue
       const waiter = entry.waiter
       entry.waiter = null
-      const promise = startEntry(entry)
+      const options = entry.options ?? {}
+      entry.options = null
+      const promise = startEntry(entry, options)
       promise.then(waiter.resolve, waiter.reject)
     }
   }
