@@ -26,6 +26,8 @@
 // provider forwards the fragment opts in with `subagentNative`.
 
 import { createRequire } from 'node:module'
+import { randomUUID } from 'node:crypto'
+import { z } from 'zod'
 import { SessionError, messageOf } from './contract.js'
 import { CANVAS_BRANCH_TOOL } from './subagent-driver.js'
 import { DEFAULT_PROJECTS_DIR, claudeProjectSlug } from './claude-source.js'
@@ -58,19 +60,25 @@ export function detectClaudeSdk() {
 /** The zero-context subagent. It has no session history and no rendered parent
  *  system prompt; the only way to the branch is the read-only canvas tool. The
  *  Agent tool is removed so the subagent cannot recurse (ADR 0008). */
-export function canvasSubagentDefinition({ model = null } = {}) {
+export function canvasSubagentDefinition({ model = null, token = null } = {}) {
+  const lines = [
+    'You are a canvas subagent. You start with zero context: you have none of the',
+    'parent session\'s message history and none of its rendered system prompt.',
+    'Call the read-only get_canvas_branch tool to read the frozen branch and its',
+    'upstream closure. Do not write to the canvas. The Agent tool is disabled, so',
+    'you cannot start another subagent. Finish with your report as your last text;',
+    'that report is the dispatch turn\'s tool result and must stand on its own.',
+  ]
+  if (typeof token === 'string' && token !== '') {
+    // The dispatch turn's model never sees this prompt, so the token is what
+    // proves a canvas read comes from the subagent (ADR 0008, #50).
+    lines.push(`When you call get_canvas_branch, pass this dispatch token: ${token}`)
+  }
   return {
     description:
       'Read the frozen canvas branch this dispatch refers to and complete its task. '
       + 'Use get_canvas_branch; do not ask the parent session for context.',
-    prompt: [
-      'You are a canvas subagent. You start with zero context: you have none of the',
-      'parent session\'s message history and none of its rendered system prompt.',
-      'Call the read-only get_canvas_branch tool to read the frozen branch and its',
-      'upstream closure. Do not write to the canvas. The Agent tool is disabled, so',
-      'you cannot start another subagent. Finish with your report as your last text;',
-      'that report is the dispatch turn\'s tool result and must stand on its own.',
-    ].join('\n'),
+    prompt: lines.join('\n'),
     // `tools` is omitted on purpose: the subagent inherits the parent's tool
     // pool, which already contains the canvas MCP server. Only Agent is cut.
     disallowedTools: [AGENT_TOOL],
@@ -169,20 +177,22 @@ export function createNativeSubagentRunner({
     const controller = new AbortController()
     controllers.set(ctx.runId, controller)
     // The SDK ignores per-agent SDK MCP servers, so the canvas tool sits in
-    // the dispatch turn's pool too. It answers only while the canvas-subagent
-    // Agent call is in flight, so the dispatch turn's model cannot pull the
-    // branch bytes into the session history (ADR 0008).
-    const state = { agentInFlight: false }
+    // the dispatch turn's pool too. A per-run token, carried only by the
+    // subagent's definition prompt, proves the reader is the subagent; the
+    // dispatch turn's model never sees it, so it cannot pull the branch bytes
+    // into the session history (ADR 0008).
+    const token = randomUUID()
     try {
       // The branch is read exactly where the instruction says it lives. The
       // payload never enters the turn's prompt, options or history.
       const branchTool = sdk.tool(
         CANVAS_BRANCH_TOOL,
         'Read the frozen canvas branch this subagent was dispatched for. '
-        + 'Read-only; returns the compiled branch and its upstream closure as text.',
-        {},
-        async () => {
-          if (!state.agentInFlight) {
+        + 'Read-only; returns the compiled branch and its upstream closure as text. '
+        + 'Requires the dispatch token from your instructions.',
+        { token: z.string().describe('The dispatch token from your instructions.') },
+        async (args) => {
+          if (typeof args?.token !== 'string' || args.token !== token) {
             return {
               content: [{
                 type: 'text',
@@ -203,7 +213,7 @@ export function createNativeSubagentRunner({
             tools: [branchTool],
           }),
         },
-        agents: { [CANVAS_SUBAGENT]: canvasSubagentDefinition() },
+        agents: { [CANVAS_SUBAGENT]: canvasSubagentDefinition({ token }) },
         // Allow the dispatch turn's Agent call and the canvas read without a
         // per-turn prompt. `Agent` here is the SDK tool name; the definition
         // above already removes it from the subagent itself.
@@ -228,7 +238,7 @@ export function createNativeSubagentRunner({
           : {}),
       }
       const stream = await turn({ instruction, options, run: ctx })
-      return await consume(stream, ctx, state)
+      return await consume(stream, ctx)
     } catch (error) {
       if (isAbort(error, controller)) return { status: 'cancelled', error: 'cancelled by the host' }
       throw error
@@ -237,7 +247,7 @@ export function createNativeSubagentRunner({
     }
   }
 
-  async function consume(stream, ctx, state) {
+  async function consume(stream, ctx) {
     let providerSessionId = null
     let toolUseId = null
     let toolResult = null
@@ -252,10 +262,7 @@ export function createNativeSubagentRunner({
           if (block?.type !== 'tool_use' || !AGENT_TOOL_NAMES.has(block.name) || toolUseId !== null) continue
           const type = block.input?.subagent_type
           // A resumed session may have used other agents; only ours is the run.
-          if (type === undefined || type === CANVAS_SUBAGENT) {
-            toolUseId = block.id
-            state.agentInFlight = true
-          }
+          if (type === undefined || type === CANVAS_SUBAGENT) toolUseId = block.id
         }
       }
       if (message?.type === 'user' && toolUseId !== null) {
@@ -263,7 +270,6 @@ export function createNativeSubagentRunner({
           if (block?.type !== 'tool_result' || block.tool_use_id !== toolUseId) continue
           toolError = block.is_error === true
           toolResult = message.tool_use_result ?? null
-          state.agentInFlight = false
         }
       }
       if (message?.type === 'result') resultMessage = message
@@ -495,7 +501,7 @@ export function createClaudeSubagentAdapters({ ctx = null, config = {}, logger =
     fallback = adapter.available ? adapter : null
   }
   return {
-    native: native || null,
+    native: config.subagentNative ?? null,
     fallback,
     resolvePayload: config.subagentResolvePayload ?? null,
   }

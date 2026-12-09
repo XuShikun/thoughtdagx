@@ -168,31 +168,31 @@ console.log('The native adapter builds the Agent definition, not the payload')
   ok('the adapter reports no error on success', answer.error === undefined)
 }
 
-console.log('\nThe canvas branch opens only while the Agent call runs')
+console.log('\nThe canvas branch needs the dispatch token')
 {
   const sdk = fakeSdk()
   let tool = null
-  let during = null
+  let definition = null
   const runner = createNativeSubagentRunner({
     sdk,
     turn: ({ options }) => {
       tool = options.mcpServers[CANVAS_MCP_SERVER].tools[0]
-      const base = agentRun()
-      return (async function* () {
-        yield base[0]
-        during = await tool.handler({})
-        yield base[1]
-        yield base[2]
-      })()
+      definition = options.agents[CANVAS_SUBAGENT]
+      return streamOf(agentRun())
     },
     logger: { warn() {}, error() {} },
   })
   const answer = await runner.run(runContext())
-  const after = await tool.handler({})
-  ok('the subagent reads the branch inside its Agent call',
-    during?.content?.[0]?.text === 'BRANCH BYTES' && during.isError !== true, JSON.stringify(during))
-  ok('the dispatch turn cannot read the branch outside the call',
-    after?.isError === true, JSON.stringify(after))
+  const token = /dispatch token: ([0-9a-f-]+)/i.exec(definition.prompt)?.[1]
+  const withToken = await tool.handler({ token })
+  const without = await tool.handler({})
+  const guessed = await tool.handler({ token: 'not-the-token' })
+  ok('the subagent definition carries a per-run dispatch token',
+    typeof token === 'string' && token.length > 0, definition.prompt)
+  ok('the token opens the branch',
+    withToken?.content?.[0]?.text === 'BRANCH BYTES' && withToken.isError !== true, JSON.stringify(withToken))
+  ok('the dispatch turn cannot read the branch without the token',
+    without?.isError === true && guessed?.isError === true, JSON.stringify({ without, guessed }))
   ok('the guarded read does not disturb the run', answer.status === 'completed', JSON.stringify(answer))
 }
 
