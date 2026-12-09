@@ -192,6 +192,10 @@ _Avoid_: orphaned, archived
 One execution of a canvas branch by a subagent under a session; its result is the dispatch turn's `tool_result`, and its host-side record is not a session turn.
 _Avoid_: fork run, child session
 
+**Host fork fallback**:
+The dispatch path used when the provider's native Agent tool or a dispatchable target session is unavailable: the host runs an external subagent on the branch payload and records the same `SubagentRun`; it may create a provider session and is not the primary path (ADR 0008).
+_Avoid_: synthetic run, second-class run
+
 **Dispatch turn**:
 The session turn in which the session's model starts a subagent run; it references the source branch but does not carry the branch's payload, and its Agent card shows the run's result.
 _Avoid_: spawn turn, dispatch message
