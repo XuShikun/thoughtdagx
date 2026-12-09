@@ -78,7 +78,8 @@ function classifyError(error) {
  *   `acquire`/`release`). Required: a running subagent must keep its runtime.
  * @param {(sessionId: string) => string|null} [options.leaseOf]
  * @param {(sessionId: string) => string|null} [options.stateOf]
- * @param {(sessionId: string) => object|null} [options.divergenceOf]
+ * @param {(sessionId: string) => Promise<object|null>|object|null} [options.divergenceOf]
+ *   - the shared #42 check; awaited, like the send/fork drivers.
  * @param {object|Function|null} [options.native] - the provider's native Agent
  *   runner: `{ available?: boolean, run(ctx) }` or a function.
  * @param {object|Function|null} [options.fallback] - the host-fork runner with
@@ -315,10 +316,11 @@ export function createSubagentDriver({
         state,
       })
     }
-    if (divergenceOf(sessionId)) {
+    const divergence = await divergenceOf(sessionId)
+    if (divergence) {
       throw new SessionError('divergence', `session ${sessionId} moved past its import baseline`, {
         sessionId,
-        ...divergenceOf(sessionId),
+        ...divergence,
       })
     }
     // A reload can replay the dispatch of a turn the host already started.

@@ -438,10 +438,17 @@ console.log('\nGates mirror the session lifecycle');
     error && `${error.code}/${error.detail?.reason}`);
 }
 {
-  const { driver } = harness({ divergenceOf: () => ({ kind: 'import' }) });
+  // The production predicate is the async #42 `check`; a bare promise must
+  // not read as "divergent" (it did, until S3 caught it).
+  const { driver } = harness({ divergenceOf: async () => ({ kind: 'import' }) });
   const error = await rejection(driver.dispatchSubagent('s1', { sourceBranchNodeId: 'b' }));
   ok('a divergent session is refused', error instanceof SessionError && error.code === 'divergence',
     error && error.code);
+  ok('the divergence facts are awaited, not spread from a promise',
+    error?.detail?.kind === 'import', error && JSON.stringify(error.detail));
+  const clean = harness({ divergenceOf: async () => null })
+  ok('an async clean check does not block the dispatch',
+    (await clean.driver.dispatchSubagent('s1', { sourceBranchNodeId: 'b' }).then(() => true, () => false)) === true)
 }
 {
   const { driver } = harness({ native: false, fallback: false });
