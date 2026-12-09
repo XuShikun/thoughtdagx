@@ -4,8 +4,9 @@ The canvas shows approvals and agent questions but never answers them: the one a
 
 **Decision**
 
+- ADR 0002's client event vocabulary is extended with `refresh`; the ceiling is now turn/text/thinking/tool/approval/usage/compaction/refresh/end.
 - `SessionSnapshot.approvals` is the authoritative read-only list of approval observations the host currently knows; `TurnSnapshot.approval` attaches the same record to the turn it belongs to. A record without `decision` is pending; one with `decision` is the audit of an answer given in the DSH composer.
-- The client event vocabulary gains exactly one payload-free event, `refresh` (optionally `reason: 'approval'`). It carries no approval payload and no revision: the canvas re-reads the snapshot, so a reminder always follows the host's durable facts instead of a racing broadcast. There is no `approval-resolved` client event; a resolution is just another snapshot change signalled by the same refresh.
+- `refresh` is the only new event (optionally `reason: 'approval'`). It carries no approval payload and no revision: the canvas re-reads the snapshot, so a reminder always follows the host's durable facts instead of a racing broadcast. There is no `approval-resolved` client event; a resolution is just another snapshot change signalled by the same refresh.
 - A durable assistant message may carry the turn's complete `thinking` text beside its `delta`. It is detail-timeline content. The map summary is built without it, so reasoning can never leak into the zoomed-out layer.
 - The host delegates every request to the native handler (`next()`), publishes nothing writable, and holds the session's runtime under the approval's lifecycle token (ADR 0011) while the request is pending. The bridge keeps `answerApproval` unsupported.
 
