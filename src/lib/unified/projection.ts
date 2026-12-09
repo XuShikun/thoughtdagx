@@ -63,6 +63,12 @@ export interface FrameProjection {
   provider: string;
   title?: string;
   cwd?: string;
+  /** Import facts (#42): present only for a takeover. */
+  providerSessionId?: string;
+  generation?: number;
+  /** Why an observed session is read-only, and the source leaf that moved. */
+  lockReason?: SessionSnapshot['lockReason'];
+  divergence?: SessionSnapshot['divergence'];
   /** Current `provider/model` route and canvas permission mode (#31). Both
    *  stay switchable after the first turn; provider/cwd stay locked. */
   model?: string;
@@ -137,6 +143,10 @@ export class SessionProjection {
       provider: snapshot.provider,
       title: snapshot.title,
       cwd: snapshot.cwd,
+      providerSessionId: snapshot.providerSessionId,
+      generation: snapshot.generation,
+      lockReason: snapshot.lockReason,
+      divergence: snapshot.divergence,
       model: snapshot.model,
       permissionMode: snapshot.permissionMode,
       status: snapshot.status,
@@ -154,6 +164,10 @@ export class SessionProjection {
     frame.provider = snapshot.provider || frame.provider;
     frame.title = snapshot.title ?? frame.title;
     frame.cwd = snapshot.cwd ?? frame.cwd;
+    frame.providerSessionId = snapshot.providerSessionId ?? frame.providerSessionId;
+    frame.generation = snapshot.generation ?? frame.generation;
+    frame.lockReason = snapshot.lockReason ?? null;
+    frame.divergence = snapshot.divergence ?? null;
     // A switch is a durable fact: absent means the host did not report one.
     frame.model = snapshot.model;
     frame.permissionMode = snapshot.permissionMode;

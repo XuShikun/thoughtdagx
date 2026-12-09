@@ -37,6 +37,10 @@ const IDEMPOTENCY_MEMORY = 64
  * @param {() => object} [options.capabilities] - this driver's optional
  *   surfaces; `queueTurns` changes the second-send behaviour.
  * @param {(sessionId: string) => string|null} [options.leaseOf]
+ * @param {(sessionId: string, input: object) => Promise<void>} [options.preflight]
+ *   - the send/fork check point (#42): divergence and a proven live writer.
+ *   It runs once inside the session queue, before a turn is started, and must
+ *   not change the lease.
  * @param {() => string} [options.requestId] - the host prompt's request id;
  *   DSH stamps it on the user message so the turn can be claimed exactly.
  * @param {(index: number) => string} [options.turnIdOf]
@@ -47,6 +51,7 @@ export function createTurnDriver({
   serialize = createSessionQueue(),
   capabilities = () => ({}),
   leaseOf = () => null,
+  preflight = null,
   requestId = () => `td-${randomUUID()}`,
   turnIdOf = (index) => `turn-${index}`,
 } = {}) {
@@ -114,6 +119,17 @@ export function createTurnDriver({
       }
       const duplicate = recall(sessionId, key)
       if (duplicate) return { turnId: duplicate }
+
+      // Divergence (#42) and a later proven holder are checked here, inside
+      // the single writer queue and before any runtime is acquired. The check
+      // never changes the lease: an acquisition is an explicit recheck.
+      if (typeof preflight === 'function') {
+        try {
+          await preflight(sessionId, input)
+        } catch (error) {
+          throw asSessionError(error)
+        }
+      }
 
       let current = inflight.get(sessionId)
       if (current) {

@@ -151,6 +151,9 @@ export type SendDisabledReason =
   /** No canvas owns this session; an explicit "make home" is required (#39). */
   | 'no-home'
   | 'lease-conflict'
+  /** The source moved past the import baseline: pick one of the two exits
+   *  before writing (#42). */
+  | 'divergence'
   | 'converted'
   | 'lifecycle'
   | 'unsupported'
@@ -184,6 +187,8 @@ export type RedoDisabledReason =
   /** No canvas owns this session; an explicit "make home" is required (#39). */
   | 'no-home'
   | 'lease-conflict'
+  /** The source moved past the import baseline (#42). */
+  | 'divergence'
   | 'lifecycle'
   | 'unsupported'
   | 'not-completed'
@@ -299,6 +304,21 @@ export interface SessionFrameData {
   makeHomeError?: string;
   onMakeHome?: (sessionId: string) => void;
   onOpenHomeCanvas?: (canvasId: string) => void;
+  /** Import lock/divergence facts and the explicit exits (#42). */
+  lockReason?: FrameProjection['lockReason'];
+  divergence?: FrameProjection['divergence'];
+  /** The import generation this frame was created from. The re-import exit
+   *  names generation + 1. */
+  generation?: FrameProjection['generation'];
+  canRecheck: boolean;
+  /** Only an `unverified` lock can be force-unlocked (with a second
+   *  confirmation and the risk copy in the frame, #42). */
+  canForceUnlock: boolean;
+  canIgnoreExternalTurns: boolean;
+  canReimportGeneration: boolean;
+  onRecheck?: (sessionId: string, force: boolean) => void;
+  onIgnoreExternalTurns?: (sessionId: string) => void;
+  onReimportGeneration?: (sessionId: string) => void;
   /** This frame is a branch/redo child: its provider and cwd are inherited from
    *  the source session and locked. The header says so; no selector is offered. */
   inheritedLock: boolean;
@@ -826,6 +846,16 @@ export class SessionCanvas {
           makeHomeError: this.makeHomeErrors.get(frame.sessionId),
           onMakeHome: this.handleMakeHome,
           onOpenHomeCanvas: this.handleOpenHomeCanvas,
+          lockReason: frame.lockReason ?? null,
+          divergence: frame.divergence ?? null,
+          generation: frame.generation,
+          canRecheck: this.canRecheck(frame),
+          canForceUnlock: this.canForceUnlock(frame),
+          canIgnoreExternalTurns: this.canIgnoreExternalTurns(frame),
+          canReimportGeneration: this.canReimportGeneration(frame),
+          onRecheck: this.handleRecheck,
+          onIgnoreExternalTurns: this.handleIgnoreExternalTurns,
+          onReimportGeneration: this.handleReimportGeneration,
           fileStateStaleFromTurnId: frame.fileStateStaleFromTurnId ?? undefined,
           redoPartial: partialRedoFor(frame),
           redoGate: this.redoGateOf(frame),
@@ -1297,6 +1327,7 @@ export class SessionCanvas {
       && typeof this.provider.fork === 'function'
       && this.canWriteFrame(frame)
       && frame.lease === 'owned'
+      && !frame.divergence
       && frame.capabilities.forkAnchors === true
       && !LIFECYCLE_STATUS.has(frame.status)
       // The host fixes "no in-flight turn" as a fork precondition (#23 §12);
@@ -1357,11 +1388,19 @@ export class SessionCanvas {
       (ref) => ref.sessionId === sessionId && ref.turnId === turnId,
     )?.nodeId ?? `session-turn:${sessionId}:${turnId}`;
     const branchSource: CanvasBranchSource = { sessionId, turnId, turnNodeId: sourceNodeId };
-    const result = await provider.fork(
-      sessionId,
-      { kind: 'keep', turnId },
-      { seed: options.seed, canvasId: this.canvasId },
-    );
+    let result: ForkResult;
+    try {
+      result = await provider.fork(
+        sessionId,
+        { kind: 'keep', turnId },
+        { seed: options.seed, canvasId: this.canvasId },
+      );
+    } catch (error) {
+      // A fork is a divergence check point too: the host persisted the
+      // mismatch before refusing, so refresh to expose both exits (#42).
+      if (asSessionError(error).code === 'divergence') await this.refresh(sessionId).catch(() => {});
+      throw error;
+    }
     this.doc = addFrame(this.doc, {
       frameId: frameNodeId(result.sessionId),
       sessionId: result.sessionId,
@@ -1499,6 +1538,9 @@ export class SessionCanvas {
     if (!this.writable) return 'read-only';
     if (!this.isHome(frame)) return frame.homeCanvasId === null ? 'no-home' : 'read-only-link';
     if (LIFECYCLE_STATUS.has(frame.status)) return 'lifecycle';
+    // The source moved past the import baseline: every write would act on a
+    // session the source no longer matches (#42).
+    if (frame.divergence) return 'divergence';
     if (frame.lease !== 'owned') return 'lease-conflict';
     if (frame.capabilities.rewindFiles !== true) return 'unsupported';
     if (turn.status !== 'completed') return 'not-completed';
@@ -1711,6 +1753,12 @@ export class SessionCanvas {
         });
       case 'lease-conflict':
         return new SessionError('lease-conflict', `session ${sessionId} is not owned`, detail);
+      case 'divergence':
+        return new SessionError(
+          'divergence',
+          `session ${sessionId} moved past its import baseline`,
+          detail,
+        );
       case 'turn-in-progress':
         return new SessionError('turn-in-progress', 'a turn is already in flight', detail);
       case 'inherited-no-checkpoint':
@@ -1755,6 +1803,12 @@ export class SessionCanvas {
         return new SessionError('invalid-state', 'the canvas is read-only', detail);
       case 'lease-conflict':
         return new SessionError('lease-conflict', `session ${sessionId} is not owned`, detail);
+      case 'divergence':
+        return new SessionError(
+          'divergence',
+          `session ${sessionId} moved past its import baseline`,
+          detail,
+        );
       case 'turn-in-progress':
         return new SessionError('turn-in-progress', 'a turn is already in flight', detail);
       case 'inherited-no-checkpoint':
@@ -1939,6 +1993,147 @@ export class SessionCanvas {
     }
   }
 
+  // ---- import lock and divergence (#42) -----------------------------------
+
+  /** The recovery actions are writes owned by the session's home canvas. */
+  private canManageImport(frame: FrameProjection): boolean {
+    return Boolean(this.provider && this.canWriteFrame(frame) && !LIFECYCLE_STATUS.has(frame.status));
+  }
+
+  /** A locked (observed) import offers an explicit recheck. A divergent one
+   *  must first choose one of its two exits; recheck refuses it. */
+  canRecheck(frame: FrameProjection): boolean {
+    return this.canManageImport(frame)
+      && typeof this.provider?.recheckAndTakeOver === 'function'
+      && !frame.divergence
+      && frame.lease !== 'owned';
+  }
+
+  /** Force is offered only for an `unverified` lock; `source-busy` has no
+   *  force path, and the host refuses one anyway. */
+  canForceUnlock(frame: FrameProjection): boolean {
+    return this.canRecheck(frame) && frame.lockReason === 'unverified';
+  }
+
+  canIgnoreExternalTurns(frame: FrameProjection): boolean {
+    return this.canManageImport(frame)
+      && typeof this.provider?.ignoreExternalTurns === 'function'
+      && Boolean(frame.divergence);
+  }
+
+  canReimportGeneration(frame: FrameProjection): boolean {
+    return this.canManageImport(frame)
+      && typeof this.provider?.importGeneration === 'function'
+      && Boolean(frame.divergence)
+      && typeof frame.providerSessionId === 'string'
+      && frame.providerSessionId !== '';
+  }
+
+  async recheckAndTakeOver(sessionId: string, force = false): Promise<void> {
+    const provider = this.provider;
+    if (!provider || typeof provider.recheckAndTakeOver !== 'function') {
+      throw new SessionError('unsupported', 'this provider cannot recheck an import');
+    }
+    const frame = this.projection.frame(sessionId);
+    if (!frame) throw new SessionError('not-found', `no such session: ${sessionId}`, { sessionId });
+    if (!this.writable) {
+      throw new SessionError('invalid-state', 'the canvas is read-only', { reason: 'unregistered' });
+    }
+    if (!this.isHome(frame)) {
+      throw new SessionError('invalid-state', 'this frame is a read-only link', {
+        sessionId,
+        reason: 'read-only-link',
+      });
+    }
+    try {
+      this.sendErrors.delete(sessionId);
+      await provider.recheckAndTakeOver(sessionId, { force });
+      await this.refresh(sessionId);
+    } catch (error) {
+      this.sendErrors.set(sessionId, asSessionError(error).message);
+      this.notify();
+      throw error;
+    }
+  }
+
+  /** The divergence exit that keeps this DSH session: the baseline advances
+   *  to the source's current leaf and the external turns are ignored. */
+  async ignoreExternalTurns(sessionId: string): Promise<void> {
+    const provider = this.provider;
+    if (!provider || typeof provider.ignoreExternalTurns !== 'function') {
+      throw new SessionError('unsupported', 'this provider cannot ignore external turns');
+    }
+    const frame = this.projection.frame(sessionId);
+    if (!frame) throw new SessionError('not-found', `no such session: ${sessionId}`, { sessionId });
+    if (!this.canWriteFrame(frame)) {
+      throw new SessionError('invalid-state', 'this canvas cannot write this session', {
+        sessionId,
+        reason: this.isHome(frame) ? 'unregistered' : 'read-only-link',
+      });
+    }
+    try {
+      this.sendErrors.delete(sessionId);
+      await provider.ignoreExternalTurns(sessionId);
+      await this.refresh(sessionId);
+    } catch (error) {
+      this.sendErrors.set(sessionId, asSessionError(error).message);
+      this.notify();
+      throw error;
+    }
+  }
+
+  /** The other divergence exit: open generation + 1 beside the old frame.
+   *  The old session is retained untouched (its own divergence stays). */
+  async reimportGeneration(sessionId: string): Promise<void> {
+    const provider = this.provider;
+    if (!provider || typeof provider.importGeneration !== 'function') {
+      throw new SessionError('unsupported', 'this provider cannot re-import a generation');
+    }
+    const frame = this.projection.frame(sessionId);
+    if (!frame) throw new SessionError('not-found', `no such session: ${sessionId}`, { sessionId });
+    if (!frame.providerSessionId) {
+      throw new SessionError('invalid-state', `session ${sessionId} is not an import`, {
+        sessionId,
+        reason: 'not-imported',
+      });
+    }
+    if (!this.canWriteFrame(frame)) {
+      throw new SessionError('invalid-state', 'this canvas cannot write this session', {
+        sessionId,
+        reason: this.isHome(frame) ? 'unregistered' : 'read-only-link',
+      });
+    }
+    const frameRef = this.doc.frames.find((candidate) => candidate.sessionId === sessionId);
+    try {
+      this.sendErrors.delete(sessionId);
+      const result = await provider.importGeneration({
+        provider: frame.provider,
+        providerSessionId: frame.providerSessionId,
+        ...(typeof frame.generation === 'number' ? { generation: frame.generation + 1 } : {}),
+        ...(frame.cwd ? { cwd: frame.cwd } : {}),
+        ...(frame.title ? { title: frame.title } : {}),
+        canvasId: this.canvasId,
+      });
+      const exists = this.doc.frames.some((candidate) => candidate.sessionId === result.sessionId);
+      if (!exists) {
+        this.doc = addFrame(this.doc, {
+          frameId: frameNodeId(result.sessionId),
+          sessionId: result.sessionId,
+          position: frameRef
+            ? { x: frameRef.position.x + FRAME_MIN_WIDTH + 48, y: frameRef.position.y }
+            : this.placement(),
+        });
+        this.saveSoon();
+        this.notify();
+      }
+      await this.refresh(result.sessionId);
+    } catch (error) {
+      this.sendErrors.set(sessionId, asSessionError(error).message);
+      this.notify();
+      throw error;
+    }
+  }
+
   canConfigure(sessionId: string): boolean {
     const frame = this.projection.frame(sessionId);
     return Boolean(
@@ -2054,6 +2249,8 @@ export class SessionCanvas {
     return this.sendable(frame)
       && this.canWriteFrame(frame)
       && frame.lease === 'owned'
+      // A moved source blocks writes until the person chooses an exit (#42).
+      && !frame.divergence
       // A kept child of a partial redo has a working tree that does not match
       // its inherited prefix. It cannot take a turn until the gate is resolved.
       && this.redoGateOf(frame) === undefined;
@@ -2069,6 +2266,7 @@ export class SessionCanvas {
     if (!this.sendable(frame)) {
       return frame.status === 'converted' ? 'converted' : 'lifecycle';
     }
+    if (frame.divergence) return 'divergence';
     if (frame.lease !== 'owned') return 'lease-conflict';
     if (this.redoGateOf(frame)) return 'redo-pending';
     return undefined;
@@ -2100,6 +2298,18 @@ export class SessionCanvas {
 
   private readonly handleMakeHome = (sessionId: string): void => {
     void this.makeHome(sessionId);
+  };
+
+  private readonly handleRecheck = (sessionId: string, force: boolean): void => {
+    void this.recheckAndTakeOver(sessionId, force).catch(() => {});
+  };
+
+  private readonly handleIgnoreExternalTurns = (sessionId: string): void => {
+    void this.ignoreExternalTurns(sessionId).catch(() => {});
+  };
+
+  private readonly handleReimportGeneration = (sessionId: string): void => {
+    void this.reimportGeneration(sessionId).catch(() => {});
   };
 
   private readonly handleOpenHomeCanvas = (canvasId: string): void => {
@@ -2672,8 +2882,14 @@ export class SessionCanvas {
       const failure = asSessionError(error);
       this.sendErrors.set(
         sessionId,
-        failure.code === 'turn-in-progress' ? 'turn-in-progress' : failure.message,
+        failure.code === 'divergence'
+          ? 'divergence'
+          : failure.code === 'turn-in-progress' ? 'turn-in-progress' : failure.message,
       );
+      // The send was the first place to notice a moved source; the host has
+      // persisted the mismatch, so pull it in to render the two exits instead
+      // of leaving the frame stale with only an error line (#42).
+      if (failure.code === 'divergence') await this.refresh(sessionId).catch(() => {});
       this.saveSoon();
     } finally {
       this.sending.delete(sessionId);

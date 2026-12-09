@@ -56,6 +56,13 @@ export function createProjectionDriver({
   // Registry placement changes are broadcast to every open canvas as a
   // payload-free `home` event; the client re-reads the snapshot (#39).
   subscribeHome = null,
+  // Import facts (#42): the lock reason, the recorded divergence, and the
+  // source/generation the recovery actions name. They are registry facts, not
+  // DSH rows, so the projection reads them only here.
+  lockReasonOf = () => null,
+  divergenceFactOf = () => null,
+  providerSessionIdOf = () => null,
+  generationOf = () => null,
 } = {}) {
   if (!host) throw new TypeError('createProjectionDriver needs a host adapter')
 
@@ -67,8 +74,27 @@ export function createProjectionDriver({
     return snapshot
   }
 
+  /** Registry facts that classify a takeover. `locked`/`divergence` are not
+   *  DSH lifecycle ends, so they only replace a live status; a tombstone or
+   *  converted session keeps its lifecycle answer. */
+  function withImportFacts(snapshot, sessionId, state) {
+    snapshot.lockReason = lockReasonOf(sessionId) ?? null
+    snapshot.divergence = divergenceFactOf(sessionId) ?? null
+    const providerSessionId = providerSessionIdOf(sessionId)
+    if (typeof providerSessionId === 'string' && providerSessionId !== '') {
+      snapshot.providerSessionId = providerSessionId
+    }
+    const generation = generationOf(sessionId)
+    if (Number.isInteger(generation)) snapshot.generation = generation
+    if (!LIFECYCLE_STATUS.has(snapshot.status)) {
+      if (state === 'divergence') snapshot.status = 'divergence'
+      else if (state === 'locked') snapshot.status = 'locked'
+    }
+    return snapshot
+  }
+
   function lifecycleSnapshot(sessionId, status) {
-    return withHome({
+    return withImportFacts(withHome({
       sessionId,
       provider,
       lease: leaseOf(sessionId) ?? 'owned',
@@ -77,7 +103,7 @@ export function createProjectionDriver({
       cursor: 0,
       capabilities: {},
       turns: [],
-    }, sessionId)
+    }, sessionId), sessionId, stateOf(sessionId))
   }
 
   async function read(sessionId) {
@@ -121,7 +147,7 @@ export function createProjectionDriver({
     if (staleFrom) projected.fileStateStaleFromTurnId = staleFrom
     const redos = redosOf(sessionId)
     if (Array.isArray(redos) && redos.length > 0) projected.redos = redos
-    return withHome(projected, sessionId)
+    return withImportFacts(withHome(projected, sessionId), sessionId, state)
   }
 
   async function* events(sessionId, since = 0) {

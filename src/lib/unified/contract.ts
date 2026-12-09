@@ -88,6 +88,7 @@ export const BRIDGE_ACTIONS = [
   'scanExternalSessions',
   'importGeneration',
   'recheckAndTakeOver',
+  'ignoreExternalTurns',
   'bindToCanvas',
   'openSession',
   'openHomeCanvas',
@@ -157,6 +158,14 @@ export const INVALID_STATE_REASONS = [
   'token-mismatch',
   'preview-changed',
   'no-partial-redo',
+  // Import generation + 1 is legal only after divergence or conversion; a
+  // deleted session does not unlock it (#42, ADR 0003).
+  'generation-not-allowed',
+  // A recovery action was asked of a session that is not an import (#42).
+  'not-imported',
+  // "Ignore external turns" is a divergence exit; without a recorded
+  // divergence there is nothing to ignore (#42).
+  'not-divergent',
 ] as const;
 
 export type InvalidStateReason = (typeof INVALID_STATE_REASONS)[number];
@@ -336,11 +345,32 @@ export interface ModelOption {
   description?: string;
 }
 
+/** Why an imported session is read-only (#42, ADR 0003). `user-override` is
+ *  an owned lock the person forced: writes are allowed, but a later proven
+ *  holder blocks the next send. */
+export type LockReason = 'source-busy' | 'unverified' | 'user-override';
+
+/** The provider leaf that moved past our baseline (#42). `anchorLeaf` is the
+ *  persisted import leaf, or the last turn's provider anchor for old records. */
+export interface DivergenceFact {
+  providerLeaf: string;
+  anchorLeaf: string;
+}
+
 export interface SessionSnapshot {
   sessionId: string;
   provider: string;
   title?: string;
   cwd?: string;
+  /** The provider session this DSH session took over (#42). Present only for
+   *  an import; the recovery actions name it when opening a generation. */
+  providerSessionId?: string;
+  /** The import generation (0 for the first takeover). */
+  generation?: number;
+  /** Why an observed session is locked; absent when owned (#42). */
+  lockReason?: LockReason | null;
+  /** Set when the source moved past the import baseline (#42). */
+  divergence?: DivergenceFact | null;
   /** The current `provider/model` route, when the host reports it. */
   model?: string;
   /** The current canvas permission mode. */
@@ -353,7 +383,7 @@ export interface SessionSnapshot {
    *  an explicit "make home" migration (#39). `undefined` means a provider did
    *  not report the fact (older fakes); the canvas treats it as its own. */
   homeCanvasId?: string | null;
-  status: 'blank' | 'idle' | 'running' | 'approval' | 'archived' | 'converted' | 'orphaned' | 'unregistered' | 'tombstone' | 'unavailable';
+  status: 'blank' | 'idle' | 'running' | 'approval' | 'archived' | 'converted' | 'orphaned' | 'unregistered' | 'tombstone' | 'unavailable' | 'locked' | 'divergence';
   /** Present when a runtime exists or is being acquired; absent/released for
    *  a session that has not started a turn yet. */
   runtime?: RuntimeState;
@@ -486,6 +516,53 @@ export interface ImportSessionInput {
   canvasId?: string;
 }
 
+/** Re-import the source as the next generation: the divergence exit that keeps
+ *  the old session. The host accepts it only when the previous generation is
+ *  divergent or converted (#42). */
+export interface ImportGenerationInput {
+  provider: string;
+  providerSessionId: string;
+  /** Defaults to the highest known generation + 1. */
+  generation?: number;
+  cwd?: string;
+  title?: string;
+  canvasId?: string;
+}
+
+export interface ImportGenerationResult {
+  sessionId: string;
+  generation: number;
+  providerSessionId?: string;
+  reused?: boolean;
+  divergence?: DivergenceFact | null;
+}
+
+/** The explicit recheck applies the writer tri-state: idle → owned, proven
+ *  holder → source-busy, unprovable → unverified. `force` is legal only for
+ *  an `unverified` lock and records `user-override` (#42). */
+export interface RecheckInput {
+  force?: boolean;
+}
+
+export interface RecheckResult {
+  sessionId: string;
+  providerSessionId?: string;
+  lease: Lease;
+  lockReason: LockReason | null;
+  liveness?: 'live' | 'unknown' | 'none';
+  holders?: unknown[];
+  divergence?: DivergenceFact | null;
+}
+
+/** The other divergence exit: advance the baseline to the source's current
+ *  leaf and continue the current DSH session (#42). */
+export interface IgnoreExternalTurnsResult {
+  sessionId: string;
+  providerSessionId?: string;
+  divergence: null;
+  leaf?: string;
+}
+
 export interface SourceDescriptor {
   provider: string;
   providerSessionId: string;
@@ -532,6 +609,16 @@ export interface SessionProvider {
   dispatchSubagent(sessionId: string, input: SubagentDispatchInput): Promise<{ runId: string }>;
   importSession(input: ImportSessionInput): Promise<{ sessionId: string; generation: number; reused?: boolean }>;
   releaseRuntime(sessionId: string): Promise<void>;
+
+  // ── import recovery (#42) ──
+  /** The divergence exit that opens the next generation; the old session is
+   *  retained. The host enforces divergence/conversion. */
+  importGeneration?(input: ImportGenerationInput): Promise<ImportGenerationResult>;
+  /** Explicitly re-check the source's writer and apply the tri-state. */
+  recheckAndTakeOver?(sessionId: string, input?: RecheckInput): Promise<RecheckResult>;
+  /** Explicitly ignore the external turns: advance the baseline and continue
+   *  the current DSH session. */
+  ignoreExternalTurns?(sessionId: string): Promise<IgnoreExternalTurnsResult>;
 
   setModel?(sessionId: string, model: string): Promise<void>;
   setPermissionMode?(sessionId: string, mode: string): Promise<void>;

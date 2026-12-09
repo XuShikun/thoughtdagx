@@ -83,6 +83,7 @@ function fakeDriver() {
   let activeSends = 0;
   let maxActiveSends = 0;
   let previewRewindCalls = 0;
+  const importCalls = [];
   const make = (id, seed = {}) => {
     const s = {
       sessionId: id, provider: 'claude', cwd: seed.cwd ?? '/work', title: seed.title,
@@ -97,6 +98,7 @@ function fakeDriver() {
     get normalized() { return normalized; },
     get maxActiveSends() { return maxActiveSends; },
     get previewRewindCalls() { return previewRewindCalls; },
+    get importCalls() { return importCalls; },
     seed(id, patch = {}) { return world.has(id) ? Object.assign(world.get(id), patch) : make(id, patch); },
     capabilities() { return { rewindFiles: false, forkAnchors: true }; },
     serialize,
@@ -171,6 +173,37 @@ function fakeDriver() {
         child.turns = kept;
         return { sessionId: childId };
       });
+    },
+    async importGeneration(input) {
+      importCalls.push({ action: 'importGeneration', ...input });
+      const generation = typeof input.generation === 'number' ? input.generation : 1;
+      return {
+        sessionId: `session-import-${generation}`,
+        generation,
+        providerSessionId: input.providerSessionId,
+        reused: false,
+      };
+    },
+    async recheckAndTakeOver(id, input) {
+      importCalls.push({ action: 'recheckAndTakeOver', sessionId: id, ...input });
+      return {
+        sessionId: id,
+        providerSessionId: `provider-${id}`,
+        lease: 'owned',
+        lockReason: null,
+        liveness: 'none',
+        holders: [],
+        divergence: null,
+      };
+    },
+    async ignoreExternalTurns(id) {
+      importCalls.push({ action: 'ignoreExternalTurns', sessionId: id });
+      return {
+        sessionId: id,
+        providerSessionId: `provider-${id}`,
+        divergence: null,
+        leaf: 'leaf-now',
+      };
     },
     async previewRewind() {
       previewRewindCalls++;
@@ -341,8 +374,6 @@ try {
     ['acquireLease', 'POST', `/sessions/${sessionId}/lease`, { lease: 'owned' }],
     ['discoverSources', 'GET', '/sources', undefined],
     ['scanExternalSessions', 'GET', '/imports/scan', undefined],
-    ['importGeneration', 'POST', '/imports/p-1/generation', { generation: 2 }],
-    ['recheckAndTakeOver', 'POST', '/imports/p-1/recheck', {}],
     ['bindToCanvas', 'POST', `/sessions/${sessionId}/bind`, { canvasId: 'canvas-a' }],
     ['registerWorkspace', 'POST', '/workspaces/register', { path: '/work' }],
     ['pickDirectory', 'POST', '/pick-directory', {}],
@@ -353,6 +384,40 @@ try {
     const res = await call(method, path, body);
     ok(`${action}: 501 unsupported names the action`, res.status === 501 && code(res) === 'unsupported' && res.body.error.detail?.action === action, `${res.status} ${JSON.stringify(res.body)}`);
   }
+
+  console.log('\nImport recovery routes delegate to the driver');
+  r = await call('POST', '/imports/p-1/generation', { providerSessionId: 'p-1' });
+  ok(
+    'importGeneration forwards the source without inventing a generation',
+    r.status === 200
+      && result(r).generation === 1
+      && driver.importCalls.at(-1).providerSessionId === 'p-1'
+      && driver.importCalls.at(-1).generation === undefined,
+    `${r.status} ${JSON.stringify(r.body)}`,
+  );
+  r = await call('POST', '/imports/p-1/generation', { providerSessionId: 'p-1', generation: 3 });
+  ok(
+    'importGeneration forwards an explicit generation',
+    r.status === 200 && result(r).generation === 3 && driver.importCalls.at(-1).generation === 3,
+    `${r.status} ${JSON.stringify(r.body)}`,
+  );
+  r = await call('POST', `/imports/${sessionId}/recheck`, { force: true });
+  ok(
+    'recheckAndTakeOver resolves the session and forwards force',
+    r.status === 200
+      && result(r).lease === 'owned'
+      && driver.importCalls.at(-1).sessionId === sessionId
+      && driver.importCalls.at(-1).force === true,
+    `${r.status} ${JSON.stringify(r.body)}`,
+  );
+  r = await call('POST', `/imports/${sessionId}/ignore`, {});
+  ok(
+    'ignoreExternalTurns resolves the session',
+    r.status === 200
+      && result(r).divergence === null
+      && driver.importCalls.at(-1).sessionId === sessionId,
+    `${r.status} ${JSON.stringify(r.body)}`,
+  );
   r = await call('GET', '/models');
   ok(
     'listModels answers the sole provider group without a query',
@@ -364,7 +429,7 @@ try {
     'previewRedo', 'redo',
     'reconfigureBlankSession', 'discardBlankSession', 'dispatchSubagent', 'importSession', 'releaseRuntime',
     'setModel', 'setPermissionMode', 'acquireLease', 'discoverSources', 'subscribe', 'scanExternalSessions',
-    'importGeneration', 'recheckAndTakeOver', 'bindToCanvas', 'openSession', 'openHomeCanvas', 'migrateHome',
+    'importGeneration', 'recheckAndTakeOver', 'ignoreExternalTurns', 'bindToCanvas', 'openSession', 'openHomeCanvas', 'migrateHome',
     'focusFrame', 'registerWorkspace', 'listWorkspaces', 'pickDirectory', 'releaseCanvas', 'answerApproval', 'listModels', 'generateCanvas'];
   ok('the bridge advertises every action, including releaseRuntime', all.every((a) => BRIDGE_ACTIONS.includes(a)) && BRIDGE_ACTIONS.length === all.length, JSON.stringify(BRIDGE_ACTIONS));
   r = await call('POST', `/sessions/${sessionId}/runtime/release`);

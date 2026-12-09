@@ -305,6 +305,35 @@ export async function createStorageRegistry({ storageDomain, logger = console } 
     return turns.get(sessionId)?.turns?.[turnId]
   }
 
+  /** Every anchor a session recorded, in document order. Divergence (#42)
+   *  falls back to the last turn that carries a provider leaf when an old
+   *  import record predates `importSource.leaf`. */
+  function turnAnchorsOf(sessionId) {
+    if (!turns) return []
+    const document = turns.get(sessionId)
+    if (!document) return []
+    return Object.entries(document.turns).map(([turnId, anchor]) => ({ turnId, ...anchor }))
+  }
+
+  /** Every generation of one provider session, for the generation + 1 exit
+   *  and the bridge's path-parameter resolution (#42). */
+  function findByProviderSession(provider, providerSessionId) {
+    if (!sessions) return []
+    // Old records may carry the source facts only under `importSource`; the
+    // divergence baseline already accepts them, so generation lookup must too.
+    const sourceOf = (record) => ({
+      provider: record.provider ?? record.importSource?.provider,
+      providerSessionId: record.providerSessionId ?? record.importSource?.providerSessionId,
+    })
+    return [...sessions.entries()]
+      .filter(([, record]) => {
+        const source = sourceOf(record)
+        return source.providerSessionId === providerSessionId
+          && (provider === undefined || provider === null || source.provider === provider)
+      })
+      .map(([sessionId, record]) => ({ sessionId, record }))
+  }
+
   /** Conditional initial binding: never steal a session already homed elsewhere. */
   async function setHomeCanvas(sessionId, canvasId) {
     assertWritable()
@@ -435,6 +464,8 @@ export async function createStorageRegistry({ storageDomain, logger = console } 
     put,
     saveTurnAnchor,
     loadTurnAnchor,
+    turnAnchorsOf,
+    findByProviderSession,
     setHomeCanvas,
     moveHomeCanvas,
     sessionsOnCanvas,

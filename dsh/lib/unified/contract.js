@@ -52,6 +52,7 @@ export const BRIDGE_ACTIONS = Object.freeze([
   'scanExternalSessions',
   'importGeneration',
   'recheckAndTakeOver',
+  'ignoreExternalTurns',
   'bindToCanvas',
   'openSession',
   'openHomeCanvas',
@@ -140,6 +141,14 @@ export const INVALID_STATE_REASONS = Object.freeze([
   'token-mismatch',
   'preview-changed',
   'no-partial-redo',
+  // Import generation + 1 is legal only after divergence or conversion; a
+  // deleted session does not unlock it (#42, ADR 0003).
+  'generation-not-allowed',
+  // A recovery action was asked of a session that is not an import (#42).
+  'not-imported',
+  // "Ignore external turns" is a divergence exit; without a recorded
+  // divergence there is nothing to ignore (#42).
+  'not-divergent',
 ])
 
 const ERROR_SET = new Set(ERROR_CODES)

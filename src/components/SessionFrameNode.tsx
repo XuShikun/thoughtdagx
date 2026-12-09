@@ -26,6 +26,22 @@ const STATUS_VIEW: Record<SessionFrameData['status'], { key: MessageKey; tone: s
   archived: { key: 'session.status.archived', tone: 'bg-emerald-500/10 text-emerald-700 border-emerald-500/30' },
   converted: { key: 'session.status.converted', tone: 'bg-emerald-500/10 text-emerald-700 border-emerald-500/30' },
   orphaned: { key: 'session.status.orphaned', tone: 'bg-red-500/10 text-red-600 border-red-500/30' },
+  locked: { key: 'session.status.locked', tone: 'bg-amber-500/10 text-amber-600 border-amber-500/30' },
+  divergence: { key: 'session.status.divergence', tone: 'bg-amber-500/10 text-amber-600 border-amber-500/30' },
+};
+
+/** The header pill's wording for an imported session's lock fact (#42). */
+const LOCK_REASON_KEY: Record<NonNullable<SessionFrameData['lockReason']>, MessageKey> = {
+  'source-busy': 'session.lock.source-busy',
+  unverified: 'session.lock.unverified',
+  'user-override': 'session.lock.user-override',
+};
+
+/** The locked banner explains the concrete reason and the exit it allows. */
+const LOCKED_HINT_KEY: Record<NonNullable<SessionFrameData['lockReason']>, MessageKey> = {
+  'source-busy': 'session.import.locked.source-busy',
+  unverified: 'session.import.locked.unverified',
+  'user-override': 'session.import.locked.user-override',
 };
 
 /** One line per concrete blocker; the canvas layer names the code, the UI
@@ -39,6 +55,7 @@ const DISABLED_KEY: Record<SendDisabledReason, MessageKey> = {
   lifecycle: 'session.composer.lifecycle',
   unsupported: 'session.composer.unsupported',
   'redo-pending': 'session.composer.redoPending',
+  divergence: 'session.composer.divergence',
 };
 
 /** Why "make this the home canvas" is unavailable (#39); the frame still
@@ -178,6 +195,26 @@ export default function SessionFrameNode({ data, selected }: NodeProps<ThoughtNo
     });
     if (ok) value.onUnbind?.(value.sessionId);
   };
+  // Force is the one destructive takeover path: it needs a second, explicit
+  // confirmation that names the risk (#42).
+  const forceUnlock = async () => {
+    const ok = await confirmDialog({
+      title: ti('session.import.forceTitle'),
+      message: ti('session.import.forceMessage'),
+      confirmLabel: ti('session.import.forceUnlock'),
+      danger: true,
+    });
+    if (ok) value.onRecheck?.(value.sessionId, true);
+  };
+  const ignoreExternal = async () => {
+    const ok = await confirmDialog({
+      title: ti('session.import.ignoreTitle'),
+      message: ti('session.import.ignoreMessage'),
+      confirmLabel: ti('session.import.ignore'),
+      danger: true,
+    });
+    if (ok) value.onIgnoreExternalTurns?.(value.sessionId);
+  };
   const sendErrorText = value.sendError === 'turn-in-progress'
     ? t('session.runtime.busy')
     : value.sendError === 'lease-conflict'
@@ -287,6 +324,16 @@ export default function SessionFrameNode({ data, selected }: NodeProps<ThoughtNo
           >
             <Lock size={10} strokeWidth={2} />
             {t('session.branch.inheritedLock')}
+          </span>
+        )}
+        {value.lockReason && (
+          <span
+            className="text-2xs px-1.5 py-0.5 rounded border border-amber-500/40 bg-amber-500/10 text-amber-700 shrink-0 flex items-center gap-1"
+            title={t(LOCK_REASON_KEY[value.lockReason])}
+            data-session-lock-reason={value.lockReason}
+          >
+            <Lock size={10} strokeWidth={2} />
+            {t(LOCK_REASON_KEY[value.lockReason])}
           </span>
         )}
         <span className={`text-2xs px-1.5 py-0.5 rounded border shrink-0 ${status.tone}`}>
@@ -574,6 +621,105 @@ export default function SessionFrameNode({ data, selected }: NodeProps<ThoughtNo
                 >
                   {t('session.redo.keep')}
                 </button>
+              </span>
+            )}
+          </div>
+        </div>
+      )}
+      {/* The source moved past the import baseline: writing here would act on
+          a session the source no longer matches. Neither exit syncs silently;
+          the person picks one (#42). */}
+      {!collapsed && value.divergence && (
+        <div
+          className="shrink-0 mx-3 mt-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 text-2xs text-amber-700"
+          data-session-divergence
+        >
+          <div className="flex items-start gap-1.5">
+            <AlertTriangle size={11} strokeWidth={2} className="shrink-0 mt-0.5" />
+            <span
+              className="flex-1 leading-snug"
+              title={fmt(t('session.import.divergenceDetail'), {
+                anchor: value.divergence.anchorLeaf,
+                provider: value.divergence.providerLeaf,
+              })}
+            >
+              {t('session.import.divergence')}
+            </span>
+            {!isViewerMode && (
+              <span className="shrink-0 flex gap-2">
+                {value.canReimportGeneration && (
+                  <button
+                    type="button"
+                    className="nodrag underline hover:no-underline"
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      value.onReimportGeneration?.(value.sessionId);
+                    }}
+                    data-session-import-generation
+                  >
+                    {fmt(t('session.import.reimport'), { n: (value.generation ?? 0) + 1 })}
+                  </button>
+                )}
+                {value.canIgnoreExternalTurns && (
+                  <button
+                    type="button"
+                    className="nodrag underline hover:no-underline"
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      void ignoreExternal();
+                    }}
+                    data-session-ignore-external
+                  >
+                    {t('session.import.ignore')}
+                  </button>
+                )}
+              </span>
+            )}
+          </div>
+        </div>
+      )}
+      {/* A locked import is read-only until the person explicitly rechecks.
+          Only an unverified writer offers the force path (#42). */}
+      {!collapsed && value.status === 'locked' && (
+        <div
+          className="shrink-0 mx-3 mt-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 text-2xs text-amber-700"
+          data-session-locked
+        >
+          <div className="flex items-start gap-1.5">
+            <Lock size={11} strokeWidth={2} className="shrink-0 mt-0.5" />
+            <span className="flex-1 leading-snug">
+              {value.lockReason
+                ? t(LOCKED_HINT_KEY[value.lockReason])
+                : t('session.import.locked.generic')}
+            </span>
+            {!isViewerMode && (
+              <span className="shrink-0 flex gap-2">
+                {value.canRecheck && (
+                  <button
+                    type="button"
+                    className="nodrag underline hover:no-underline"
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      value.onRecheck?.(value.sessionId, false);
+                    }}
+                    data-session-recheck
+                  >
+                    {t('session.import.recheck')}
+                  </button>
+                )}
+                {value.canForceUnlock && (
+                  <button
+                    type="button"
+                    className="nodrag underline hover:no-underline"
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      void forceUnlock();
+                    }}
+                    data-session-force-unlock
+                  >
+                    {t('session.import.forceUnlock')}
+                  </button>
+                )}
               </span>
             )}
           </div>

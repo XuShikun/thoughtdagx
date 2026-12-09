@@ -14,9 +14,14 @@ import type {
   ClientEvent,
   ForkInput,
   ForkResult,
+  IgnoreExternalTurnsResult,
+  ImportGenerationInput,
+  ImportGenerationResult,
   ImportSessionInput,
   Lease,
   NewSessionInput,
+  RecheckInput,
+  RecheckResult,
   RedoInput,
   RedoPreview,
   RedoResult,
@@ -52,6 +57,10 @@ export interface CanvasSessionClient {
   importSession(input: ImportSessionInput): Promise<{ sessionId: string; generation: number; reused?: boolean }>;
   releaseRuntime(sessionId: string): Promise<void>;
 
+  importGeneration(input: ImportGenerationInput): Promise<ImportGenerationResult>;
+  recheckAndTakeOver(sessionId: string, input?: RecheckInput): Promise<RecheckResult>;
+  ignoreExternalTurns(sessionId: string): Promise<IgnoreExternalTurnsResult>;
+
   setModel(sessionId: string, model: string): Promise<void>;
   setPermissionMode(sessionId: string, mode: string): Promise<void>;
   acquireLease(sessionId: string, lease: Lease): Promise<{ lease: Lease }>;
@@ -75,8 +84,29 @@ export function createCanvasSessionClient(provider: SessionProvider): CanvasSess
     releaseRuntime: (sessionId) => provider.releaseRuntime(sessionId),
     importSession: (input) => provider.importSession(input),
 
+    importGeneration(input) {
+      if (typeof provider.importGeneration !== 'function') throw unsupported('importGeneration');
+      return provider.importGeneration(input);
+    },
+
+    recheckAndTakeOver(sessionId, input) {
+      if (typeof provider.recheckAndTakeOver !== 'function') throw unsupported('recheckAndTakeOver');
+      return provider.recheckAndTakeOver(sessionId, input);
+    },
+
+    ignoreExternalTurns(sessionId) {
+      if (typeof provider.ignoreExternalTurns !== 'function') throw unsupported('ignoreExternalTurns');
+      return provider.ignoreExternalTurns(sessionId);
+    },
+
     async send(sessionId, input) {
       const snapshot = await provider.read(sessionId);
+      if (snapshot.divergence) {
+        throw new SessionError('divergence', `session ${sessionId} moved past its import baseline`, {
+          sessionId,
+          ...snapshot.divergence,
+        });
+      }
       if (snapshot.lease !== 'owned') {
         throw new SessionError('lease-conflict', `session ${sessionId} is ${snapshot.lease}; it cannot be written here`, {
           sessionId,
@@ -88,6 +118,12 @@ export function createCanvasSessionClient(provider: SessionProvider): CanvasSess
 
     async fork(sessionId, cut, input = {}) {
       const snapshot = await provider.read(sessionId);
+      if (snapshot.divergence) {
+        throw new SessionError('divergence', `session ${sessionId} moved past its import baseline`, {
+          sessionId,
+          ...snapshot.divergence,
+        });
+      }
       // An unlinked source has nothing safe to fork; the default is refusal.
       // Only the caller's explicit seed choice uses DSH-side context (#36).
       if (snapshot.link !== 'linked' && input.seed !== 'dsh-context') {

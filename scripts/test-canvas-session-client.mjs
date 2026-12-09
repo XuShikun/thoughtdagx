@@ -55,7 +55,7 @@ try {
   ];
   ok('every SessionProvider action is declared', same([...SESSION_ACTIONS].sort(), [...providerActions].sort()), JSON.stringify(SESSION_ACTIONS));
   const bridgeOnly = [
-    'subscribe', 'scanExternalSessions', 'importGeneration', 'recheckAndTakeOver',
+    'subscribe', 'scanExternalSessions', 'importGeneration', 'recheckAndTakeOver', 'ignoreExternalTurns',
     'bindToCanvas', 'openSession', 'openHomeCanvas', 'migrateHome', 'focusFrame',
     'registerWorkspace', 'pickDirectory', 'releaseCanvas', 'answerApproval',
     'listModels', 'generateCanvas',

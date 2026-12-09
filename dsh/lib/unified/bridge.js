@@ -49,6 +49,7 @@ const ROUTES = Object.freeze([
   { action: 'scanExternalSessions', method: 'GET', pattern: /^\/imports\/scan$/ },
   { action: 'importGeneration', method: 'POST', pattern: /^\/imports\/(?<importId>[^/]+)\/generation$/ },
   { action: 'recheckAndTakeOver', method: 'POST', pattern: /^\/imports\/(?<importId>[^/]+)\/recheck$/ },
+  { action: 'ignoreExternalTurns', method: 'POST', pattern: /^\/imports\/(?<importId>[^/]+)\/ignore$/ },
   { action: 'bindToCanvas', method: 'POST', pattern: /^\/sessions\/(?<sessionId>[^/]+)\/bind$/ },
   { action: 'openSession', method: 'POST', pattern: /^\/open-session$/ },
   { action: 'openHomeCanvas', method: 'GET', pattern: /^\/sessions\/(?<sessionId>[^/]+)\/home-canvas$/ },
@@ -145,6 +146,14 @@ export function createCanvasBridge({
     if (typeof result?.generation === 'number') facts.generation = result.generation
     if (typeof result?.providerSessionId === 'string') facts.providerSessionId = result.providerSessionId
     return facts
+  }
+
+  /** The import routes accept either the DSH session id or the provider
+   *  session id; an existing record supplies the other half. */
+  function importRecordOf(input) {
+    const importId = typeof input.importId === 'string' ? input.importId : null
+    const record = importId && typeof registry?.get === 'function' ? registry.get(importId) : null
+    return { importId, record }
   }
 
   async function remember(sessionId, provider, homeCanvasId = null, facts = {}) {
@@ -305,6 +314,58 @@ export function createCanvasBridge({
       const created = await callDriver('importSession', driver, 'importSession', input)
       await remember(created.sessionId, input.provider ?? null, input.canvasId ?? null, sessionFacts(created))
       return created
+    },
+
+    // ── import recovery (#42) ──
+    // The route's `importId` may be the DSH session id or the provider
+    // session id; an existing record supplies the other half.
+    async importGeneration(input) {
+      const { importId, record } = importRecordOf(input)
+      const providerSessionId = typeof input.providerSessionId === 'string' && input.providerSessionId !== ''
+        ? input.providerSessionId
+        : record?.providerSessionId ?? importId
+      if (typeof providerSessionId !== 'string' || providerSessionId === '') {
+        throw new SessionError('bad-request', 'importGeneration needs a provider session id')
+      }
+      // The driver owns "one past the newest known generation"; only an
+      // explicit generation is forwarded from this layer.
+      const generation = typeof input.generation === 'number' ? input.generation : undefined
+      const created = await callDriver('importGeneration', driverFor(null, input), 'importGeneration', {
+        ...input,
+        providerSessionId,
+        ...(generation === undefined ? {} : { generation }),
+      })
+      await remember(
+        created.sessionId,
+        input.provider ?? record?.provider ?? null,
+        input.canvasId ?? null,
+        sessionFacts(created),
+      )
+      return created
+    },
+
+    async recheckAndTakeOver(input) {
+      const { importId, record } = importRecordOf(input)
+      const sessionId = input.sessionId ?? record?.sessionId ?? importId
+      if (typeof sessionId !== 'string' || sessionId === '') {
+        throw new SessionError('bad-request', 'recheckAndTakeOver needs a session id')
+      }
+      return callDriver(
+        'recheckAndTakeOver',
+        driverFor(sessionId, input),
+        'recheckAndTakeOver',
+        sessionId,
+        { force: input.force === true },
+      )
+    },
+
+    async ignoreExternalTurns(input) {
+      const { importId, record } = importRecordOf(input)
+      const sessionId = input.sessionId ?? record?.sessionId ?? importId
+      if (typeof sessionId !== 'string' || sessionId === '') {
+        throw new SessionError('bad-request', 'ignoreExternalTurns needs a session id')
+      }
+      return callDriver('ignoreExternalTurns', driverFor(sessionId, input), 'ignoreExternalTurns', sessionId)
     },
 
     async releaseRuntime(input) {

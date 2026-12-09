@@ -13,8 +13,13 @@ import {
   type ClientEvent,
   type ForkInput,
   type ForkResult,
+  type IgnoreExternalTurnsResult,
+  type ImportGenerationInput,
+  type ImportGenerationResult,
   type ImportSessionInput,
   type Lease,
+  type RecheckInput,
+  type RecheckResult,
   type MigrateHomeResult,
   type ModelOption,
   type NewSessionInput,
@@ -135,6 +140,18 @@ export function createHttpCanvasProvider(base: string): HttpCanvasProvider {
       request<{ runId: string }>('POST', `/sessions/${encode(sessionId)}/subagent`, input),
     importSession: (input: ImportSessionInput) =>
       request<{ sessionId: string; generation: number; reused?: boolean }>('POST', '/imports', input),
+    // The recovery exits (#42). The DSH session id is the route's importId;
+    // a generation request also names the provider session explicitly.
+    importGeneration: (input: ImportGenerationInput) =>
+      request<ImportGenerationResult>(
+        'POST',
+        `/imports/${encode(input.providerSessionId)}/generation`,
+        input,
+      ),
+    recheckAndTakeOver: (sessionId: string, input?: RecheckInput) =>
+      request<RecheckResult>('POST', `/imports/${encode(sessionId)}/recheck`, input ?? {}),
+    ignoreExternalTurns: (sessionId: string) =>
+      request<IgnoreExternalTurnsResult>('POST', `/imports/${encode(sessionId)}/ignore`, {}),
     releaseRuntime: (sessionId: string) =>
       request<void>('POST', `/sessions/${encode(sessionId)}/runtime/release`),
     // The one home canvas (#39): only an explicit "make home" (or the unbind

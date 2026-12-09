@@ -93,6 +93,10 @@ export function createImportDriver({
   host,
   registry,
   liveness,
+  // The shared divergence tracker (#42). Import compares the source's current
+  // leaf with the persisted baseline before opening an existing generation;
+  // a mismatch is recorded, not thrown: the caller chooses the exit.
+  divergence = null,
   provider: defaultProvider = 'claude',
   logger = console,
 } = {}) {
@@ -211,6 +215,37 @@ export function createImportDriver({
       generation,
       providerSessionId: transcript.providerSessionId,
       reused: Boolean(existing) && !minted,
+      divergence: registry.get(sessionId)?.divergence ?? null,
+    }
+  }
+
+  /** A new generation is legal only when the generation it replaces exists
+   *  and is divergent or converted (ADR 0003). Deleting a session never
+   *  unlocks generation + 1; the same generation still resumes in place. */
+  async function assertGeneration({ provider, providerSessionId, generation }) {
+    if (generation === 0) return
+    const sessionId = importSessionId(provider, providerSessionId, generation)
+    const target = registry.get(sessionId)
+    if (target?.importState === 'ready') return
+    // An interrupted generation+1 resumes in place: the eligibility was
+    // already decided when it was opened, and a later cleared divergence must
+    // not strand its reserved/created/attached record.
+    if (target?.importState === 'reserved'
+      || target?.importState === 'created'
+      || target?.importState === 'attached') return
+    const previousId = importSessionId(provider, providerSessionId, generation - 1)
+    const previous = registry.get(previousId)
+    if (!previous || previous.importState !== 'ready' || !(previous.divergence || previous.converted)) {
+      throw new SessionError(
+        'invalid-state',
+        `generation ${generation} of ${providerSessionId} is not allowed yet`,
+        {
+          reason: 'generation-not-allowed',
+          sessionId,
+          generation,
+          previousSessionId: previous?.sessionId ?? null,
+        },
+      )
     }
   }
 
@@ -218,7 +253,17 @@ export function createImportDriver({
     const sessionId = importSessionId(provider, providerSessionId, generation)
     const existing = registry.get(sessionId)
     if (existing?.importState === 'ready') {
-      return { sessionId, generation, providerSessionId, reused: true }
+      // Opening the same generation is one of the agreed check points (#42):
+      // the source may have moved since the import. A mismatch is persisted
+      // so the canvas can offer the two exits; it never creates a new session.
+      if (divergence) await divergence.check(sessionId)
+      return {
+        sessionId,
+        generation,
+        providerSessionId,
+        reused: true,
+        divergence: divergence?.of?.(sessionId) ?? registry.get(sessionId)?.divergence ?? null,
+      }
     }
 
     // A resumed import keeps the writer facts it already recorded; re-checking
@@ -249,6 +294,9 @@ export function createImportDriver({
       importState: existing?.importState ?? 'reserved',
       lease: writer.lease,
       lockReason: writer.lockReason,
+      // A fresh generation starts from the leaf it just read; a resumed
+      // import keeps whatever a previous explicit check recorded.
+      ...(existing ? {} : { divergence: null }),
     })
 
     return finish({
@@ -262,18 +310,43 @@ export function createImportDriver({
     })
   }
 
-  return {
-    provider: defaultProvider,
-    importSession(input = {}) {
-      const { provider, providerSessionId } = assertInput(input)
-      const generation = generationOf(input)
-      return serializeSource(SOURCE_KEY(provider, providerSessionId), async () => {
-        try {
-          return await run({ provider, providerSessionId, generation, input })
-        } catch (error) {
-          throw asSessionError(error)
-        }
-      })
-    },
+  function importSession(input = {}) {
+    const { provider, providerSessionId } = assertInput(input)
+    const generation = generationOf(input)
+    return serializeSource(SOURCE_KEY(provider, providerSessionId), async () => {
+      try {
+        await assertGeneration({ provider, providerSessionId, generation })
+        return await run({ provider, providerSessionId, generation, input })
+      } catch (error) {
+        throw asSessionError(error)
+      }
+    })
   }
+
+  /** The divergence exit: open the next generation of the same source. The
+   *  caller may name the generation; otherwise it is one past the highest
+   *  generation this registry knows. The import driver still enforces that
+   *  the previous generation is divergent or converted. */
+  function importGeneration(input = {}) {
+    const { provider, providerSessionId } = assertInput(input)
+    if (input.generation !== undefined && input.generation !== null) {
+      return importSession({ ...input, provider, providerSessionId })
+    }
+    const records = typeof registry.findByProviderSession === 'function'
+      ? registry.findByProviderSession(provider, providerSessionId)
+      : []
+    const latest = records.reduce(
+      (highest, { record }) => Math.max(highest, Number.isInteger(record?.generation) ? record.generation : 0),
+      -1,
+    )
+    if (latest < 0) {
+      throw new SessionError('not-found', `no imported session for ${providerSessionId}`, {
+        provider,
+        providerSessionId,
+      })
+    }
+    return importSession({ ...input, provider, providerSessionId, generation: latest + 1 })
+  }
+
+  return { provider: defaultProvider, importSession, importGeneration }
 }

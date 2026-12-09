@@ -90,6 +90,8 @@ import { createStorageRegistry } from './unified/session-registry.js'
 import { createSourceLiveness } from './unified/source-liveness.js'
 import { createOwnRuntimePredicate } from './unified/own-runtime.js'
 import { createImportDriver } from './unified/import-driver.js'
+import { createDivergenceTracker } from './unified/divergence.js'
+import { createImportRecovery, createSendPreflight } from './unified/import-recovery.js'
 import { createClaudeSource } from './unified/claude-source.js'
 import { createDshImportHost } from './unified/dsh-import-host.js'
 import { createModelCatalog, ensureModelRoute } from './unified/model-catalog.js'
@@ -1457,8 +1459,18 @@ export async function apply(ctx, config) {
   // The source and host are injectable so S2 can hold the transaction against
   // fakes; production reads ~/.claude/projects and creates the seeded session
   // through the harness.
+  const claudeSource = config?.importSource ?? createClaudeSource({ logger: ctx.logger })
+  // Divergence has exactly one owner (#42): the import half, the recovery
+  // actions, send and fork/redo all receive this one tracker. It reads the
+  // source only when explicitly asked (import, recheck, send/fork).
+  const claudeDivergence = config?.divergence ?? createDivergenceTracker({
+    source: claudeSource,
+    registry,
+    provider: 'claude',
+    logger: ctx.logger,
+  })
   const claudeImport = createImportDriver({
-    source: config?.importSource ?? createClaudeSource({ logger: ctx.logger }),
+    source: claudeSource,
     host: config?.importHost ?? createDshImportHost({
       ctx,
       resolveWorkspace: dshBlankHost.resolveWorkspace,
@@ -1467,7 +1479,17 @@ export async function apply(ctx, config) {
     }),
     registry,
     liveness,
+    divergence: claudeDivergence,
     provider: 'claude',
+    logger: ctx.logger,
+  })
+  // The two explicit recovery exits (#42): recheck-and-take-over and
+  // "ignore external turns". The generation + 1 exit lives on the import
+  // driver, where the idempotent import and its eligibility rule live.
+  const claudeRecovery = createImportRecovery({
+    registry,
+    liveness,
+    divergence: claudeDivergence,
     logger: ctx.logger,
   })
   // The runtime lifecycle (#30, ADR 0011): lazily started, ten idle minutes,
@@ -1509,6 +1531,9 @@ export async function apply(ctx, config) {
     provider: 'claude',
     serialize: claudeQueue,
     leaseOf: (sessionId) => registry?.get?.(sessionId)?.lease ?? null,
+    // The send check point (#42): divergence and a later proven holder. It
+    // reads the source and writer registry once and never changes the lease.
+    preflight: createSendPreflight({ registry, liveness, divergence: claudeDivergence }),
   })
   // The fork half (#36): a branch keeps turn N, forks DSH first and the
   // provider second, and records the sibling relation in the host registry.
@@ -1522,6 +1547,8 @@ export async function apply(ctx, config) {
     serialize: claudeQueue,
     leaseOf: (sessionId) => registry?.get?.(sessionId)?.lease ?? null,
     linkOf: (sessionId) => registry?.get?.(sessionId)?.link ?? null,
+    // The one #42 predicate: fork compares the source leaf before cutting.
+    divergenceOf: (sessionId) => claudeDivergence.check(sessionId),
   })
   // The redo half (#37, ADR 0004): fork before N plus the file rewind, bound by
   // one preview token. The rewind primitive is injected (`config.redoRewind`)
@@ -1536,9 +1563,9 @@ export async function apply(ctx, config) {
     serialize: claudeQueue,
     leaseOf: (sessionId) => registry?.get?.(sessionId)?.lease ?? null,
     checkCwd: (input) => liveness.checkCwd(input),
-    // Divergence has one owner (#42); until it lands, the shared predicate is
-    // absent and redo does not guess.
-    divergenceOf: config?.divergenceOf ?? null,
+    // The same #42 predicate the fork half receives; redo refuses a moved
+    // source before it forks or rewinds files.
+    divergenceOf: (sessionId) => claudeDivergence.check(sessionId),
   })
   // Home placement changes are host facts, not DSH rows: one in-process
   // broadcaster fans a payload-free refresh signal into every open canvas's
@@ -1601,6 +1628,12 @@ export async function apply(ctx, config) {
     // One home canvas per session (#39); every other canvas reads it as a link.
     homeCanvasOf: (sessionId) => registry?.get?.(sessionId)?.homeCanvasId ?? null,
     subscribeHome: (sessionId, listener) => homeChanges.subscribe(sessionId, listener),
+    // Import facts (#42): the lock reason and divergence are registry facts,
+    // and the recovery actions need the source/generation they name.
+    lockReasonOf: (sessionId) => registry?.get?.(sessionId)?.lockReason ?? null,
+    divergenceFactOf: (sessionId) => registry?.get?.(sessionId)?.divergence ?? null,
+    providerSessionIdOf: (sessionId) => registry?.get?.(sessionId)?.providerSessionId ?? null,
+    generationOf: (sessionId) => registry?.get?.(sessionId)?.generation ?? null,
   })
   const drivers = config?.sessionDrivers ?? {
     claude: {
@@ -1610,6 +1643,7 @@ export async function apply(ctx, config) {
       ...claudeFork,
       ...claudeRedo,
       ...claudeImport,
+      ...claudeRecovery,
       // The merge of the halves: the read half's usage/compaction facts plus
       // the blank, fork and redo halves' switches (the later spread would
       // otherwise drop the read half's declarations).
