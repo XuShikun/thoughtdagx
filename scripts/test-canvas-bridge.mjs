@@ -1231,6 +1231,12 @@ console.log('\nThe provider route is registered under the preset name exactly on
     registration?.adapter.providerInfo('claude')?.id === 'claude',
     JSON.stringify(registration?.adapter.providerInfo?.('claude')),
   );
+  ok(
+    'the registered adapter meets the harness retry-policy contract (DSH >= 0.2.2)',
+    typeof registration?.adapter.providerRetryPolicy === 'function'
+      && registration.adapter.providerRetryPolicy('claude') === undefined,
+    JSON.stringify({ retryPolicy: registration?.adapter.providerRetryPolicy?.('claude') }),
+  );
   const models = await registration?.adapter.listModels('claude');
   ok(
     'the registered adapter advertises the static aliases',

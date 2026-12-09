@@ -186,6 +186,11 @@ export function ensureModelRoute({
     providerInfo(route) {
       return { id: route, name: route === provider ? 'Claude Code' : route }
     },
+    // The harness resolves this at registration (DSH >= 0.2.2). The catalog
+    // adapter runs no model turns, so it owns no retry policy of its own.
+    providerRetryPolicy() {
+      return undefined
+    },
     async listModels(route) {
       return (await catalog.listModels(route)).models
     },
