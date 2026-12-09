@@ -566,10 +566,51 @@ export interface IgnoreExternalTurnsResult {
 export interface SourceDescriptor {
   provider: string;
   providerSessionId: string;
-  title?: string;
-  cwd?: string;
-  updatedAt?: string;
+  /** The host emits `null` when the transcript does not carry the fact. */
+  title?: string | null;
+  cwd?: string | null;
+  updatedAt?: string | null;
   liveness: 'live' | 'unknown' | 'none';
+}
+
+/** What a provider session's import already looks like in the host registry
+ *  (#41). `ready` means a finished generation; the other states are a
+ *  recoverable in-flight import that a retry resumes from its last step. */
+export type ImportedSourceState = 'reserved' | 'created' | 'attached' | 'ready';
+
+/** One scanned provider session (#41). Turn-level facts come from the same
+ *  transcript parse the import seeds, so the dialog never re-parses JSONL. */
+export interface ExternalSessionEntry extends SourceDescriptor {
+  /** Importable turns after the synthetic-row filter. */
+  turnCount: number;
+  /** Non-empty lines the parser could not decode; the rest still imported. */
+  skippedLines: number;
+  /** The provider-level parent inferred from the resume/fork chain. */
+  parentProviderSessionId: string | null;
+  importedSessionId: string | null;
+  importState: ImportedSourceState | null;
+  generation: number | null;
+}
+
+export interface ScanExternalSessionsInput {
+  provider?: string;
+  /** Required when `includeUpstream` is true. */
+  providerSessionId?: string;
+  includeUpstream?: boolean;
+}
+
+export interface ExternalSessionScan {
+  provider: string;
+  sessions: ExternalSessionEntry[];
+  /** Provider files that could not be read or parsed; they are omitted from
+   *  `sessions` rather than failing the whole scan. */
+  skippedSessions: number;
+  /** Present when `includeUpstream` was requested: ancestors root-first,
+   *  stopping at the root or an already-imported session. */
+  upstream?: ExternalSessionEntry[];
+  /** True when the walk stopped because a parent transcript was missing or a
+   *  resume cycle was hit, so `upstream` is not the whole chain. */
+  upstreamTruncated?: boolean;
 }
 
 /** An explicit "make home": the old home becomes a read-only link. */

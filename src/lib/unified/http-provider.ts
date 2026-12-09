@@ -18,6 +18,7 @@ import {
   type ImportGenerationInput,
   type ImportGenerationResult,
   type ImportSessionInput,
+  type ExternalSessionScan,
   type Lease,
   type RecheckInput,
   type RecheckResult,
@@ -29,6 +30,7 @@ import {
   type RedoResult,
   type ReleaseCanvasResult,
   type RewindInput,
+  type ScanExternalSessionsInput,
   type RewindPreview,
   type RewindResult,
   type SessionCapabilities,
@@ -50,6 +52,9 @@ export interface WorkspaceOption {
 export interface HttpCanvasProvider extends SessionProvider {
   /** The dialog's workspace picker: registered folders only. */
   listWorkspaces(): Promise<WorkspaceOption[]>;
+  /** The external-session listing (#41). Read-only, retryable, and separate
+   *  from `importSession`: a scan never creates or seeds anything. */
+  scanExternalSessions(input?: ScanExternalSessionsInput): Promise<ExternalSessionScan>;
 }
 
 interface Envelope<T> {
@@ -182,6 +187,15 @@ export function createHttpCanvasProvider(base: string): HttpCanvasProvider {
     acquireLease: (sessionId: string, lease: Lease) =>
       request<{ lease: Lease }>('POST', `/sessions/${encode(sessionId)}/lease`, { lease }),
     discoverSources: () => request<SourceDescriptor[]>('GET', '/sources'),
+    // Scanning (#41): the query carries no body because the route is a read.
+    scanExternalSessions: (input: ScanExternalSessionsInput = {}) => {
+      const query = new URLSearchParams();
+      if (input.provider) query.set('provider', input.provider);
+      if (input.providerSessionId) query.set('providerSessionId', input.providerSessionId);
+      if (input.includeUpstream) query.set('includeUpstream', '1');
+      const suffix = query.toString();
+      return request<ExternalSessionScan>('GET', `/imports/scan${suffix ? `?${suffix}` : ''}`);
+    },
 
     events: (sessionId: string, since = 0) => streamEvents(sessionId, since),
   };

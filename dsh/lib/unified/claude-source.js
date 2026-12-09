@@ -16,10 +16,11 @@
 // A torn line is skipped; a missing or unparsable file is `source-unreadable`
 // before the import creates anything.
 
-import { access, readdir, readFile } from 'node:fs/promises'
+import { access, readdir, readFile, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { SessionError, messageOf } from './contract.js'
+import { isSyntheticUserLine } from './transcript-lines.js'
 
 /** `CLAUDE_CONFIG_DIR` moves the whole config directory (the same rule the
  *  live-session registry follows), so the transcripts move with it. */
@@ -63,6 +64,14 @@ export function parseClaudeTranscript(text, { providerSessionId = null, cwd = nu
   let transcriptCwd = cwd
   let leaf = null
   let mainSeen = false
+  let skipped = 0
+  let lastTimestamp = null
+  // Session-level parent discovery (#41): the provider resumes/fork-session
+  // by pointing the first main-chain row's `parentUuid` at a uuid that lives
+  // in an earlier session file. Collect the main-chain uuids and every
+  // parent hint so the scanner can build the cross-file index once.
+  const uuids = []
+  const parentHints = []
 
   const flush = () => {
     if (!current) return
@@ -86,9 +95,15 @@ export function parseClaudeTranscript(text, { providerSessionId = null, cwd = nu
     try {
       row = JSON.parse(line)
     } catch {
+      skipped += 1
       continue
     }
-    if (!row || typeof row !== 'object') continue
+    if (!row || typeof row !== 'object') {
+      skipped += 1
+      continue
+    }
+
+    if (typeof row.timestamp === 'string' && row.timestamp) lastTimestamp = row.timestamp
 
     if (row.type === 'custom-title' && typeof row.customTitle === 'string') {
       title = row.customTitle
@@ -104,9 +119,13 @@ export function parseClaudeTranscript(text, { providerSessionId = null, cwd = nu
     // A main session file skips sidechain traffic; a subagent's own file is
     // sidechain top to bottom and is not the session being imported.
     if (row.isSidechain === true) continue
-    if ((row.type === 'user' || row.type === 'assistant') && typeof row.uuid === 'string') {
-      mainSeen = true
-      leaf = row.uuid
+    if (row.type === 'user' || row.type === 'assistant') {
+      if (typeof row.uuid === 'string') {
+        mainSeen = true
+        leaf = row.uuid
+        uuids.push(row.uuid)
+      }
+      if (typeof row.parentUuid === 'string' && row.parentUuid) parentHints.push(row.parentUuid)
     }
 
     if (row.type === 'user') {
@@ -150,7 +169,163 @@ export function parseClaudeTranscript(text, { providerSessionId = null, cwd = nu
     cwd: transcriptCwd,
     leaf,
     turns,
+    // Diagnostics + cross-file facts (#41). `skipped` is the number of
+    // non-empty lines that were not JSON objects; a torn line degrades the
+    // entry, it never hides the readable turns.
+    skipped,
+    updatedAt: lastTimestamp,
+    uuids,
+    parentHints,
   }
+}
+
+/**
+ * Infer each session's provider-level parent from the uuid hints.
+ *
+ * A fresh session starts its chain at `parentUuid: null`; a resumed or
+ * forked session points its first main-chain row at a uuid that belongs to
+ * the earlier session. Ones that resolve inside the same file are the
+ * ordinary turn chain, not an ancestor. Exported pure so the S2 tests can
+ * hold the recursion against fixtures.
+ *
+ * @param {Array<{providerSessionId: string, uuids?: string[], parentHints?: string[]}>} sessions
+ * @returns {Map<string, string>} providerSessionId → parent providerSessionId
+ */
+export function linkClaudeSessionParents(sessions) {
+  const owner = new Map()
+  for (const session of Array.isArray(sessions) ? sessions : []) {
+    for (const uuid of session.uuids ?? []) owner.set(uuid, session.providerSessionId)
+  }
+  const parents = new Map()
+  for (const session of Array.isArray(sessions) ? sessions : []) {
+    const own = new Set(session.uuids ?? [])
+    for (const hint of session.parentHints ?? []) {
+      if (own.has(hint)) continue
+      const parent = owner.get(hint)
+      if (parent && parent !== session.providerSessionId) {
+        parents.set(session.providerSessionId, parent)
+        break
+      }
+    }
+  }
+  return parents
+}
+
+/**
+ * Scan the provider's transcript store (#41).
+ *
+ * Read-only and per-entry degrading: an unreadable project or one torn file
+ * is reported in `skipped`, never thrown, so the caller can still import the
+ * readable sessions. Only the provider directory itself being unreadable
+ * (permissions, auth) is a dialog-level `source-unreadable`; a missing
+ * directory is simply "no sessions".
+ *
+ * @param {object} [options]
+ * @param {string} [options.provider]
+ * @param {string} [options.projectsDir]
+ * @param {typeof readFile} [options.readFile]
+ * @param {typeof readdir} [options.readDir]
+ * @param {typeof stat} [options.statFile]
+ * @param {object} [options.logger]
+ */
+export async function scanClaudeSessions({
+  provider = 'claude',
+  projectsDir = DEFAULT_PROJECTS_DIR,
+  readFile: readText = readFile,
+  readDir = readdir,
+  statFile = stat,
+  logger = console,
+} = {}) {
+  if (provider !== 'claude') {
+    throw new SessionError('bad-request', `this scanner reads claude sessions, not ${provider}`, { provider })
+  }
+  let projectEntries
+  try {
+    projectEntries = await readDir(projectsDir, { withFileTypes: true })
+  } catch (error) {
+    if (error?.code === 'ENOENT') return { provider, sessions: [], skipped: [] }
+    throw new SessionError(
+      'source-unreadable',
+      `the claude session directory cannot be read: ${projectsDir}`,
+      { provider, dir: projectsDir, error: messageOf(error) },
+    )
+  }
+
+  const skipped = []
+  const parsed = []
+  const projectNames = projectEntries
+    .filter((entry) => entry?.isDirectory?.())
+    .map((entry) => entry.name)
+    .sort()
+  for (const projectName of projectNames) {
+    const projectPath = join(projectsDir, projectName)
+    let fileEntries
+    try {
+      fileEntries = await readDir(projectPath, { withFileTypes: true })
+    } catch (error) {
+      skipped.push({ file: projectPath, reason: 'directory-unreadable', error: messageOf(error) })
+      continue
+    }
+    const fileNames = fileEntries
+      .filter((entry) => entry?.isFile?.() && typeof entry.name === 'string' && entry.name.endsWith('.jsonl'))
+      .map((entry) => entry.name)
+      .sort()
+    for (const fileName of fileNames) {
+      const filePath = join(projectPath, fileName)
+      let text
+      try {
+        text = await readText(filePath, 'utf8')
+      } catch (error) {
+        skipped.push({ file: filePath, reason: 'unreadable', error: messageOf(error) })
+        logger?.warn?.(`[dsh-unified-canvas] transcript unreadable: ${filePath}: ${messageOf(error)}`)
+        continue
+      }
+      let transcript
+      try {
+        transcript = parseClaudeTranscript(text, { providerSessionId: fileName.replace(/\.jsonl$/, '') })
+      } catch (error) {
+        skipped.push({ file: filePath, reason: 'unparsable', error: messageOf(error) })
+        logger?.warn?.(`[dsh-unified-canvas] transcript unparsable: ${filePath}: ${messageOf(error)}`)
+        continue
+      }
+      let updatedAt = transcript.updatedAt ?? null
+      try {
+        const info = await statFile(filePath)
+        if (typeof info?.mtimeMs === 'number') updatedAt = new Date(info.mtimeMs).toISOString()
+      } catch {
+        /* the row timestamps remain the fallback */
+      }
+      parsed.push({ ...transcript, filePath, updatedAt })
+    }
+  }
+
+  // One file per provider session; a duplicate in another project folder
+  // keeps the freshest copy instead of listing the session twice.
+  const unique = new Map()
+  for (const transcript of parsed) {
+    const id = transcript.providerSessionId
+    if (typeof id !== 'string' || id === '') continue
+    const previous = unique.get(id)
+    if (!previous || String(transcript.updatedAt ?? '') > String(previous.updatedAt ?? '')) unique.set(id, transcript)
+  }
+  const transcripts = [...unique.values()]
+  const parents = linkClaudeSessionParents(transcripts)
+  const sessions = transcripts
+    .map((transcript) => ({
+      provider,
+      providerSessionId: transcript.providerSessionId,
+      title: transcript.title ?? null,
+      cwd: transcript.cwd ?? null,
+      updatedAt: transcript.updatedAt ?? null,
+      leaf: transcript.leaf ?? null,
+      turnCount: transcript.turns.filter((turn) => !isSyntheticUserLine(turn.question)).length,
+      skippedLines: transcript.skipped ?? 0,
+      parentProviderSessionId: parents.get(transcript.providerSessionId) ?? null,
+    }))
+    .sort((a, b) => String(b.updatedAt ?? '').localeCompare(String(a.updatedAt ?? ''))
+      || a.providerSessionId.localeCompare(b.providerSessionId))
+
+  return { provider, sessions, skipped }
 }
 
 /** Locate `~/.claude/projects/<slug>/<sessionId>.jsonl`, by id across the
@@ -194,10 +369,16 @@ export function createClaudeSource({
   projectsDir = DEFAULT_PROJECTS_DIR,
   readFile: readText = readFile,
   readDir = readdir,
+  statFile = stat,
   logger = console,
 } = {}) {
   return {
     provider: 'claude',
+    /** Listing is the same read-only parse as `read`, across the store
+     *  (#41); a per-entry failure is reported, never thrown. */
+    scan({ provider = 'claude' } = {}) {
+      return scanClaudeSessions({ provider, projectsDir, readFile: readText, readDir, statFile, logger })
+    },
     async read({ provider, providerSessionId, cwd = null } = {}) {
       if (provider && provider !== 'claude') {
         throw new SessionError('source-unreadable', `this source reads claude sessions, not ${provider}`, { provider, providerSessionId })

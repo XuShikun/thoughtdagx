@@ -338,10 +338,10 @@ export function createSourceLiveness({
     }
   }
 
-  /** Read once and classify the records matching `match`. A registry that
-   *  cannot be trusted reads as `unknown` regardless of the matches. */
-  async function evaluate(match, reasons) {
-    const registry = await readProviderRegistry()
+  /** Classify one read registry for the records the caller selected. A
+   *  registry that cannot be trusted reads as `unknown` regardless of the
+   *  matches. */
+  function answerOf(registry, records, reasons) {
     if (!registry.ok) {
       return {
         state: 'unknown',
@@ -350,13 +350,19 @@ export function createSourceLiveness({
         detail: detailOf(registry, `provider-registry-${registry.providerRegistry}`),
       }
     }
-    const result = classify(registry.records.filter(match))
+    const result = classify(records)
     return {
       state: result.state,
       reason: reasons[result.state],
       holders: result.holders,
       detail: detailOf(registry, result.why),
     }
+  }
+
+  /** Read once and classify the records matching `match`. */
+  async function evaluate(match, reasons) {
+    const registry = await readProviderRegistry()
+    return answerOf(registry, registry.ok ? registry.records.filter(match) : [], reasons)
   }
 
   async function checkSource({ providerSessionId } = {}) {
@@ -370,6 +376,24 @@ export function createSourceLiveness({
     return { ...result, lease: result.state === 'none' ? 'owned' : 'observed' }
   }
 
+  /** The scan path (#41): one registry read, one tri-state answer per source.
+   *  A list is not an explicit import decision, so nothing here holds, locks
+   *  or writes; the real check still runs at import. */
+  async function checkSources(providerSessionIds = []) {
+    const ids = [...new Set((Array.isArray(providerSessionIds) ? providerSessionIds : [])
+      .filter((id) => typeof id === 'string' && id !== ''))]
+    const answers = new Map()
+    if (ids.length === 0) return answers
+    const registry = await readProviderRegistry()
+    for (const id of ids) {
+      const records = registry.ok
+        ? registry.records.filter((record) => record.sessionId === id)
+        : []
+      answers.set(id, answerOf(registry, records, SOURCE_LOCK_REASON))
+    }
+    return answers
+  }
+
   async function checkCwd({ cwd } = {}) {
     if (typeof cwd !== 'string' || cwd === '') {
       throw new SessionError('bad-request', 'checkCwd needs a cwd')
@@ -380,6 +404,7 @@ export function createSourceLiveness({
 
   return {
     checkSource,
+    checkSources,
     checkCwd,
     /** One registry read per explicit check; there is no polling or cache. */
     get stats() {

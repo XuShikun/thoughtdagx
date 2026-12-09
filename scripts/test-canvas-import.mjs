@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Seam S2 (#40): the import core over a fake provider source and storage.
+// Seam S2 (#40, #41): the import core over a fake provider source and storage.
 //
 // The host half owns a one-time takeover: a deterministic DSH session id, a
 // one-time seed of the provider transcript, a link to the provider session,
@@ -17,9 +17,19 @@
 //   - same-source imports are single-flight;
 //   - the home canvas is bound conditionally.
 //
+// Scanning and the upstream batch (#41) are held against the same seam:
+//   - a scan lists sessions read-only and degrades per entry, while only an
+//     unreadable provider directory is a dialog-level error;
+//   - session-level parents are inferred across files and the upstream walk
+//     is root-first, bounded at an imported ancestor, and cycle-safe;
+//   - a stop skips only the next step, never the takeover in flight.
+//
 // Run: node scripts/test-canvas-import.mjs
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { build } from 'esbuild';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 let passed = 0, failed = 0;
@@ -39,7 +49,7 @@ const { createCanvasBridge } = await import(
 const { createImportDriver, importSessionId, isSyntheticUserLine } = await import(
   pathToFileURL(join(ROOT, 'dsh', 'lib', 'unified', 'import-driver.js')).href
 );
-const { parseClaudeTranscript } = await import(
+const { parseClaudeTranscript, linkClaudeSessionParents, scanClaudeSessions } = await import(
   pathToFileURL(join(ROOT, 'dsh', 'lib', 'unified', 'claude-source.js')).href
 );
 const { buildSeedEvents } = await import(
@@ -103,14 +113,38 @@ function fakeStorageDomain(medium = {}) {
 }
 
 // ── the fake provider source: one transcript, by provider session id ──
+// `scan` answers the same store's listing (#41). A scan never reads a
+// transcript; a partial failure is a `skipped` row, and only an unreadable
+// store throws.
 function fakeSource(transcripts = {}) {
   const reads = [];
+  const scans = [];
   let failRead = null;
+  let failScan = null;
   let delayMs = 0;
+  let scanResult = null;
   return {
     reads,
+    scans,
+    transcripts,
     fail(message) { failRead = message; },
+    failScanWith(message) { failScan = message; },
+    scanWith(sessions, skipped = []) { scanResult = { sessions, skipped }; },
     delay(ms) { delayMs = ms; },
+    async scan(request = {}) {
+      scans.push(request);
+      if (delayMs) await new Promise((resolve) => setTimeout(resolve, delayMs));
+      if (failScan) {
+        const error = new Error(failScan);
+        error.code = 'source-unreadable';
+        throw error;
+      }
+      return {
+        provider: request.provider ?? 'claude',
+        sessions: structuredClone(scanResult?.sessions ?? []),
+        skipped: structuredClone(scanResult?.skipped ?? []),
+      };
+    },
     async read(request) {
       reads.push(request);
       if (delayMs) await new Promise((resolve) => setTimeout(resolve, delayMs));
@@ -168,16 +202,24 @@ function fakeHost({ workspaces = ['/work'] } = {}) {
 
 function fakeLiveness(state = 'none') {
   const calls = [];
+  const bulkCalls = [];
+  const answer = () => (state === 'live'
+    ? { state: 'live', reason: 'source-busy', lease: 'observed', detail: { holders: [{ pid: 7 }] } }
+    : state === 'unknown'
+      ? { state: 'unknown', reason: 'unverified', lease: 'observed', detail: {} }
+      : { state: 'none', reason: null, lease: 'owned', detail: {} });
   return {
     calls,
+    bulkCalls,
     set(next) { state = next; },
     async checkSource(input) {
       calls.push(input);
-      return state === 'live'
-        ? { state: 'live', reason: 'source-busy', lease: 'observed', detail: { holders: [{ pid: 7 }] } }
-        : state === 'unknown'
-          ? { state: 'unknown', reason: 'unverified', lease: 'observed', detail: {} }
-          : { state: 'none', reason: null, lease: 'owned', detail: {} };
+      return answer();
+    },
+    // The bulk form a scan uses: one registry read for every listed session.
+    async checkSources(ids) {
+      bulkCalls.push([...ids]);
+      return new Map(ids.map((id) => [id, answer()]));
     },
   };
 }
@@ -204,7 +246,28 @@ async function setup({ transcript: body = transcript, liveness = 'none', workspa
   return { source, host, live, registry, driver };
 }
 
+const batchTmp = mkdtempSync(join(tmpdir(), 'tdag-import-batch-'));
+const batchBundle = join(batchTmp, 'import-batch.mjs');
+let planImportBatch, runImportBatch;
+
 try {
+  // The batch order and stop semantics live in the client half (#41); bundle
+  // that one module so the pure functions run under node without a DOM.
+  await build({
+    stdin: {
+      contents: `export * from './lib/unified/import-batch';`,
+      resolveDir: join(ROOT, 'src'),
+      loader: 'ts',
+    },
+    bundle: true,
+    format: 'esm',
+    platform: 'node',
+    outfile: batchBundle,
+    logLevel: 'silent',
+    define: { 'import.meta.env': '{}' },
+  });
+  ({ planImportBatch, runImportBatch } = await import(pathToFileURL(batchBundle).href));
+
   console.log('The takeover: one deterministic session, one seed, one link');
   {
     const { source, host, live, registry, driver } = await setup();
@@ -331,6 +394,344 @@ try {
     ok('both calls return the same session', first.sessionId === second.sessionId);
     ok('the transcript is read once', source.reads.length === 1, String(source.reads.length));
     ok('one session is created', host.creations === 1, String(host.creations));
+  }
+
+  console.log('\nScanning lists provider sessions read-only (#41)');
+  {
+    const { source, host, live, registry, driver } = await setup();
+    await registry.put('session-imported', {
+      provider: 'claude',
+      link: 'linked',
+      importState: 'ready',
+      generation: 0,
+      importSource: { provider: 'claude', providerSessionId: 'p-2', cwd: '/work' },
+    });
+    source.scanWith([
+      {
+        provider: 'claude', providerSessionId: 'p-2', title: 'Second', cwd: '/work',
+        updatedAt: '2026-01-02T00:00:00.000Z', turnCount: 4, skippedLines: 0, parentProviderSessionId: 'p-1',
+      },
+      {
+        provider: 'claude', providerSessionId: 'p-1', title: 'First', cwd: '/work',
+        updatedAt: '2026-01-01T00:00:00.000Z', turnCount: 2, skippedLines: 3, parentProviderSessionId: null,
+      },
+    ], [{ file: '/x/bad.jsonl', reason: 'unreadable' }]);
+
+    const result = await driver.scanExternalSessions({ provider: 'claude' });
+    const byId = new Map(result.sessions.map((entry) => [entry.providerSessionId, entry]));
+    ok('the scan lists both sessions', result.sessions.length === 2,
+      JSON.stringify(result.sessions.map((entry) => entry.providerSessionId)));
+    ok('the provider is echoed', result.provider === 'claude', result.provider);
+    ok('turn counts and skipped lines pass through',
+      byId.get('p-1')?.turnCount === 2 && byId.get('p-1')?.skippedLines === 3,
+      JSON.stringify(byId.get('p-1')));
+    ok('the session-level parent passes through',
+      byId.get('p-2')?.parentProviderSessionId === 'p-1', JSON.stringify(byId.get('p-2')));
+    ok('an imported source is marked ready with its DSH session',
+      byId.get('p-2')?.importState === 'ready' && byId.get('p-2')?.importedSessionId === 'session-imported',
+      JSON.stringify(byId.get('p-2')));
+    ok('an unimported source carries no state',
+      byId.get('p-1')?.importState === null && byId.get('p-1')?.importedSessionId === null,
+      JSON.stringify(byId.get('p-1')));
+    ok('the writer registry is read once for the whole scan',
+      live.bulkCalls.length === 1 && live.bulkCalls[0].length === 2, JSON.stringify(live.bulkCalls));
+    ok('liveness is attached per entry', byId.get('p-1')?.liveness === 'none', byId.get('p-1')?.liveness);
+    ok('a partial failure is a count, not a missing or wrong entry',
+      result.skippedSessions === 1, String(result.skippedSessions));
+    ok('scanning reads no transcript', source.reads.length === 0, String(source.reads.length));
+    ok('scanning creates and seeds nothing',
+      host.creations === 0 && host.created.length === 0, String(host.creations));
+
+    const plain = await driver.scanExternalSessions({ provider: 'claude' });
+    ok('upstream is absent unless it was requested', !('upstream' in plain), JSON.stringify(Object.keys(plain)));
+  }
+
+  console.log('\nOnly an unreadable provider store is a dialog-level scan error (#41)');
+  {
+    const { source, host, registry, driver } = await setup();
+    source.failScanWith('permission denied');
+    const error = await driver.scanExternalSessions({ provider: 'claude' }).catch((e) => e);
+    ok('an unreadable store is source-unreadable', error?.code === 'source-unreadable', error?.code);
+    ok('an unreadable store creates nothing', host.creations === 0, String(host.creations));
+    ok('an unreadable store writes no record',
+      registry.get(importSessionId('claude', 'p-1', 0)) === null);
+
+    source.failScanWith(null);
+    source.scanWith([
+      { provider: 'claude', providerSessionId: 'p-1', turnCount: 1, skippedLines: 0 },
+    ]);
+    const retried = await driver.scanExternalSessions({ provider: 'claude' });
+    ok('a retried scan answers the listing', retried.sessions.length === 1, JSON.stringify(retried.sessions));
+    ok('the retry used the same driver', source.scans.length === 2, String(source.scans.length));
+  }
+
+  console.log('\nUpstream recursion is root-first, bounded and cycle-safe (#41)');
+  {
+    const { source, registry, driver } = await setup();
+    source.scanWith([
+      { providerSessionId: 'p-0', title: 'Root', cwd: '/work', turnCount: 1, skippedLines: 0, parentProviderSessionId: null },
+      { providerSessionId: 'p-1', turnCount: 1, skippedLines: 0, parentProviderSessionId: 'p-0' },
+      { providerSessionId: 'p-2', turnCount: 1, skippedLines: 0, parentProviderSessionId: 'p-1' },
+      { providerSessionId: 'p-3', turnCount: 1, skippedLines: 0, parentProviderSessionId: 'p-2' },
+      { providerSessionId: 'p-cycle-a', turnCount: 1, skippedLines: 0, parentProviderSessionId: 'p-cycle-b' },
+      { providerSessionId: 'p-cycle-b', turnCount: 1, skippedLines: 0, parentProviderSessionId: 'p-cycle-a' },
+      { providerSessionId: 'p-orphan', turnCount: 1, skippedLines: 0, parentProviderSessionId: 'p-missing' },
+    ]);
+    const upstreamOf = async (target) => driver.scanExternalSessions({
+      provider: 'claude', providerSessionId: target, includeUpstream: true,
+    });
+    const upstreamIds = async (target) => (await upstreamOf(target)).upstream
+      .map((entry) => entry.providerSessionId);
+
+    const full = await upstreamOf('p-3');
+    ok('ancestors come back root first and exclude the target',
+      full.upstream.map((entry) => entry.providerSessionId).join(',') === 'p-0,p-1,p-2',
+      JSON.stringify(full.upstream));
+    ok('a complete chain is not marked truncated', full.upstreamTruncated === false,
+      String(full.upstreamTruncated));
+    ok('a root has no upstream', (await upstreamIds('p-0')).length === 0);
+    const cycle = await upstreamOf('p-cycle-a');
+    ok('a cycle terminates', cycle.upstream.map((entry) => entry.providerSessionId).join(',') === 'p-cycle-b',
+      JSON.stringify(cycle.upstream));
+    ok('a cycle is reported as a truncated chain', cycle.upstreamTruncated === true,
+      String(cycle.upstreamTruncated));
+    const orphan = await upstreamOf('p-orphan');
+    ok('a missing parent stops the walk', orphan.upstream.length === 0);
+    ok('a missing parent is reported as a truncated chain', orphan.upstreamTruncated === true,
+      String(orphan.upstreamTruncated));
+
+    await registry.put('session-resuming', {
+      provider: 'claude',
+      link: 'linked',
+      importState: 'created',
+      generation: 0,
+      importSource: { provider: 'claude', providerSessionId: 'p-1', cwd: '/work' },
+    });
+    const resuming = await upstreamIds('p-3');
+    ok('a recoverable ancestor is brought along, not treated as the boundary',
+      resuming.join(',') === 'p-0,p-1,p-2', JSON.stringify(resuming));
+
+    await registry.put('session-resuming', { importState: 'ready' });
+    const bounded = await upstreamIds('p-3');
+    ok('a ready ancestor is included as the boundary and nothing above it',
+      bounded.join(',') === 'p-1,p-2', JSON.stringify(bounded));
+
+    const viaQueryString = await driver.scanExternalSessions({
+      provider: 'claude', providerSessionId: 'p-3', includeUpstream: '1',
+    });
+    ok('the bridge query string form enables upstream',
+      viaQueryString.upstream.map((entry) => entry.providerSessionId).join(',') === 'p-1,p-2',
+      JSON.stringify(viaQueryString.upstream));
+
+    const missingTarget = await driver.scanExternalSessions({
+      provider: 'claude', includeUpstream: true,
+    }).catch((e) => e);
+    ok('upstream without a target is bad-request', missingTarget?.code === 'bad-request', missingTarget?.code);
+  }
+
+  console.log('\nA scanned session imports through the same validation (#41)');
+  {
+    const { source, registry, driver } = await setup();
+    source.transcripts['p-outside'] = {
+      ...structuredClone(transcript), providerSessionId: 'p-outside', cwd: '/outside',
+    };
+    source.scanWith([
+      { providerSessionId: 'p-1', cwd: '/work', turnCount: 2, skippedLines: 0, parentProviderSessionId: null },
+      { providerSessionId: 'p-outside', cwd: '/outside', turnCount: 1, skippedLines: 0, parentProviderSessionId: null },
+    ]);
+    const scan = await driver.scanExternalSessions({ provider: 'claude' });
+    ok('the scan lists registered and unregistered folders alike', scan.sessions.length === 2,
+      JSON.stringify(scan.sessions.map((entry) => entry.cwd)));
+
+    const imported = await driver.importSession({
+      provider: 'claude', providerSessionId: 'p-1', cwd: '/work',
+    });
+    ok('a scanned session imports through the shared path',
+      registry.get(imported.sessionId)?.importState === 'ready', JSON.stringify(registry.get(imported.sessionId)));
+    const refused = await driver.importSession({
+      provider: 'claude', providerSessionId: 'p-outside', cwd: '/outside',
+    }).catch((e) => e);
+    ok('an unregistered scanned folder is refused identically',
+      refused?.code === 'workspace-unregistered', refused?.code);
+    ok('the refused scan entry created nothing', registry.get(importSessionId('claude', 'p-outside', 0)) === null);
+  }
+
+  console.log('\nThe transcript scanner degrades per entry (#41)');
+  {
+    const dir = mkdtempSync(join(tmpdir(), 'tdag-scan-'));
+    try {
+      mkdirSync(join(dir, 'proj-a'), { recursive: true });
+      mkdirSync(join(dir, 'proj-b'), { recursive: true });
+      const older = [
+        { type: 'custom-title', customTitle: 'Older copy' },
+        { type: 'user', uuid: 'root-1', parentUuid: null, sessionId: 'p-1', cwd: '/work', message: { content: 'Older?' } },
+        { type: 'assistant', uuid: 'leaf-root', parentUuid: 'root-1', message: { content: [{ type: 'text', text: 'Older answer.' }] } },
+      ].map((row) => JSON.stringify(row)).join('\n');
+      const fresher = [
+        { type: 'custom-title', customTitle: 'Fresher copy' },
+        { type: 'user', uuid: 'root-1', parentUuid: null, sessionId: 'p-1', cwd: '/work', message: { content: 'Fresher?' } },
+        { type: 'assistant', uuid: 'leaf-root', parentUuid: 'root-1', message: { content: [{ type: 'text', text: 'Fresher answer.' }] } },
+      ].map((row) => JSON.stringify(row)).join('\n');
+      const child = [
+        { type: 'user', uuid: 'child-1', parentUuid: 'leaf-root', sessionId: 'p-2', cwd: '/work', message: { content: 'Continue?' } },
+      ].map((row) => JSON.stringify(row)).join('\n');
+
+      writeFileSync(join(dir, 'proj-a', 'p-1.jsonl'), older);
+      writeFileSync(join(dir, 'proj-b', 'p-1.jsonl'), fresher);
+      writeFileSync(join(dir, 'proj-a', 'p-2.jsonl'), child);
+      writeFileSync(join(dir, 'proj-a', 'torn.jsonl'), 'not json at all');
+
+      const result = await scanClaudeSessions({
+        projectsDir: dir,
+        statFile: async (path) => ({ mtimeMs: path.includes('proj-b') ? 2000 : 1000 }),
+      });
+      const byId = new Map(result.sessions.map((entry) => [entry.providerSessionId, entry]));
+      ok('the valid transcripts are listed', result.sessions.length === 2,
+        JSON.stringify(result.sessions.map((entry) => entry.providerSessionId)));
+      ok('a duplicate id keeps the freshest copy', byId.get('p-1')?.title === 'Fresher copy',
+        byId.get('p-1')?.title);
+      ok('a torn-only file is skipped, not fatal',
+        result.skipped.length === 1 && result.skipped[0]?.reason === 'unparsable',
+        JSON.stringify(result.skipped));
+      ok('the skip does not hide the readable sessions', byId.has('p-1') && byId.has('p-2'));
+      ok('the scan infers the cross-file parent', byId.get('p-2')?.parentProviderSessionId === 'p-1',
+        JSON.stringify(byId.get('p-2')));
+      ok('the turn count and updated time are exposed',
+        byId.get('p-1')?.turnCount === 1 && byId.get('p-1')?.updatedAt === new Date(2000).toISOString(),
+        JSON.stringify({ turnCount: byId.get('p-1')?.turnCount, updatedAt: byId.get('p-1')?.updatedAt }));
+
+      const missing = await scanClaudeSessions({ projectsDir: join(dir, 'missing') });
+      ok('a missing provider directory is simply empty',
+        missing.sessions.length === 0 && missing.skipped.length === 0, JSON.stringify(missing));
+      const badProvider = await scanClaudeSessions({ projectsDir: dir, provider: 'other' }).catch((e) => e);
+      ok('another provider is refused instead of misread', badProvider?.code === 'bad-request', badProvider?.code);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  console.log('\nSession-level parents are inferred across files (#41)');
+  {
+    const first = parseClaudeTranscript([
+      { type: 'user', uuid: 'seed-1', parentUuid: null, sessionId: 'p-a', message: { content: 'Start?' } },
+      { type: 'assistant', uuid: 'seed-2', parentUuid: 'seed-1', message: { content: [{ type: 'text', text: 'Started.' }] } },
+      { type: 'user', uuid: 'seed-3', parentUuid: 'seed-2', message: { content: 'More?' } },
+    ].map((row) => JSON.stringify(row)).join('\n'), { providerSessionId: 'p-a' });
+    const resumed = parseClaudeTranscript([
+      { type: 'user', uuid: 'resume-1', parentUuid: 'seed-3', sessionId: 'p-b', message: { content: 'Continue?' } },
+    ].map((row) => JSON.stringify(row)).join('\n'), { providerSessionId: 'p-b' });
+
+    ok('the parser exposes the main-chain uuids',
+      first.uuids.join(',') === 'seed-1,seed-2,seed-3', JSON.stringify(first.uuids));
+    ok('the parser exposes the non-empty parent hints',
+      first.parentHints.join(',') === 'seed-1,seed-2', JSON.stringify(first.parentHints));
+    const parents = linkClaudeSessionParents([first, resumed]);
+    ok('a first row pointing into another file is an ancestor',
+      parents.get('p-b') === 'p-a', JSON.stringify([...parents]));
+    ok('the root has no parent', parents.has('p-a') === false, JSON.stringify([...parents]));
+    ok('an in-file turn chain is not an ancestor',
+      linkClaudeSessionParents([first]).size === 0, JSON.stringify([...linkClaudeSessionParents([first])]));
+  }
+
+  console.log('\nThe batch order: ancestors root first, target last (#41)');
+  {
+    const plan = planImportBatch({
+      target: 'p-3',
+      includeUpstream: true,
+      cwd: '/work',
+      upstream: [
+        { providerSessionId: 'p-0', cwd: '/work' },
+        { providerSessionId: 'p-1', cwd: '/work' },
+        { providerSessionId: 'p-2', cwd: '/work' },
+      ],
+    });
+    ok('the ancestors precede the target',
+      plan.map((step) => step.id).join(',') === 'p-0,p-1,p-2,p-3', JSON.stringify(plan));
+    ok('the target is the only target step and it is last',
+      plan.filter((step) => step.kind === 'target').length === 1 && plan.at(-1).kind === 'target',
+      JSON.stringify(plan.map((step) => step.kind)));
+    ok('the target uses the dialog workspace', plan.at(-1).cwd === '/work', plan.at(-1).cwd);
+    ok('a fresh import plans generation zero', plan.every((step) => step.generation === 0),
+      JSON.stringify(plan.map((step) => step.generation)));
+  }
+  {
+    const plan = planImportBatch({
+      target: 'p-3',
+      targetGeneration: 2,
+      includeUpstream: true,
+      cwd: '/work',
+      upstream: [{ providerSessionId: 'p-2', cwd: '/work', generation: 1, importState: 'created' }],
+    });
+    ok('a recoverable import resumes its own generation',
+      plan.map((step) => `${step.id}:${step.generation}`).join(',') === 'p-2:1,p-3:2',
+      JSON.stringify(plan));
+  }
+  {
+    const plan = planImportBatch({
+      target: 'p-3',
+      includeUpstream: true,
+      cwd: '/work',
+      upstream: [
+        { providerSessionId: 'p-1', cwd: '/work', importState: 'ready', importedSessionId: 'session-p-1' },
+        { providerSessionId: 'p-0', cwd: '/work' },
+        { providerSessionId: 'p-0', cwd: '/work' },
+        { providerSessionId: 'p-3', cwd: '/work' },
+      ],
+    });
+    ok('a ready-imported ancestor is the boundary, not a step',
+      !plan.some((step) => step.id === 'p-1'), JSON.stringify(plan));
+    ok('duplicates are dropped and the target is not duplicated',
+      plan.filter((step) => step.id === 'p-0').length === 1 && plan.filter((step) => step.id === 'p-3').length === 1,
+      JSON.stringify(plan));
+    const resumable = planImportBatch({
+      target: 'p-3',
+      includeUpstream: true,
+      cwd: '/work',
+      upstream: [{ providerSessionId: 'p-2', cwd: '/work', importState: 'created', importedSessionId: 'session-p-2' }],
+    });
+    ok('a recoverable ancestor is resumed in the batch',
+      resumable.map((step) => step.id).join(',') === 'p-2,p-3', JSON.stringify(resumable));
+  }
+  {
+    const plan = planImportBatch({
+      target: ' p-1 ',
+      cwd: '/work',
+      upstream: [{ providerSessionId: 'p-0' }],
+    });
+    ok('without the toggle only the target is imported', plan.length === 1 && plan[0].id === 'p-1',
+      JSON.stringify(plan));
+    ok('the target id is trimmed', plan[0].id === 'p-1', plan[0].id);
+  }
+
+  console.log('\nStop skips the next step, never the step in flight (#41)');
+  {
+    const started = [];
+    let stop = false;
+    const outcome = await runImportBatch([
+      { id: 'a', run: async () => { started.push('a'); return 'ra'; } },
+      { id: 'b', run: async () => { started.push('b'); stop = true; return 'rb'; } },
+      { id: 'c', run: async () => { started.push('c'); return 'rc'; } },
+    ], { shouldStop: () => stop });
+    ok('the in-flight step finishes', outcome.completed.map((item) => item.id).join(',') === 'a,b',
+      JSON.stringify(outcome.completed));
+    ok('the outcome is marked stopped', outcome.stopped === true, JSON.stringify(outcome));
+    ok('the remaining step never started', started.join(',') === 'a,b' && outcome.skipped.join(',') === 'c',
+      JSON.stringify({ started, skipped: outcome.skipped }));
+    ok('a stop is not a failure', outcome.failure === null, JSON.stringify(outcome.failure));
+  }
+  {
+    const started = [];
+    const outcome = await runImportBatch([
+      { id: 'a', run: async () => { started.push('a'); return 'ra'; } },
+      { id: 'b', run: async () => { started.push('b'); throw new Error('boom'); } },
+      { id: 'c', run: async () => { started.push('c'); return 'rc'; } },
+    ]);
+    ok('a failure keeps what completed', outcome.completed.map((item) => item.id).join(',') === 'a',
+      JSON.stringify(outcome.completed));
+    ok('a failure names the step', outcome.failure?.id === 'b', JSON.stringify(outcome.failure));
+    ok('a failure launches no later step', started.join(',') === 'a,b' && outcome.skipped.join(',') === 'c',
+      JSON.stringify({ started, skipped: outcome.skipped }));
+    ok('a failure is not a stop', outcome.stopped === false, JSON.stringify(outcome));
   }
 
   console.log('\nThe home canvas is bound conditionally');
@@ -575,6 +976,11 @@ try {
     ok('the first answer is folded', parsed.turns[0]?.answer === 'First answer.', parsed.turns[0]?.answer);
     ok('the second turn is complete', parsed.turns[1]?.question === 'Second?' && parsed.turns[1]?.fork === 'a-3');
     ok('the leaf is the last main-chain line', parsed.leaf === 'a-3', parsed.leaf);
+    ok('a torn line is counted, not folded away', parsed.skipped === 1, String(parsed.skipped));
+    ok('the main-chain uuids are exposed for cross-file links',
+      parsed.uuids.join(',') === 'u-1,a-1,a-2,u-tool,u-2,a-3', JSON.stringify(parsed.uuids));
+    ok('the parent hints hold only non-empty parentUuids', parsed.parentHints.length === 0,
+      JSON.stringify(parsed.parentHints));
     ok('the synthetic row is preserved for the seed filter', (() => {
       const only = parseClaudeTranscript(JSON.stringify({ type: 'user', uuid: 'u-x', sessionId: 'p-x', message: { content: '[Request interrupted by user]' } }));
       return only.turns.length === 1 && only.turns[0].question === '[Request interrupted by user]';
@@ -603,6 +1009,7 @@ try {
     ok('the fallback ids are position-derived', once[1]?.data?.id === 'import-1-user' && once[2]?.data?.message?.id === 'import-1-assistant', JSON.stringify(once.map((e) => e.data?.id ?? e.data?.message?.id)));
   }
 } finally {
+  rmSync(batchTmp, { recursive: true, force: true });
   console.log(`\n${passed} passed, ${failed} failed`);
   if (failed > 0) process.exitCode = 1;
 }

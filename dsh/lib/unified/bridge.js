@@ -393,6 +393,13 @@ export function createCanvasBridge({
       return callDriver('discoverSources', driverFor(null, input), 'discoverSources')
     },
 
+    // External-session scanning (#41): a read-only listing of the provider's
+    // transcripts. A driver without the hook answers `unsupported`; a
+    // partially readable store is a count in the result, not an error.
+    async scanExternalSessions(input) {
+      return callDriver('scanExternalSessions', driverFor(null, input), 'scanExternalSessions', input)
+    },
+
     // ── canvas navigation: host facts, not provider turns ──
     async openSession(input) {
       const sessionId = requireSessionId(input)

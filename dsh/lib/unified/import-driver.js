@@ -23,20 +23,9 @@
 
 import { createHash } from 'node:crypto'
 import { SessionError, asSessionError, createSessionQueue } from './contract.js'
+import { isSyntheticUserLine } from './transcript-lines.js'
 
-/** User-role rows the provider injects for an interruption; they are
- *  harness bookkeeping, not conversation, and never enter the seed. */
-const SYNTHETIC_USER_LINES = Object.freeze([
-  /^\[Request interrupted by user\]$/,
-  /^\[Request interrupted by user for tool use\]$/,
-])
-
-/** True for a provider user row that is a synthetic interruption marker. */
-export function isSyntheticUserLine(text) {
-  if (typeof text !== 'string') return false
-  const trimmed = text.trim()
-  return SYNTHETIC_USER_LINES.some((pattern) => pattern.test(trimmed))
-}
+export { isSyntheticUserLine } from './transcript-lines.js'
 
 /** The deterministic DSH session id for one import generation. */
 export function importSessionId(provider, providerSessionId, generation = 0) {
@@ -327,6 +316,17 @@ export function createImportDriver({
    *  caller may name the generation; otherwise it is one past the highest
    *  generation this registry knows. The import driver still enforces that
    *  the previous generation is divergent or converted. */
+  /** The highest-generation record of a provider session, or null. The
+   *  generation lookup and the scan's imported facts must agree on which
+   *  record is current. */
+  function latestRecordOf(records) {
+    return (Array.isArray(records) ? records : []).reduce((best, candidate) => {
+      const generation = Number.isInteger(candidate?.record?.generation) ? candidate.record.generation : 0
+      const bestGeneration = Number.isInteger(best?.record?.generation) ? best.record.generation : -1
+      return generation > bestGeneration ? candidate : best
+    }, null)
+  }
+
   function importGeneration(input = {}) {
     const { provider, providerSessionId } = assertInput(input)
     if (input.generation !== undefined && input.generation !== null) {
@@ -335,18 +335,140 @@ export function createImportDriver({
     const records = typeof registry.findByProviderSession === 'function'
       ? registry.findByProviderSession(provider, providerSessionId)
       : []
-    const latest = records.reduce(
-      (highest, { record }) => Math.max(highest, Number.isInteger(record?.generation) ? record.generation : 0),
-      -1,
-    )
-    if (latest < 0) {
+    const latest = latestRecordOf(records)
+    if (!latest) {
       throw new SessionError('not-found', `no imported session for ${providerSessionId}`, {
         provider,
         providerSessionId,
       })
     }
-    return importSession({ ...input, provider, providerSessionId, generation: latest + 1 })
+    const generation = Number.isInteger(latest.record?.generation) ? latest.record.generation : 0
+    return importSession({ ...input, provider, providerSessionId, generation: generation + 1 })
   }
 
-  return { provider: defaultProvider, importSession, importGeneration }
+  /** Facts the host already holds about one provider session: an existing
+   *  import record (any state) and its highest generation. Scan is read-only,
+   *  so this only reads the registry. */
+  function importedFactsOf(provider, providerSessionId) {
+    const records = typeof registry.findByProviderSession === 'function'
+      ? registry.findByProviderSession(provider, providerSessionId)
+      : []
+    const latest = latestRecordOf(records)
+    if (!latest) return { importedSessionId: null, importState: null, generation: null }
+    return {
+      importedSessionId: latest.sessionId ?? null,
+      importState: latest.record?.importState ?? null,
+      generation: Number.isInteger(latest.record?.generation) ? latest.record.generation : 0,
+    }
+  }
+
+  /** One bulk writer check per scan; a liveness port without the bulk method
+   *  falls back to one check per source. Neither ever writes. */
+  async function livenessLookupOf(sessions) {
+    const ids = sessions.map((session) => session.providerSessionId)
+    if (typeof liveness.checkSources === 'function') {
+      const answers = await liveness.checkSources(ids)
+      return (id) => answers.get(id)?.state ?? 'unknown'
+    }
+    const answers = new Map()
+    for (const id of ids) {
+      const answer = await liveness.checkSource({ providerSessionId: id })
+      answers.set(id, answer?.state ?? 'unknown')
+    }
+    return (id) => answers.get(id) ?? 'unknown'
+  }
+
+  /**
+   * The upstream ancestors of `providerSessionId`, root first (#41).
+   *
+   * Recurse over the scan's session-level parent links, deduplicating by
+   * provider session id (a resume chain can be replayed or cycle). The
+   * recursion boundary is the root or a session whose import is already
+   * `ready`: that session is shown as the boundary, and nothing above it is
+   * brought along, because those turns are already in DSH. A recoverable
+   * ancestor is included so the batch resumes it. `truncated` records that
+   * the walk stopped because a parent (or the cycle) broke the chain rather
+   * than reaching the root, so the dialog can say the tree is partial.
+   */
+  function upstreamOf(sessions, providerSessionId) {
+    const byId = new Map(sessions.map((session) => [session.providerSessionId, session]))
+    const seen = new Set([providerSessionId])
+    const chain = []
+    let truncated = false
+    let current = byId.get(providerSessionId) ?? null
+    while (current && current.parentProviderSessionId) {
+      const parentId = current.parentProviderSessionId
+      if (seen.has(parentId)) {
+        truncated = true
+        break
+      }
+      const parent = byId.get(parentId)
+      if (!parent) {
+        truncated = true
+        break
+      }
+      seen.add(parentId)
+      chain.push(parent)
+      if (parent.importState === 'ready') break
+      current = parent
+    }
+    return { chain: chain.reverse(), truncated }
+  }
+
+  /**
+   * List provider sessions for the import dialog (#41). Read-only and
+   * retryable; a per-entry failure the source recovered from is a count here,
+   * while an unreadable provider directory throws `source-unreadable`.
+   *
+   * @param {{provider?: string, providerSessionId?: string, includeUpstream?: boolean}} [input]
+   */
+  async function scanExternalSessions(input = {}) {
+    const provider = input.provider ?? defaultProvider
+    let raw
+    try {
+      raw = await source.scan({ provider })
+    } catch (error) {
+      throw asSessionError(error)
+    }
+    const entries = Array.isArray(raw?.sessions) ? raw.sessions : []
+    const livenessStateOf = await livenessLookupOf(entries)
+    const sessions = entries.map((entry) => {
+      const providerSessionId = entry.providerSessionId
+      const imported = importedFactsOf(provider, providerSessionId)
+      return {
+        provider: entry.provider ?? provider,
+        providerSessionId,
+        title: entry.title ?? null,
+        cwd: entry.cwd ?? null,
+        updatedAt: entry.updatedAt ?? null,
+        liveness: livenessStateOf(providerSessionId),
+        turnCount: Number.isInteger(entry.turnCount) ? entry.turnCount : 0,
+        skippedLines: Number.isInteger(entry.skippedLines) ? entry.skippedLines : 0,
+        parentProviderSessionId: entry.parentProviderSessionId ?? null,
+        importedSessionId: imported.importedSessionId,
+        importState: imported.importState,
+        generation: imported.generation,
+      }
+    })
+    const result = {
+      provider,
+      sessions,
+      skippedSessions: Array.isArray(raw?.skipped) ? raw.skipped.length : 0,
+    }
+    const includeUpstream = input.includeUpstream === true
+      || input.includeUpstream === '1'
+      || input.includeUpstream === 'true'
+    if (includeUpstream) {
+      const target = typeof input.providerSessionId === 'string' ? input.providerSessionId : ''
+      if (target === '') {
+        throw new SessionError('bad-request', 'includeUpstream needs a providerSessionId', { provider })
+      }
+      const upstream = upstreamOf(sessions, target)
+      result.upstream = upstream.chain
+      result.upstreamTruncated = upstream.truncated
+    }
+    return result
+  }
+
+  return { provider: defaultProvider, importSession, importGeneration, scanExternalSessions }
 }
