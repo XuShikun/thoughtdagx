@@ -180,7 +180,12 @@ of a run the denial stopped, not of every denied tool call.
 `npm --prefix dsh run verify:subagent` is the opt-in S3 smoke against a running
 `dsh web`: one completed dispatch and one failed dispatch (an empty compiled
 payload, which the runner rejects). It spends one model run and is never part
-of the default test gate.
+of the default test gate. `BRIDGE` names the canvas bridge base (default
+`http://127.0.0.1:3080/thoughtdag/api/canvas`); when the host requires
+authentication, `BRIDGE_TOKEN` takes the launch token `dsh web` prints and
+exchanges it for the API cookie. `SMOKE_CWD` and `SMOKE_PROVIDER` name the new
+session's registered workspace and agent preset (defaults: the current
+directory and `claude`).
 
 ## Verified (2026-12)
 

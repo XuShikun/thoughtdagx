@@ -18,11 +18,18 @@
 // works around still completes with a report, so it is not a reliable smoke
 // target; the empty payload is the deterministic failure path.
 //
-// Env: BRIDGE (default http://127.0.0.1:3080/thoughtdag/api),
+// Env: BRIDGE (default http://127.0.0.1:3080/thoughtdag/api/canvas),
+//      BRIDGE_TOKEN (the launch token `dsh web` prints; needed when the host
+//      requires authentication — the exchange mints the API cookie),
+//      SMOKE_CWD (the new session's working directory; default process.cwd()),
+//      SMOKE_PROVIDER (the agent preset the new session runs; default claude),
 //      SMOKE_TIMEOUT_MS (default 300000).
 import { TERMINAL_SUBAGENT_STATUSES } from '../lib/unified/subagent-driver.js'
 
-const B = (process.env.BRIDGE ?? 'http://127.0.0.1:3080/thoughtdag/api').replace(/\/+$/, '')
+const B = (process.env.BRIDGE ?? 'http://127.0.0.1:3080/thoughtdag/api/canvas').replace(/\/+$/, '')
+const CWD = process.env.SMOKE_CWD ?? process.cwd()
+const PROVIDER = process.env.SMOKE_PROVIDER ?? 'claude'
+const TOKEN = process.env.BRIDGE_TOKEN ?? null
 const TIMEOUT_MS = Number(process.env.SMOKE_TIMEOUT_MS ?? 5 * 60 * 1000)
 const TERMINAL = new Set(TERMINAL_SUBAGENT_STATUSES)
 
@@ -32,11 +39,31 @@ const ok = (name, cond, extra = '') => {
   console.log(`${cond ? '✅' : '❌'} ${name}${extra ? ` — ${extra}` : ''}`)
 }
 
-async function call(path, init) {
-  const response = await fetch(B + path, init)
+/** The signed browser cookie `dsh web` mints at `/?token=...`; the bridge
+ *  shares the host's admission, so an authenticated harness needs it. */
+let cookie = null
+async function signIn() {
+  if (TOKEN === null) return
+  const origin = new URL(B).origin
+  const response = await fetch(`${origin}/?token=${encodeURIComponent(TOKEN)}`, { redirect: 'manual' })
+  const minted = response.headers.getSetCookie?.()?.[0]
+  if (response.status < 300 || response.status >= 400 || !minted) {
+    throw new Error(`token exchange failed: ${response.status} ${response.statusText}`)
+  }
+  cookie = minted.split(';', 1)[0]
+}
+
+async function call(path, init = {}) {
+  const response = await fetch(B + path, {
+    ...init,
+    headers: { ...(init.headers ?? {}), ...(cookie ? { cookie } : {}) },
+  })
   const text = await response.text()
   let body
   try { body = JSON.parse(text) } catch { body = text }
+  // The bridge's HTTP envelope is `{ ok, result }` / `{ ok, error }`; callers
+  // here work with the action result directly.
+  if (body && typeof body === 'object' && body.ok === true) body = body.result
   return { status: response.status, body }
 }
 const post = (path, body) => call(path, {
@@ -78,13 +105,14 @@ async function dispatch(sessionId, { sourceBranchNodeId, instruction, payload })
 
 /** A new blank session on the running harness. */
 async function createSession() {
-  const created = await post('/sessions', { provider: 'claude' })
+  const created = await post('/sessions', { provider: PROVIDER, cwd: CWD })
   if (created.status !== 200 || typeof created.body?.sessionId !== 'string') {
     throw new Error(`create failed: ${created.status} ${JSON.stringify(created.body)}`)
   }
   return created.body.sessionId
 }
 
+await signIn()
 const sessionId = process.argv[2] ?? await createSession()
 console.log(`session: ${sessionId}`)
 const capabilities = (await read(sessionId)).capabilities ?? {}
