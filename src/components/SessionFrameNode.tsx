@@ -4,6 +4,7 @@ import { AlertTriangle, ChevronDown, ChevronLeft, ChevronRight, Download, Extern
 import type { NodeProps } from '@xyflow/react';
 import type { ThoughtNode as ThoughtNodeType } from '../types';
 import type { ConvertDisabledReason, MakeHomeDisabledReason, SendDisabledReason, SessionFrameData, SessionStagedChip } from '../lib/unified/session-canvas';
+import { CONVERTED_FRAME_ATTR, CONVERTED_FRAME_BORDER, CONVERTED_STATUS_TONE } from '../lib/unified/converted-style';
 import { modelIdOf, type PermissionMode } from '../lib/unified/contract';
 import { useT, fmt, t as ti } from '../i18n';
 import { isViewerMode } from '../lib/viewer';
@@ -26,7 +27,7 @@ const STATUS_VIEW: Record<SessionFrameData['status'], { key: MessageKey; tone: s
   archived: { key: 'session.status.archived', tone: 'bg-emerald-500/10 text-emerald-700 border-emerald-500/30' },
   // Conversion is not a lifecycle end to shout about: the frame is ordinary
   // canvas content now, so the pill stays on the neutral palette (#44).
-  converted: { key: 'session.status.converted', tone: 'bg-wash text-ink-muted border-line' },
+  converted: { key: 'session.status.converted', tone: CONVERTED_STATUS_TONE },
   orphaned: { key: 'session.status.orphaned', tone: 'bg-red-500/10 text-red-600 border-red-500/30' },
   locked: { key: 'session.status.locked', tone: 'bg-amber-500/10 text-amber-600 border-amber-500/30' },
   divergence: { key: 'session.status.divergence', tone: 'bg-amber-500/10 text-amber-600 border-amber-500/30' },
@@ -281,13 +282,13 @@ export default function SessionFrameNode({ data, selected }: NodeProps<ThoughtNo
         value.converted
           // A converted frame is ordinary canvas content: a solid neutral
           // stroke, never the accent/lock treatment (#44).
-          ? 'border-line'
+          ? CONVERTED_FRAME_BORDER
           : selected || value.located ? 'border-accent/60 ring-1 ring-accent/30' : 'border-line'
       } ${value.located && !value.converted ? 'ring-2 ring-accent/70 shadow-[0_0_0_4px_rgba(109,93,252,0.12)]' : ''} ${
         value.status === 'tombstone' || value.status === 'unregistered' ? 'opacity-70' : ''
       }`}
       data-session-frame={value.sessionId}
-      data-session-frame-converted={value.converted ? '' : undefined}
+      {...(value.converted ? { [CONVERTED_FRAME_ATTR]: '' } : {})}
       data-session-located={value.located ? '' : undefined}
     >
       <div className="h-11 shrink-0 flex items-center gap-2 px-3 bg-card/85 border-b border-line cursor-grab active:cursor-grabbing">

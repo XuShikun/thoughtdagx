@@ -2,6 +2,7 @@ import { Circle, CircleCheck, CircleX, ExternalLink, GitBranch, History, Info, L
 import { Handle, Position, type NodeProps } from '@xyflow/react';
 import type { ThoughtNode as ThoughtNodeType } from '../types';
 import type { OpenSessionDisabledReason, RedoDisabledReason, RestoreDisabledReason, SessionTurnData } from '../lib/unified/session-canvas';
+import { CONVERTED_TURN_ATTR } from '../lib/unified/converted-style';
 import { useZoomTier } from '../lib/use-map-mode';
 import { useT, fmt } from '../i18n';
 import type { MessageKey } from '../i18n';
@@ -92,7 +93,7 @@ export default function SessionTurnNode({ data, selected }: NodeProps<ThoughtNod
           selected ? 'border-accent/60 ring-1 ring-accent/30' : 'border-line'
         } ${value.status === 'unavailable' ? 'opacity-70 border-dashed' : ''}`}
         data-session-turn={value.turnId}
-        data-session-turn-converted={value.converted ? '' : undefined}
+        {...(value.converted ? { [CONVERTED_TURN_ATTR]: '' } : {})}
         data-session-turn-map
       >
         {approvalPending && (
@@ -229,7 +230,7 @@ export default function SessionTurnNode({ data, selected }: NodeProps<ThoughtNod
         selected ? 'border-accent/60 ring-1 ring-accent/30' : 'border-line'
       } ${value.status === 'unavailable' ? 'opacity-70 border-dashed' : ''}`}
       data-session-turn={value.turnId}
-      data-session-turn-converted={value.converted ? '' : undefined}
+      {...(value.converted ? { [CONVERTED_TURN_ATTR]: '' } : {})}
     >
       {/* The corner badge is the turn-level approval reminder; the frame
           ribbon and the sidebar carry the same signal at their levels (#46). */}
