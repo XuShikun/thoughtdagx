@@ -58,6 +58,17 @@ interface LiveSession { id: string; seq?: number | null; createdAt?: number | nu
 let currentSession: { id: string; title: string | null; cwd: string | null } | null = null;
 export const currentDshSession = (): { id: string; title: string | null; cwd: string | null } | null => currentSession;
 
+/** Ask the harness client half to switch its chat to `sessionId` (the message
+ *  it already handles for the atlas's "open in session"). Navigation belongs
+ *  to the app: the canvas itself changes no browser tab title or history. */
+export function openDshSession(sessionId: string): void {
+  if (!sessionId) return;
+  window.parent.postMessage(
+    { source: 'dsh-unified-canvas', type: 'td:select-session', session: sessionId },
+    window.location.origin,
+  );
+}
+
 export function installDshSessionsBridge(apiBase: string): void {
   if (window.desktopSessions) return;
   const api = apiBase.replace(/\/+$/, '');
@@ -225,9 +236,7 @@ export function installDshSessionsBridge(apiBase: string): void {
   const wake = (): void => { if (!polling || !visible()) return; void poll().catch(() => {}).then(schedule); };
   document.addEventListener('visibilitychange', wake);
 
-  const select = (id: string): void => {
-    window.parent.postMessage({ source: 'dsh-unified-canvas', type: 'td:select-session', session: id }, window.location.origin);
-  };
+  const select = (id: string): void => openDshSession(id);
 
   const bridge: Bridge = {
     roots: async (): Promise<Root[]> => [{ key: ROOT_KEY, path: '~/.dsh/sessions', builtin: true, exists: true }, ...(await fileRootsOf())],

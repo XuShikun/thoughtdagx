@@ -63,6 +63,11 @@ export function createProjectionDriver({
   divergenceFactOf = () => null,
   providerSessionIdOf = () => null,
   generationOf = () => null,
+  // Approval observations (#46): the hub's pending/resolved records. They are
+  // host facts outside the DSH log, merged into the snapshot and signalled on
+  // the live stream as a payload-free refresh.
+  approvalsOf = () => [],
+  subscribeApproval = null,
 } = {}) {
   if (!host) throw new TypeError('createProjectionDriver needs a host adapter')
 
@@ -147,6 +152,25 @@ export function createProjectionDriver({
     if (staleFrom) projected.fileStateStaleFromTurnId = staleFrom
     const redos = redosOf(sessionId)
     if (Array.isArray(redos) && redos.length > 0) projected.redos = redos
+    // Approvals are host observations, not durable rows: attach each to its
+    // turn so a reload shows the same reminder the live stream carried, and
+    // keep the pending status ahead of an idle log (#46).
+    const approvals = approvalsOf(sessionId)
+    if (Array.isArray(approvals) && approvals.length > 0) {
+      const byTurn = new Map()
+      for (const request of approvals) {
+        if (request?.turnId) byTurn.set(request.turnId, request)
+      }
+      projected.turns = projected.turns.map((turn) => {
+        const approval = byTurn.get(turn.turnId)
+        return approval ? { ...turn, approval } : turn
+      })
+      projected.approvals = approvals
+      if (!LIFECYCLE_STATUS.has(projected.status)
+        && approvals.some((request) => request.decision === undefined)) {
+        projected.status = 'approval'
+      }
+    }
     return withImportFacts(withHome(projected, sessionId), sessionId, state)
   }
 
@@ -160,16 +184,21 @@ export function createProjectionDriver({
     // buffered raw and normalized only after the replay, so the shared
     // normalizer state still sees durable events in order.
     const listensHome = typeof subscribeHome === 'function'
-    const queue = (typeof host.subscribeEvents === 'function' || listensHome)
+    const listensApproval = typeof subscribeApproval === 'function'
+    const queue = (typeof host.subscribeEvents === 'function' || listensHome || listensApproval)
       ? createEventQueue()
       : null
     let unsubscribe = null
     let unsubscribeHome = null
+    let unsubscribeApproval = null
     if (queue && typeof host.subscribeEvents === 'function') {
       unsubscribe = host.subscribeEvents(sessionId, (event) => queue.push({ row: event }))
     }
     if (queue && listensHome) {
       unsubscribeHome = subscribeHome(sessionId, () => queue.push({ home: true }))
+    }
+    if (queue && listensApproval) {
+      unsubscribeApproval = subscribeApproval(sessionId, () => queue.push({ approval: true }))
     }
     try {
       let raw = null
@@ -196,6 +225,12 @@ export function createProjectionDriver({
           yield { type: 'home' }
           continue
         }
+        // Approvals are not durable rows: the canvas re-reads the snapshot,
+        // which merges the hub's current pending/resolved records (#46).
+        if (next.value?.approval === true) {
+          yield { type: 'refresh', reason: 'approval' }
+          continue
+        }
         for (const projected of normalizer.normalize(next.value.row)) {
           const revision = projected.revision
           if (typeof revision === 'number' && revision <= lastRevision) continue
@@ -208,6 +243,8 @@ export function createProjectionDriver({
       else if (typeof unsubscribe?.dispose === 'function') unsubscribe.dispose()
       if (typeof unsubscribeHome === 'function') unsubscribeHome()
       else if (typeof unsubscribeHome?.dispose === 'function') unsubscribeHome.dispose()
+      if (typeof unsubscribeApproval === 'function') unsubscribeApproval()
+      else if (typeof unsubscribeApproval?.dispose === 'function') unsubscribeApproval.dispose()
       queue?.close()
     }
   }

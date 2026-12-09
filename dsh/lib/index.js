@@ -81,6 +81,7 @@ import { createDshBlankHost } from './unified/dsh-blank-host.js'
 import { createDshProjectionHost } from './unified/dsh-projection-host.js'
 import { createDshRuntimeFactory } from './unified/dsh-turn-host.js'
 import { createProjectionDriver } from './unified/projection-driver.js'
+import { createApprovalHub } from './unified/approval-hub.js'
 import { createForkDriver } from './unified/fork-driver.js'
 import { createRedoDriver } from './unified/redo-driver.js'
 import { turnBoundariesOf } from './unified/session-projection.js'
@@ -1536,6 +1537,40 @@ export async function apply(ctx, config) {
     // reads the source and writer registry once and never changes the lease.
     preflight: createSendPreflight({ registry, liveness, divergence: claudeDivergence }),
   })
+  // Approval observations (#46). The hub sits in front of the harness handler,
+  // delegates to it, and only records/holds: the answer entry stays the DSH
+  // session composer. Pending requests keep the runtime past the idle sweep,
+  // and every open canvas is signalled to re-read its snapshot.
+  const approvalSubscribers = new Map()
+  const approvalChanges = {
+    subscribe(sessionId, listener) {
+      let listeners = approvalSubscribers.get(sessionId)
+      if (!listeners) {
+        listeners = new Set()
+        approvalSubscribers.set(sessionId, listeners)
+      }
+      listeners.add(listener)
+      return () => {
+        listeners.delete(listener)
+        if (listeners.size === 0) approvalSubscribers.delete(sessionId)
+      }
+    },
+    publish(sessionId) {
+      for (const listener of [...(approvalSubscribers.get(sessionId) ?? [])]) {
+        try { listener() } catch { /* one canvas must not break the others */ }
+      }
+    },
+  }
+  const approvalHub = createApprovalHub({
+    runtimes: claudeRuntimes,
+    // Only sessions the registry knows are canvas projections; anything else
+    // keeps the native harness behaviour untouched.
+    isUnified: (sessionId) => registry?.get?.(sessionId) != null,
+    turnOf: (sessionId) => claudeTurns.runningTurnOf?.(sessionId) ?? null,
+    publish: (sessionId) => approvalChanges.publish(sessionId),
+    logger: ctx.logger,
+  })
+  ctx.effect(() => approvalHub.install(ctx), 'thoughtdag: approval hub')
   // The fork half (#36): a branch keeps turn N, forks DSH first and the
   // provider second, and records the sibling relation in the host registry.
   // `eventsOf` is the same durable-log reader the other halves share; the DSH
@@ -1635,6 +1670,11 @@ export async function apply(ctx, config) {
     divergenceFactOf: (sessionId) => registry?.get?.(sessionId)?.divergence ?? null,
     providerSessionIdOf: (sessionId) => registry?.get?.(sessionId)?.providerSessionId ?? null,
     generationOf: (sessionId) => registry?.get?.(sessionId)?.generation ?? null,
+    // Approval observations (#46) are host facts outside the durable log: the
+    // snapshot carries the current pending/resolved records, and the live
+    // stream gets a payload-free refresh when one changes.
+    approvalsOf: (sessionId) => approvalHub.allOf(sessionId),
+    subscribeApproval: (sessionId, listener) => approvalChanges.subscribe(sessionId, listener),
   })
   const drivers = config?.sessionDrivers ?? {
     claude: {
@@ -1667,6 +1707,8 @@ export async function apply(ctx, config) {
       provider ? drivers[provider]?.runningTurnOf?.(sessionId) ?? null : null
     ),
     broadcastHome: (sessionId) => homeChanges.publish(sessionId),
+    // The DSH sidebar polls the count-only pending approval summary (#46).
+    pendingApprovals: () => approvalHub.pendingSummary(),
     listWorkspaces: () => {
       if (typeof workspaceRegistry?.list !== 'function') return []
       return workspaceRegistry.list().map((workspace) => ({

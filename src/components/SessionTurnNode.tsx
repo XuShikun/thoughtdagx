@@ -1,7 +1,8 @@
-import { Circle, CircleCheck, CircleX, GitBranch, History, Info, Loader2, Minimize2, Pencil, RotateCcw, Wrench } from 'lucide-react';
+import { Circle, CircleCheck, CircleX, ExternalLink, GitBranch, History, Info, Loader2, Minimize2, Pencil, RotateCcw, ShieldAlert, Wrench } from 'lucide-react';
 import { Handle, Position, type NodeProps } from '@xyflow/react';
 import type { ThoughtNode as ThoughtNodeType } from '../types';
-import type { RedoDisabledReason, RestoreDisabledReason, SessionTurnData } from '../lib/unified/session-canvas';
+import type { OpenSessionDisabledReason, RedoDisabledReason, RestoreDisabledReason, SessionTurnData } from '../lib/unified/session-canvas';
+import { useZoomTier } from '../lib/use-map-mode';
 import { useT, fmt } from '../i18n';
 import type { MessageKey } from '../i18n';
 
@@ -55,6 +56,15 @@ const RESTORE_DISABLED_KEY: Record<RestoreDisabledReason, MessageKey> = {
   'missing-checkpoint': 'session.restore.disabled.missing-checkpoint',
 };
 
+/** Why "open in session" is unavailable at the map tier (#46); the card still
+ *  shows the summary, it just cannot leave for a dead DSH session. */
+const OPEN_DISABLED_KEY: Record<OpenSessionDisabledReason, MessageKey> = {
+  orphaned: 'session.openSession.disabled.orphaned',
+  unregistered: 'session.openSession.disabled.unregistered',
+  tombstone: 'session.openSession.disabled.tombstone',
+  unavailable: 'session.openSession.disabled.unavailable',
+};
+
 function preview(text: string, limit = 900): string {
   return text.length > limit ? `${text.slice(0, limit)}…` : text;
 }
@@ -62,18 +72,173 @@ function preview(text: string, limit = 900): string {
 export default function SessionTurnNode({ data, selected }: NodeProps<ThoughtNodeType>) {
   const value = data as unknown as SessionTurnData;
   const t = useT();
+  const tier = useZoomTier();
   const running = value.status === 'running' || value.status === 'pending';
   const answer = value.answer ?? value.transientText;
   const tools = value.tools.slice(0, TOOL_LIMIT);
   const extra = value.tools.length - tools.length;
+  // The map/glyph tiers show a read-only takeaway, not the Q&A body. Thinking
+  // and tool output never reach this card (#46).
+  const map = value.map;
+  const approvalPending = value.approval !== undefined && value.approval.decision === undefined;
+  const openDisabled = value.openSessionDisabledReason;
+  const canOpen = value.canOpenSession && !openDisabled;
+
+  if (tier !== 'work') {
+    return (
+      <div
+        className={`relative w-full h-full rounded-xl border bg-card shadow-sm flex flex-col overflow-hidden ${
+          selected ? 'border-accent/60 ring-1 ring-accent/30' : 'border-line'
+        } ${value.status === 'unavailable' ? 'opacity-70 border-dashed' : ''}`}
+        data-session-turn={value.turnId}
+        data-session-turn-map
+      >
+        {approvalPending && (
+          <span
+            className="absolute -top-1.5 -right-1.5 z-10 w-4 h-4 rounded-full bg-amber-500 text-white flex items-center justify-center shadow"
+            title={t('session.approval.pendingBadge')}
+            data-session-approval-badge
+          >
+            <ShieldAlert size={9} strokeWidth={2.5} />
+          </span>
+        )}
+        <div className="h-7 shrink-0 px-2.5 flex items-center gap-1.5 border-b border-line/70 bg-surface/60">
+          <span className="text-2xs font-mono text-ink-faint">#{value.index}</span>
+          <span className="text-2xs text-ink-muted flex items-center gap-1">
+            {running && <Loader2 size={10} strokeWidth={2} className="animate-spin" />}
+            {value.status === 'completed' && <CircleCheck size={10} strokeWidth={2} className="text-emerald-600" />}
+            {(value.status === 'failed' || value.status === 'cancelled') && <CircleX size={10} strokeWidth={2} className="text-red-500" />}
+            {t(STATUS_KEY[value.status])}
+          </span>
+          <span className="flex-1" />
+          {approvalPending && (
+            <span className="text-2xs text-amber-700 flex items-center gap-0.5">
+              <ShieldAlert size={9} strokeWidth={2} />
+              {t('session.approval.pendingBadge')}
+            </span>
+          )}
+        </div>
+        <div className="flex-1 min-h-0 px-2.5 py-1.5 flex flex-col gap-1">
+          {map.question && (
+            <div className="text-2xs font-medium text-ink line-clamp-2 [overflow-wrap:anywhere]">
+              {map.question}
+            </div>
+          )}
+          {map.answer && (
+            <div className="text-2xs text-ink-muted line-clamp-3 [overflow-wrap:anywhere]">
+              {map.answer}
+            </div>
+          )}
+          <span className="flex-1" />
+          <div className="text-2xs text-ink-faint flex items-center gap-2 flex-wrap">
+            {map.tools.length > 0 && (
+              <span title={map.tools.join(', ')}>
+                {t('session.map.tools')} {map.tools.length}
+              </span>
+            )}
+            {map.files.length > 0 && (
+              <span title={map.files.join('\n')}>
+                {t('session.map.files')} {map.files.length}
+              </span>
+            )}
+            {map.tokens !== undefined && (
+              <span className="font-mono">{map.tokens.toLocaleString()} {t('session.map.tokens')}</span>
+            )}
+            {map.costUsd !== undefined && (
+              <span className="font-mono">{fmt(t('session.usage.costValue'), { value: map.costUsd })}</span>
+            )}
+          </div>
+        </div>
+        <div className="shrink-0 px-2.5 pb-1.5 flex items-center gap-2">
+          {approvalPending ? (
+            // The canvas never answers: this leaves for the composer.
+            <button
+              type="button"
+              disabled={!canOpen}
+              className={`nodrag text-2xs px-1.5 py-0.5 rounded border ${
+                canOpen
+                  ? 'border-amber-500/40 text-amber-700 hover:bg-amber-500/10'
+                  : 'border-line text-ink-faint/50 cursor-not-allowed'
+              }`}
+              title={!canOpen && openDisabled ? t(OPEN_DISABLED_KEY[openDisabled]) : t('session.map.handleApproval')}
+              data-session-map-approval
+              onClick={(event) => {
+                event.stopPropagation();
+                if (canOpen) value.onOpenSession?.(value.sessionId);
+              }}
+            >
+              {t('session.map.handleApproval')}
+            </button>
+          ) : (
+            <>
+              <button
+                type="button"
+                className="nodrag text-2xs text-ink-muted hover:text-accent px-1.5 py-0.5 rounded hover:bg-wash"
+                data-session-map-detail
+                onClick={(event) => {
+                  event.stopPropagation();
+                  value.onOpenDetail?.(value.sessionId, value.turnId);
+                }}
+              >
+                {t('session.map.openDetail')}
+              </button>
+              <button
+                type="button"
+                disabled={!canOpen}
+                className={`nodrag text-2xs px-1.5 py-0.5 rounded flex items-center gap-0.5 ${
+                  canOpen
+                    ? 'text-accent hover:bg-accent/10'
+                    : 'text-ink-faint/50 cursor-not-allowed'
+                }`}
+                title={!canOpen && openDisabled ? t(OPEN_DISABLED_KEY[openDisabled]) : t('session.map.openSession')}
+                data-session-map-open
+                onClick={(event) => {
+                  event.stopPropagation();
+                  if (canOpen) value.onOpenSession?.(value.sessionId);
+                }}
+              >
+                <ExternalLink size={9} strokeWidth={2} />
+                {t('session.map.openSession')}
+              </button>
+            </>
+          )}
+        </div>
+        <Handle
+          type="source"
+          position={Position.Right}
+          id="reference"
+          isConnectable={false}
+          className="!bg-accent !border-2 !border-white tdag-handle !w-3.5 !h-3.5"
+        />
+        <Handle
+          type="target"
+          position={Position.Top}
+          id="top"
+          isConnectable={false}
+          className="!bg-transparent !w-0 !h-0 !border-0 !pointer-events-none"
+        />
+      </div>
+    );
+  }
 
   return (
     <div
-      className={`w-full h-full rounded-xl border bg-card shadow-sm flex flex-col overflow-hidden ${
+      className={`relative w-full h-full rounded-xl border bg-card shadow-sm flex flex-col overflow-hidden ${
         selected ? 'border-accent/60 ring-1 ring-accent/30' : 'border-line'
       } ${value.status === 'unavailable' ? 'opacity-70 border-dashed' : ''}`}
       data-session-turn={value.turnId}
     >
+      {/* The corner badge is the turn-level approval reminder; the frame
+          ribbon and the sidebar carry the same signal at their levels (#46). */}
+      {approvalPending && (
+        <span
+          className="absolute -top-1.5 -right-1.5 z-10 w-4 h-4 rounded-full bg-amber-500 text-white flex items-center justify-center shadow"
+          title={t('session.approval.pendingBadge')}
+          data-session-approval-badge
+        >
+          <ShieldAlert size={9} strokeWidth={2.5} />
+        </span>
+      )}
       <div className="h-9 shrink-0 px-3 flex items-center gap-2 border-b border-line/70 bg-surface/60">
         <span className="text-2xs font-mono text-ink-faint">#{value.index}</span>
         {value.detail.compactedBefore && (

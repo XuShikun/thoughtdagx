@@ -46,6 +46,8 @@ export interface TurnProjection {
   status: TurnSnapshot['status'];
   question?: string;
   answer?: string;
+  /** Durable reasoning, shown only in the detail timeline (#46). */
+  thinking?: string;
   tools: ToolRecord[];
   usage?: TurnTokenUsage;
   compaction?: CompactionRecord;
@@ -85,6 +87,10 @@ export interface FrameProjection {
   cursor: number;
   capabilities: SessionCapabilities;
   collapsed: boolean;
+  /** Host approval observations (#46). A pending one keeps the frame in the
+   *  `approval` status and drives the reminders; resolved ones stay as the
+   *  audit record on their turn. */
+  approvals: ApprovalRequest[];
   turns: TurnProjection[];
   /** Every compaction the host has reported, in durable order. A turn's own
    *  compaction is mirrored on the turn; between-turn records live here only. */
@@ -157,6 +163,7 @@ export class SessionProjection {
       cursor: snapshot.cursor,
       capabilities: snapshot.capabilities ?? {},
       collapsed: false,
+      approvals: [],
       turns: [],
       compactions: [],
     };
@@ -192,10 +199,23 @@ export class SessionProjection {
     const previous = new Map(frame.turns.map((turn) => [turn.turnId, turn]));
     const seen = new Set<string>();
     const turns: TurnProjection[] = [];
+    // A host approval can arrive beside the turn or on it; both are the same
+    // read-only record. The snapshot list is authoritative for this read.
+    const approvals = snapshot.approvals ?? snapshot.turns
+      .map((turn) => turn.approval)
+      .filter((request): request is ApprovalRequest => request !== undefined);
+    const approvalByTurn = new Map<string, ApprovalRequest>();
+    for (const request of approvals) {
+      if (request.turnId) approvalByTurn.set(request.turnId, request);
+    }
     for (const turn of snapshot.turns) {
       seen.add(turn.turnId);
-      turns.push(projectSnapshotTurn(turn, previous.get(turn.turnId)));
+      const projected = projectSnapshotTurn(turn, previous.get(turn.turnId));
+      const approval = approvalByTurn.get(turn.turnId) ?? turn.approval;
+      if (approval) projected.approval = approval;
+      turns.push(projected);
     }
+    frame.approvals = approvals;
     // Reconcile: a turn the host no longer reports is a placeholder, not a
     // deletion. Its last question/answer stays readable. A pending turn is
     // canvas optimism, not a host fact, so it is not demoted.
@@ -265,8 +285,12 @@ export class SessionProjection {
           turn.transientText = event.replace
             ? event.delta
             : `${turn.transientText ?? ''}${event.delta}`;
+          // A durable assistant message carries the complete reasoning; the
+          // detail timeline reads it, the map summary never does (#46).
+          if (event.thinking !== undefined) turn.thinking = event.thinking;
         } else {
           turn.transientThinking = `${turn.transientThinking ?? ''}${event.delta}`;
+          turn.thinking = `${turn.thinking ?? ''}${event.delta}`;
         }
         break;
       }
@@ -280,7 +304,10 @@ export class SessionProjection {
       case 'approval': {
         const turn = this.upsertTurn(frame, event.turnId, this.nextIndex(frame));
         turn.approval = event.request;
-        frame.status = 'approval';
+        const index = frame.approvals.findIndex((request) => request.id === event.request.id);
+        if (index === -1) frame.approvals.push({ ...event.request });
+        else frame.approvals[index] = { ...event.request };
+        if (event.request.decision === undefined) frame.status = 'approval';
         break;
       }
       case 'usage': {
@@ -309,7 +336,9 @@ export class SessionProjection {
         const turn = this.upsertTurn(frame, event.turnId, this.nextIndex(frame));
         turn.status = event.outcome;
         if (!frame.turns.some((candidate) => candidate.status === 'running')) {
-          frame.status = frame.turns.some((candidate) => candidate.approval) ? 'approval' : 'idle';
+          frame.status = frame.turns.some((candidate) => candidate.approval?.decision === undefined)
+            ? 'approval'
+            : 'idle';
         }
         break;
       }
@@ -438,9 +467,11 @@ function projectSnapshotTurn(turn: TurnSnapshot, previous?: TurnProjection): Tur
     status: turn.status,
     question: turn.question ?? previous?.question,
     answer: turn.answer,
+    thinking: turn.thinking ?? previous?.thinking,
     tools: (turn.tools ?? previous?.tools ?? []).map((tool) => ({ ...tool })),
     usage: turn.usage,
     compaction: turn.compaction,
+    approval: turn.approval ?? previous?.approval,
     anchor: turn.anchor,
     // A snapshot is durable content: it replaces the transient stream.
     transientText: undefined,

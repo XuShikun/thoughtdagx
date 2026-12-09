@@ -439,7 +439,7 @@ try {
     'previewRedo', 'redo',
     'reconfigureBlankSession', 'discardBlankSession', 'dispatchSubagent', 'importSession', 'releaseRuntime',
     'setModel', 'setPermissionMode', 'acquireLease', 'discoverSources', 'subscribe', 'scanExternalSessions',
-    'importGeneration', 'recheckAndTakeOver', 'ignoreExternalTurns', 'bindToCanvas', 'openSession', 'openHomeCanvas', 'migrateHome',
+    'importGeneration', 'recheckAndTakeOver', 'ignoreExternalTurns', 'bindToCanvas', 'openSession', 'forgetSession', 'approvals', 'openHomeCanvas', 'migrateHome',
     'focusFrame', 'registerWorkspace', 'listWorkspaces', 'pickDirectory', 'releaseCanvas', 'answerApproval', 'listModels', 'generateCanvas'];
   ok('the bridge advertises every action, including releaseRuntime', all.every((a) => BRIDGE_ACTIONS.includes(a)) && BRIDGE_ACTIONS.length === all.length, JSON.stringify(BRIDGE_ACTIONS));
   r = await call('POST', `/sessions/${sessionId}/runtime/release`);

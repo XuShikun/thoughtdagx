@@ -25,6 +25,7 @@ import {
   type MigrateHomeResult,
   type ModelOption,
   type NewSessionInput,
+  type OpenSessionResult,
   type RedoInput,
   type RedoPreview,
   type RedoResult,
@@ -164,6 +165,13 @@ export function createHttpCanvasProvider(base: string): HttpCanvasProvider {
     // that clears it) moves it.
     migrateHome: (sessionId: string, canvasId: string | null) =>
       request<MigrateHomeResult>('POST', '/migrate-home', { sessionId, canvasId }),
+    // Opening and forgetting are the recovery exits for an orphaned frame
+    // (#46). `openSession` names the provider session so the UI can jump into
+    // the DSH session; `forgetSession` drops the registry record and its home.
+    openSession: (sessionId: string) =>
+      request<OpenSessionResult>('POST', '/open-session', { sessionId }),
+    forgetSession: (sessionId: string) =>
+      request<boolean>('POST', `/sessions/${encode(sessionId)}/forget`),
     releaseCanvas: (canvasId: string) =>
       request<ReleaseCanvasResult>('POST', '/canvas/release', { canvasId }),
     // Sidebar binding (#43): the route names the existing DSH session; the body

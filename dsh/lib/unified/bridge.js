@@ -53,6 +53,9 @@ const ROUTES = Object.freeze([
   { action: 'ignoreExternalTurns', method: 'POST', pattern: /^\/imports\/(?<importId>[^/]+)\/ignore$/ },
   { action: 'bindToCanvas', method: 'POST', pattern: /^\/sessions\/(?<sessionId>[^/]+)\/bind$/ },
   { action: 'openSession', method: 'POST', pattern: /^\/open-session$/ },
+  { action: 'forgetSession', method: 'POST', pattern: /^\/sessions\/(?<sessionId>[^/]+)\/forget$/ },
+  // The sidebar reminder: a small pending-approval summary, no payloads (#46).
+  { action: 'approvals', method: 'GET', pattern: /^\/approvals$/ },
   { action: 'openHomeCanvas', method: 'GET', pattern: /^\/sessions\/(?<sessionId>[^/]+)\/home-canvas$/ },
   { action: 'migrateHome', method: 'POST', pattern: /^\/migrate-home$/ },
   { action: 'focusFrame', method: 'POST', pattern: /^\/focus-frame$/ },
@@ -77,6 +80,7 @@ const READ_ONLY_ACTIONS = new Set([
   'discoverSources',
   'scanExternalSessions',
   'openSession',
+  'approvals',
   'openHomeCanvas',
   'focusFrame',
   'listWorkspaces',
@@ -101,6 +105,9 @@ export function createCanvasBridge({
   // Tell every open canvas that a session's home moved (#39). The event is a
   // payload-free refresh signal; readers re-read the authoritative snapshot.
   broadcastHome = () => {},
+  // The pending-approval count per session, for the DSH sidebar badge (#46).
+  // The sidebar polls this small read; it never receives request payloads.
+  pendingApprovals = () => [],
 } = {}) {
   const driverMap = drivers ?? {}
   const sessionProviders = new Map()
@@ -410,12 +417,44 @@ export function createCanvasBridge({
           provider: record.provider ?? null,
           homeCanvasId: record.homeCanvasId ?? null,
           state: registry?.stateOf?.(sessionId) ?? null,
+          // An orphaned frame names its re-import source and generation; the
+          // canvas never invents either (#46).
+          providerSessionId: record.providerSessionId ?? null,
+          generation: Number.isInteger(record.generation) ? record.generation : null,
         }
       }
       // No record is not a provider fact: whether the registry is set aside or
       // simply has no record, the session is unregistered and needs an import.
       // Never fall back to the driver and present a snapshot as a canvas fact.
       return { sessionId, provider: null, homeCanvasId: null, state: 'unregistered' }
+    },
+
+    // The explicit metadata deletion (#46). Only a person's action reaches
+    // it; reconcile never deletes, and the DSH log is not touched. Forget is
+    // legal only for an orphaned record: a live, locked or tombstoned session
+    // keeps its lineage until its frame is unbound (ADR 0004). Answers
+    // whether a record or its anchors existed.
+    async forgetSession(input) {
+      const sessionId = requireSessionId(input)
+      if (typeof registry?.forget !== 'function') throw unsupported('forgetSession')
+      const state = registry?.stateOf?.(sessionId) ?? null
+      if (state === null) return false
+      if (state !== 'orphaned') {
+        throw new SessionError('invalid-state', 'only an orphaned session can be forgotten', {
+          sessionId,
+          reason: 'not-orphaned',
+        })
+      }
+      const forgotten = await registry.forget(sessionId)
+      // The placement changed for every open canvas: re-read, do not guess.
+      broadcastHome(sessionId)
+      return forgotten === true
+    },
+
+    // The sidebar reads which sessions are waiting on a person (#46). It is a
+    // count-only read: no tool input, no turn payload, and no answer route.
+    async approvals() {
+      return { sessions: pendingApprovals() }
     },
 
     // ── sidebar binding (#43): bind an existing DSH session ──

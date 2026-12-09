@@ -40,6 +40,18 @@ window.__ModuleLoader__.load({
     const SESSION_DRAG_TYPE = 'application/x-dsh-session'
     module.exports.__internals = {
       SESSION_DRAG_TYPE,
+      // The sidebar badge's pure half (#46): the `/approvals` rows become a
+      // session → count map, and a poll only notifies when that map moved.
+      approvalCountsFrom: rows => {
+        const counts = new Map()
+        for (const row of Array.isArray(rows) ? rows : []) {
+          if (typeof row?.sessionId === 'string' && row.count > 0) counts.set(row.sessionId, row.count)
+        }
+        return counts
+      },
+      approvalCountsChanged: (previous, next) =>
+        next.size !== previous.size
+        || [...next].some(([id, count]) => previous.get(id) !== count),
       canDragSessionRow: row => row?.blank !== true && row?.archived !== true,
       // The host payload is the only accepted drag source. Search-result rows
       // carry neither the type nor a session row key, so they never become a
@@ -200,6 +212,34 @@ window.__ModuleLoader__.load({
           return opened?.homeCanvasId ?? null
         } catch { return null }
       }
+      // ── pending approval badge for the sidebar rows (#46) ──
+      // The canvas owns the reminder surface; the sidebar gets only a count
+      // so a person scanning their sessions can see one is waiting on them.
+      // The answer still happens in the session composer.
+      const approvalCounts = new Map()
+      const approvalWatchers = new Set()
+      const notifyApprovals = () => {
+        for (const watcher of [...approvalWatchers]) {
+          try { watcher() } catch { /* one row must not break the others */ }
+        }
+      }
+      const refreshApprovals = () => {
+        // A hidden window has no visible row to badge; the visibilitychange
+        // listener refreshes once when it comes back.
+        if (document.visibilityState === 'hidden') return
+        void canvasApi('GET', '/approvals').then(answer => {
+          const next = module.exports.__internals.approvalCountsFrom(answer?.sessions)
+          if (!module.exports.__internals.approvalCountsChanged(approvalCounts, next)) return
+          approvalCounts.clear()
+          for (const [id, count] of next) approvalCounts.set(id, count)
+          notifyApprovals()
+        }).catch(() => { /* the badge is ambient; a failed poll changes nothing */ })
+      }
+      refreshApprovals()
+      window.setInterval(refreshApprovals, 5000)
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible') refreshApprovals()
+      })
       // the desktop host marks its root; the strip is the window's top band (not in native fullscreen)
       const desktop = () => document.documentElement.dataset.platform !== undefined || document.documentElement.hasAttribute('data-windows-titlebar')
       const strip = () => parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--dsh-frame-top-clearance')) || 0
@@ -226,6 +266,7 @@ window.__ModuleLoader__.load({
               locate: '定位到画布',
               openHome: '打开归属画布',
               dropHint: '拖入 ThoughtDAG 画布',
+              approvalBadge: '待审批',
             },
             en: {
               panel: 'ThoughtDAG',
@@ -234,6 +275,7 @@ window.__ModuleLoader__.load({
               locate: 'Locate on the canvas',
               openHome: 'Open the home canvas',
               dropHint: 'Drop into the ThoughtDAG canvas',
+              approvalBadge: 'Approval',
             },
           }), 'dsh-unified-canvas: dictionaries')
           t = ctx.locale.bind(NS)
@@ -290,6 +332,29 @@ window.__ModuleLoader__.load({
             h('circle', { cx: 8, cy: 3, r: 2.2, fill: '#a99cff' }),
             h('circle', { cx: 8, cy: 8, r: 2.2, fill: '#6d5dfc' }),
             h('circle', { cx: 8, cy: 13, r: 2.2, fill: '#f0a35a' }))
+          // Trailing, non-interactive reminder on the harness's own session
+          // row; it mirrors the canvas ribbon and node corner badge (#46).
+          const ApprovalBadge = ({ sessionId }) => {
+            const [count, setCount] = React.useState(approvalCounts.get(sessionId) ?? 0)
+            React.useEffect(() => {
+              const update = () => setCount(approvalCounts.get(sessionId) ?? 0)
+              update()
+              approvalWatchers.add(update)
+              return () => { approvalWatchers.delete(update) }
+            }, [sessionId])
+            if (!count) return null
+            return h('span', {
+              title: t('approvalBadge'),
+              'data-dsh-approval-badge': '',
+              style: {
+                color: '#b45309', fontSize: '10px', lineHeight: '14px',
+                padding: '0 4px', borderRadius: '4px', background: 'rgba(245, 158, 11, 0.15)',
+              },
+            }, t('approvalBadge'))
+          }
+          ctx.slots.inject('sidebar.session.row.trailing', () => ctx.slots.register({
+            name: 'sidebar.session.row.trailing', id: 'unified-canvas.approval', order: 40, locale: NS,
+          }, ApprovalBadge))
           // the page: a placeholder the iframe layer is laid over while mounted
           const PanelPage = () => {
             const ref = React.useRef(null)

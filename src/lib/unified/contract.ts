@@ -91,6 +91,8 @@ export const BRIDGE_ACTIONS = [
   'ignoreExternalTurns',
   'bindToCanvas',
   'openSession',
+  'forgetSession',
+  'approvals',
   'openHomeCanvas',
   'migrateHome',
   'focusFrame',
@@ -166,6 +168,9 @@ export const INVALID_STATE_REASONS = [
   // "Ignore external turns" is a divergence exit; without a recorded
   // divergence there is nothing to ignore (#42).
   'not-divergent',
+  // Forget is the exit for an orphaned record only; a live, locked or
+  // tombstoned session keeps its lineage until the frame is unbound (#46).
+  'not-orphaned',
 ] as const;
 
 export type InvalidStateReason = (typeof INVALID_STATE_REASONS)[number];
@@ -287,6 +292,15 @@ export interface ToolRecord {
   isError?: boolean;
 }
 
+/** The answer the person gave in the DSH session composer. The canvas never
+ *  produces this value: it only reads the resolved record (#46). */
+export type ApprovalDecision =
+  | 'allowed-once'
+  | 'allowed-session'
+  | 'rejected'
+  | 'cancelled'
+  | 'answered';
+
 export interface ApprovalRequest {
   id: string;
   turnId: string;
@@ -294,13 +308,25 @@ export interface ApprovalRequest {
   command?: string;
   reason?: string;
   options?: string[];
+  /** Absent while the request is pending. The canvas shows the decision as
+   *  an audit record; it never offers to change it. */
+  decision?: ApprovalDecision;
 }
 
 /** The client event vocabulary. `revision` is monotonic per session; a
  *  subscriber passes the last value it applied as `since`. */
 export type ClientEvent =
   | { type: 'turn'; turnId: string; index: number; revision?: number }
-  | { type: 'text' | 'thinking'; turnId: string; delta: string; replace?: boolean; revision?: number }
+  | {
+    type: 'text' | 'thinking';
+    turnId: string;
+    delta: string;
+    replace?: boolean;
+    /** On a durable assistant message, the turn's complete reasoning. It is
+     *  detail-panel content and never reaches the map summary (#46). */
+    thinking?: string;
+    revision?: number;
+  }
   | { type: 'tool'; turnId: string; call: ToolRecord; raw?: unknown; revision?: number }
   | { type: 'approval'; turnId: string; request: ApprovalRequest; revision?: number }
   | { type: 'usage'; turnId: string; usage: TurnTokenUsage; costUsd?: number; revision?: number }
@@ -309,6 +335,9 @@ export type ClientEvent =
   // payload: the canvas re-reads the snapshot, so placement always follows the
   // host's monotonic facts rather than a racing broadcast value.
   | { type: 'home' }
+  // An approval observation changed (#46). Payload-free like `home`: the
+  // canvas re-reads the snapshot, which carries the read-only record.
+  | { type: 'refresh'; reason?: 'approval' }
   | { type: 'end'; turnId: string; outcome: 'completed' | 'failed' | 'cancelled' | 'interrupted'; revision?: number };
 
 export interface TurnAnchor {
@@ -326,9 +355,13 @@ export interface TurnSnapshot {
   status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'interrupted' | 'unavailable';
   question?: string;
   answer?: string;
+  /** Reasoning the provider made durable. Detail only (#46). */
+  thinking?: string;
   tools?: ToolRecord[];
   usage?: TurnTokenUsage;
   compaction?: CompactionRecord;
+  /** The read-only approval record the host observed for this turn (#46). */
+  approval?: ApprovalRequest;
   anchor?: TurnAnchor;
   revision?: number;
 }
@@ -377,6 +410,10 @@ export interface SessionSnapshot {
   permissionMode?: PermissionMode;
   lease: Lease;
   link: Link;
+  /** Approval requests the host currently knows, pending or resolved (#46).
+   *  They are host observations, not turn content: a canvas renders them
+   *  read-only and never answers them. */
+  approvals?: ApprovalRequest[];
   /** The one canvas this session belongs to. Only that canvas may stage,
    *  inject, send, fork or switch its configuration; every other canvas is a
    *  read-only link. `null` means no home: a canvas may take it only through
@@ -691,6 +728,26 @@ export interface SessionProvider {
   /** Sidebar binding (#43): bind an existing DSH session to `canvasId` without
    *  creating or seeding anything; a repeat opens the existing home. */
   bindToCanvas?(sessionId: string, canvasId: string, provider?: string | null): Promise<BindToCanvasResult>;
+
+  // ── canvas navigation and registry lifecycle (#46) ──
+  /** Resolve the DSH session behind a frame so the canvas can open it in the
+   *  native view. A missing registry record answers `state: 'unregistered'`;
+   *  this never reads or seeds provider content. */
+  openSession?(sessionId: string): Promise<OpenSessionResult>;
+  /** The only metadata deletion: an explicit user action on an orphaned or
+   *  tombstoned session. It never touches the DSH log. */
+  forgetSession?(sessionId: string): Promise<boolean>;
+}
+
+/** The host's answer to `openSession` (#46). `providerSessionId` and
+ *  `generation` let an orphaned frame name its re-import source. */
+export interface OpenSessionResult {
+  sessionId: string;
+  provider: string | null;
+  homeCanvasId: string | null;
+  state: string | null;
+  providerSessionId?: string | null;
+  generation?: number | null;
 }
 
 /** The host-side contract per provider: the provider surface plus the

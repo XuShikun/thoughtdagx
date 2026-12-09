@@ -69,7 +69,7 @@ import ConfirmDialog from './components/ui/ConfirmDialog';
 import Toaster from './components/ui/Toaster';
 import NewSessionDialog, { type EditableBlankSession } from './components/NewSessionDialog';
 import ImportExternalDialog, { type BindSessionTarget, type ImportExternalTarget } from './components/ImportExternalDialog';
-import type { DshSessionAction } from './lib/atlas/dsh-bridge';
+import { openDshSession, type DshSessionAction } from './lib/atlas/dsh-bridge';
 import BranchDialog, { type BranchTarget } from './components/BranchDialog';
 import RedoDialog, { type RedoTarget } from './components/RedoDialog';
 import RestoreFilesDialog, { type RestoreTarget } from './components/RestoreFilesDialog';
@@ -541,6 +541,11 @@ function Canvas() {
     }
     void switchProject(canvasId);
   }, [t]);
+  // "Open in session" leaves the canvas for the harness chat. The app owns the
+  // navigation; the canvas and the browser tab title stay as they are (#46).
+  const openSessionInHarness = useCallback((sessionId: string) => {
+    openDshSession(sessionId);
+  }, []);
   const session = useSessionCanvas({
     canvasId: activeCanvasId,
     placement: sessionPlacement,
@@ -557,6 +562,7 @@ function Canvas() {
     upstreamOf: sessionUpstreamOf,
     canvasLabelOf: projectName,
     onOpenHomeCanvas: openHomeCanvas,
+    onOpenSession: openSessionInHarness,
   });
   const readOnlyReason = session.canvas?.readOnlyReason ?? null;
   const takeOverTab = useCallback(() => {
@@ -2787,8 +2793,7 @@ function Canvas() {
       {/* Session turn detail: usage and compaction are read-only (#45). */}
       {sessionDetailNode && (
         <SessionTurnDetailPanel
-          turnIndex={sessionDetailNode.index}
-          detail={sessionDetailNode.detail}
+          turn={sessionDetailNode}
           onClose={() => setSessionDetail(null)}
         />
       )}

@@ -13,6 +13,7 @@
 
 import type { EdgeChange, NodeChange } from '@xyflow/react';
 import type {
+  ApprovalRequest,
   BindToCanvasResult,
   ForkResult,
   ModelOption,
@@ -97,6 +98,12 @@ import type {
 } from './session-reference-resolver';
 import { reconfigureBlankFrame, type NewSessionDraft } from './new-session';
 import {
+  buildTurnTimeline,
+  turnMapSummary,
+  type TurnMapSummary,
+  type TurnTimelineEntry,
+} from './turn-detail';
+import {
   compactionsForTurn,
   frameCompactionHeader,
   frameUsageHeader,
@@ -161,6 +168,24 @@ export type SendDisabledReason =
   /** A redo child whose file rewind is still partial: keep the current files
    *  (which seeds the draft) or retry before the child can continue (#37). */
   | 'redo-pending';
+
+/** Why "open in session" cannot reach a DSH session view (#46). */
+export type OpenSessionDisabledReason =
+  | 'orphaned'
+  | 'unregistered'
+  | 'tombstone'
+  | 'unavailable';
+
+/** One pending turn shown beside a frame that cannot take it (#32, #46).
+ *  A demoted home keeps the node and states the read-only reason; the person
+ *  can remove it here, and the canvas never replays it. */
+export interface SessionPendingTurnView {
+  nodeId: string;
+  index: number;
+  question: string;
+  canRemove: boolean;
+  readOnlyReason?: SendDisabledReason;
+}
 
 /** One staged item on the unsent turn, as the composer's chip list sees it.
  *  `omittedReason` marks a source the payload will leave out (and why);
@@ -292,7 +317,26 @@ export interface SessionFrameData {
   runningTurnId?: string;
   /** Unsent turns a frame removal would discard (the confirm names the count). */
   pendingCount: number;
+  /** Each pending turn with the reason it is stuck and its removal action
+   *  (#46). A read-only link keeps them; the canvas never replays them. */
+  pendingTurns: SessionPendingTurnView[];
+  /** Drop a pending node the person no longer wants. Local to this canvas:
+   *  it sends nothing and never reaches the provider (#46). */
+  onRemovePendingTurn?: (sessionId: string, nodeId: string) => void;
+  /** Pending approval observations for the frame reminder chip (#46). */
+  approvals: ApprovalRequest[];
   canUnbind: boolean;
+  /** An orphaned registry record can be re-imported or explicitly forgotten
+   *  (#46). Both are home-canvas actions. */
+  canReimport: boolean;
+  canForget: boolean;
+  onReimport?: (sessionId: string) => void;
+  onForget?: (sessionId: string) => void;
+  /** The native DSH session view is reachable, and why not when it is not. */
+  canOpenSession: boolean;
+  openSessionDisabledReason?: OpenSessionDisabledReason;
+  /** Open the native DSH session view for this frame (#46). */
+  onOpenSession?: (sessionId: string) => void;
   /** Where the session is homed (#39). `home` owns every write action;
    *  `link`/`none` are read-only. */
   homeState: FrameHomeState;
@@ -393,6 +437,15 @@ export interface SessionTurnData {
   tools: SessionToolView[];
   transientText?: string;
   transientThinking?: string;
+  /** Reasoning the provider made durable; detail only, never the map (#46). */
+  thinking?: string;
+  /** The A timeline the detail panel shows by default (#46). */
+  timeline: TurnTimelineEntry[];
+  /** The map-tier card: question, short answer, tool/file/token/cost facts,
+   *  and the approval reminder. Never carries thinking or output text. */
+  map: TurnMapSummary;
+  /** The read-only approval record for this turn, pending or resolved. */
+  approval?: ApprovalRequest;
   /** Read by the detail panel, never by the turn card's Q&A body. */
   detail: SessionTurnDetailData;
   /** A completed turn can be branched: the child keeps this turn and later. */
@@ -414,6 +467,10 @@ export interface SessionTurnData {
   /** Editing a sent query opens the redo entry, prefilled with the original
    *  question; the sent turn is never edited in place (#37). */
   onEditQuestion?: (sessionId: string, turnId: string) => void;
+  /** Open the DSH session view without changing the canvas (#46). */
+  onOpenSession?: (sessionId: string) => void;
+  canOpenSession: boolean;
+  openSessionDisabledReason?: OpenSessionDisabledReason;
 }
 
 export type SessionNodeData = SessionFrameData | SessionTurnData;
@@ -488,6 +545,9 @@ export interface SessionCanvasOptions {
   canvasLabelOf?: (canvasId: string) => string | undefined;
   /** Switch the app to another canvas; the link banner's "open home" uses it. */
   onOpenHomeCanvas?: (canvasId: string) => void;
+  /** Open the DSH session view (#46). The app owns the native navigation; the
+   *  canvas only names the session, so the browser tab title never changes. */
+  onOpenSession?: (sessionId: string) => void;
 }
 
 /** Either half of a frame's members: a host turn the canvas has seen, or a
@@ -529,6 +589,7 @@ export class SessionCanvas {
   private upstreamOf: ((nodeId: string) => readonly string[]) | undefined;
   private canvasLabelOf: ((canvasId: string) => string | undefined) | undefined;
   private onOpenHomeCanvas: ((canvasId: string) => void) | undefined;
+  private onOpenSession: ((sessionId: string) => void) | undefined;
   private usageDensity: UsageDensity;
 
   private projection = new SessionProjection();
@@ -583,6 +644,7 @@ export class SessionCanvas {
     this.upstreamOf = options.upstreamOf;
     this.canvasLabelOf = options.canvasLabelOf;
     this.onOpenHomeCanvas = options.onOpenHomeCanvas;
+    this.onOpenSession = options.onOpenSession;
     // Density is DSH's preference, advertised on the boot global; the canvas
     // never grows a setting of its own (ADR 0009).
     this.usageDensity = injectedUsageDensity();
@@ -620,6 +682,7 @@ export class SessionCanvas {
     upstreamOf?: (nodeId: string) => readonly string[];
     canvasLabelOf?: (canvasId: string) => string | undefined;
     onOpenHomeCanvas?: (canvasId: string) => void;
+    onOpenSession?: (sessionId: string) => void;
   }): void {
     if (callbacks.placement) this.placement = callbacks.placement;
     if (callbacks.nodeKind) this.nodeKind = callbacks.nodeKind;
@@ -635,6 +698,7 @@ export class SessionCanvas {
     this.onKeepRedo = callbacks.onKeepRedo;
     if (callbacks.canvasLabelOf) this.canvasLabelOf = callbacks.canvasLabelOf;
     if (callbacks.onOpenHomeCanvas) this.onOpenHomeCanvas = callbacks.onOpenHomeCanvas;
+    this.onOpenSession = callbacks.onOpenSession;
   }
 
   subscribe = (listener: () => void): (() => void) => {
@@ -891,7 +955,17 @@ export class SessionCanvas {
             ? runningTurn.turnId
             : undefined,
           pendingCount: this.pendingCount(frame.sessionId),
+          pendingTurns: this.pendingTurnViews(frame),
+          onRemovePendingTurn: this.handleRemovePendingTurn,
+          approvals: this.pendingApprovalsOf(frame),
           canUnbind: this.writable,
+          canReimport: this.canReimport(frame),
+          canForget: this.canForget(frame),
+          onReimport: this.handleReimport,
+          onForget: this.handleForget,
+          canOpenSession: this.canOpenSession(frame),
+          openSessionDisabledReason: this.openSessionDisabledReasonOf(frame),
+          onOpenSession: this.handleOpenSession,
           homeState: this.homeStateOf(frame),
           homeCanvasId: frame.homeCanvasId,
           homeCanvasLabel: frame.homeCanvasId
@@ -966,6 +1040,25 @@ export class SessionCanvas {
             })),
             transientText: entry.turn.transientText,
             transientThinking: entry.turn.transientThinking,
+            thinking: entry.turn.thinking,
+            timeline: buildTurnTimeline({
+              question: entry.turn.question,
+              thinking: entry.turn.thinking,
+              answer: entry.turn.answer,
+              tools: entry.turn.tools,
+              approval: entry.turn.approval,
+            }, compactions),
+            map: turnMapSummary({
+              question: entry.turn.question,
+              answer: entry.turn.answer,
+              tools: entry.turn.tools,
+              usage: entry.turn.usage,
+              approval: entry.turn.approval,
+            }),
+            approval: entry.turn.approval,
+            onOpenSession: this.handleOpenSession,
+            canOpenSession: this.canOpenSession(frame),
+            openSessionDisabledReason: this.openSessionDisabledReasonOf(frame),
             detail: (() => {
               const usage = turnUsageDisplay(entry.turn.usage, frame.capabilities);
               return {
@@ -2046,6 +2139,93 @@ export class SessionCanvas {
     return this.homeStateOf(frame) === 'home';
   }
 
+  /** Why the native DSH session view cannot be reached (#46). A read-only
+   *  link still names a live session, so only lifecycle ends block the jump. */
+  openSessionDisabledReasonOf(frame: FrameProjection): OpenSessionDisabledReason | undefined {
+    if (!this.onOpenSession) return undefined;
+    switch (frame.status) {
+      case 'orphaned': return 'orphaned';
+      case 'unregistered': return 'unregistered';
+      case 'tombstone': return 'tombstone';
+      case 'unavailable': return 'unavailable';
+      default: return undefined;
+    }
+  }
+
+  canOpenSession(frame: FrameProjection): boolean {
+    return this.onOpenSession !== undefined && this.openSessionDisabledReasonOf(frame) === undefined;
+  }
+
+  /** Pending approvals the host currently observes, pending only: a resolved
+   *  record stays on its turn as audit, not as a frame reminder (#46). */
+  pendingApprovalsOf(frame: FrameProjection): ApprovalRequest[] {
+    const merged = new Map<string, ApprovalRequest>();
+    for (const request of frame.approvals ?? []) merged.set(request.id, request);
+    for (const turn of frame.turns) {
+      if (turn.approval) merged.set(turn.approval.id, turn.approval);
+    }
+    return [...merged.values()].filter((request) => request.decision === undefined);
+  }
+
+  /** The pending nodes this canvas holds for a frame, each with the concrete
+   *  reason it cannot be sent and its local removal action (#46). */
+  pendingTurnViews(frame: FrameProjection): SessionPendingTurnView[] {
+    const reason = this.sendDisabledReason(frame);
+    return this.doc.pendingTurns
+      .filter((ref) => ref.sessionId === frame.sessionId)
+      .sort((left, right) => left.index - right.index)
+      .map((ref) => ({
+        nodeId: ref.nodeId,
+        index: ref.index,
+        question: ref.question,
+        canRemove: this.writable,
+        ...(reason ? { readOnlyReason: reason } : {}),
+      }));
+  }
+
+  /** An orphaned record keeps enough registry facts to re-import generation
+   *  + 1. Unregistered may not; the action is hidden when the source is
+   *  unknown (#46). */
+  canReimport(frame: FrameProjection): boolean {
+    if (!this.provider || typeof this.provider.importGeneration !== 'function') return false;
+    if (!this.writable || !this.isHome(frame)) return false;
+    if (frame.status !== 'orphaned' && frame.status !== 'unregistered') return false;
+    return typeof frame.providerSessionId === 'string' && frame.providerSessionId !== '';
+  }
+
+  /** The only metadata deletion; an explicit user action on an orphaned
+   *  record. The DSH log is never touched (#46). */
+  canForget(frame: FrameProjection): boolean {
+    return Boolean(this.provider && typeof this.provider.forgetSession === 'function')
+      && this.writable
+      && this.isHome(frame)
+      && frame.status === 'orphaned';
+  }
+
+  /** Follow the frame to the native DSH session view. The canvas state is
+   *  untouched and no browser tab title changes: the app owns navigation. */
+  openSessionInSession(sessionId: string): void {
+    const frame = this.projection.frame(sessionId);
+    if (!frame || !this.canOpenSession(frame)) return;
+    this.onOpenSession?.(sessionId);
+  }
+
+  private readonly handleOpenSession = (sessionId: string): void => {
+    this.openSessionInSession(sessionId);
+  };
+
+  private readonly handleReimport = (sessionId: string): void => {
+    void this.reimportSession(sessionId).catch(() => {});
+  };
+
+  private readonly handleForget = (sessionId: string): void => {
+    void this.forgetSession(sessionId).catch(() => {});
+  };
+
+  private readonly handleRemovePendingTurn = (sessionId: string, nodeId: string): void => {
+    void this.removePendingTurn(sessionId, nodeId).catch(() => {});
+  };
+
   /** Every write action needs both the tab lock and the session's home. */
   private canWriteFrame(frame: FrameProjection): boolean {
     return this.writable && this.isHome(frame);
@@ -2232,6 +2412,88 @@ export class SessionCanvas {
       }
       await this.refresh(result.sessionId);
     });
+  }
+
+  /** Re-import an orphaned (or repaired unregistered) record from the source
+   *  its registry facts still name. The new generation sits beside the old
+   *  frame; the old projection is retained (#46). */
+  async reimportSession(sessionId: string): Promise<void> {
+    const provider = this.provider;
+    const frame = this.projection.frame(sessionId);
+    if (!provider || typeof provider.importGeneration !== 'function') {
+      throw new SessionError('unsupported', 'this provider cannot import a generation');
+    }
+    if (!frame) throw new SessionError('not-found', `no such session: ${sessionId}`, { sessionId });
+    if (!this.canReimport(frame)) {
+      throw new SessionError('invalid-state', 'this canvas cannot re-import this session', {
+        sessionId,
+        reason: this.isHome(frame) ? 'read-only' : 'read-only-link',
+      });
+    }
+    const frameRef = this.doc.frames.find((candidate) => candidate.sessionId === sessionId);
+    await this.runImportAction(sessionId, async () => {
+      const result = await provider.importGeneration!({
+        provider: frame.provider,
+        providerSessionId: frame.providerSessionId!,
+        ...(typeof frame.generation === 'number' ? { generation: frame.generation + 1 } : {}),
+        ...(frame.cwd ? { cwd: frame.cwd } : {}),
+        ...(frame.title ? { title: frame.title } : {}),
+        canvasId: this.canvasId,
+      });
+      const exists = this.doc.frames.some((candidate) => candidate.sessionId === result.sessionId);
+      if (!exists) {
+        this.doc = addFrame(this.doc, {
+          frameId: frameNodeId(result.sessionId),
+          sessionId: result.sessionId,
+          position: frameRef
+            ? { x: frameRef.position.x + FRAME_MIN_WIDTH + 48, y: frameRef.position.y }
+            : this.placement(),
+        });
+        this.saveSoon();
+        this.notify();
+      }
+      await this.refresh(result.sessionId);
+    });
+  }
+
+  /** Forget an orphaned record: the explicit metadata deletion, then the frame
+   *  and its nodes leave this canvas. The DSH log (already gone) is never
+   *  touched (#46). */
+  async forgetSession(sessionId: string): Promise<void> {
+    const provider = this.provider;
+    const frame = this.projection.frame(sessionId);
+    if (!provider || typeof provider.forgetSession !== 'function') {
+      throw new SessionError('unsupported', 'this provider cannot forget a session');
+    }
+    if (!frame) throw new SessionError('not-found', `no such session: ${sessionId}`, { sessionId });
+    if (!this.canForget(frame)) {
+      throw new SessionError('invalid-state', 'this canvas cannot forget this session', {
+        sessionId,
+        reason: this.isHome(frame) ? 'read-only' : 'read-only-link',
+      });
+    }
+    await this.runImportAction(sessionId, async () => {
+      await provider.forgetSession!(sessionId);
+    });
+    await this.unbind(sessionId);
+  }
+
+  /** Remove one pending turn from this canvas. The node was never a host
+   *  fact, so removal is a local document edit: a read-only link may do it,
+   *  and the canvas never re-drives the turn afterwards (#46). */
+  async removePendingTurn(sessionId: string, nodeId: string): Promise<void> {
+    const ref = this.doc.pendingTurns.find(
+      (candidate) => candidate.nodeId === nodeId && candidate.sessionId === sessionId,
+    );
+    if (!ref) return;
+    this.projection.removePendingTurn(sessionId, ref.turnId);
+    this.doc = removePendingTurnRef(this.doc, nodeId);
+    this.doc = removeFrozenSources(this.doc, nodeId);
+    // The node is gone; its edges must go with it.
+    this.doc = removeCanvasEdgesTouching(this.doc, (candidate) => candidate === nodeId);
+    this.sendErrors.delete(sessionId);
+    await this.flush();
+    this.notify();
   }
 
   canConfigure(sessionId: string): boolean {
@@ -3501,9 +3763,10 @@ export class SessionCanvas {
       try {
         for await (const event of this.provider.events(sessionId, since)) {
           if (stopped() || this.disposed) return;
-          // A home migration is a registry fact, not a turn event: re-read the
-          // snapshot so this canvas becomes a link (or home) immediately (#39).
-          if (event.type === 'home') {
+          // A home migration or an approval observation is a host fact, not a
+          // turn event: re-read the snapshot so the frame becomes a link (or
+          // home) or shows the approval reminder immediately (#39, #46).
+          if (event.type === 'home' || event.type === 'refresh') {
             await this.refresh(sessionId);
             if (stopped() || this.disposed) return;
             continue;

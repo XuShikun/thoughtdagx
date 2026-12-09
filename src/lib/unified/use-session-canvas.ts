@@ -35,6 +35,10 @@ export interface UseSessionCanvasOptions {
   canvasLabelOf?: (canvasId: string) => string | undefined;
   /** Follow a link to its home canvas (the sidebar or the switcher). */
   onOpenHomeCanvas?: (canvasId: string) => void;
+  /** Open the DSH session itself (the persistent header action and the map
+   *  summary's "open in session"). The canvas never answers approvals, so this
+   *  is the only route to a pending approval (#46). */
+  onOpenSession?: (sessionId: string) => void;
 }
 
 export interface SessionCanvasHandle {
@@ -60,6 +64,7 @@ export function useSessionCanvas({
   upstreamOf,
   canvasLabelOf,
   onOpenHomeCanvas,
+  onOpenSession,
 }: UseSessionCanvasOptions): SessionCanvasHandle {
   // Build-time capability: the plugin sets VITE_DSH_BRIDGE; a plain web build
   // has no session host, so the feature is simply absent.
@@ -77,6 +82,7 @@ export function useSessionCanvas({
       nodeKind,
       canvasLabelOf,
       onOpenHomeCanvas,
+      onOpenSession,
     });
     // `nodeKind` is refreshed through setCallbacks below; it must not rebuild
     // the controller, which would drop its streams and document lock.
@@ -101,11 +107,12 @@ export function useSessionCanvas({
       upstreamOf,
       canvasLabelOf,
       onOpenHomeCanvas,
+      onOpenSession,
     });
   }, [
     canvas, placement, onToggleCollapse, onConfigure, onFreezeSources, onOpenDetail, onBranch,
     onRedo, onRestoreFiles, onKeepRedo, nodeKind, resolveCanvasSource, upstreamOf, canvasLabelOf,
-    onOpenHomeCanvas,
+    onOpenHomeCanvas, onOpenSession,
   ]);
 
   const subscribe = useCallback(

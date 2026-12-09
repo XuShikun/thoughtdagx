@@ -55,6 +55,8 @@ export const BRIDGE_ACTIONS = Object.freeze([
   'ignoreExternalTurns',
   'bindToCanvas',
   'openSession',
+  'forgetSession',
+  'approvals',
   'openHomeCanvas',
   'migrateHome',
   'focusFrame',
@@ -166,6 +168,9 @@ export const INVALID_STATE_REASONS = Object.freeze([
   // "Ignore external turns" is a divergence exit; without a recorded
   // divergence there is nothing to ignore (#42).
   'not-divergent',
+  // Forget is the exit for an orphaned record only; a live, locked or
+  // tombstoned session keeps its lineage until the frame is unbound (#46).
+  'not-orphaned',
 ])
 
 const ERROR_SET = new Set(ERROR_CODES)

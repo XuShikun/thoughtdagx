@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { AlertTriangle, ChevronDown, ChevronLeft, ChevronRight, ExternalLink, FilePlus2, Gauge, Home, Lock, Minimize2, RotateCcw, Send, Settings2, SlidersHorizontal, Square, Terminal, Unplug, X } from 'lucide-react';
+import { AlertTriangle, ChevronDown, ChevronLeft, ChevronRight, Download, ExternalLink, FilePlus2, Gauge, Home, Lock, Minimize2, RotateCcw, Send, Settings2, ShieldAlert, SlidersHorizontal, Square, Terminal, Trash2, Unplug, X } from 'lucide-react';
 import type { NodeProps } from '@xyflow/react';
 import type { ThoughtNode as ThoughtNodeType } from '../types';
 import type { MakeHomeDisabledReason, SendDisabledReason, SessionFrameData, SessionStagedChip } from '../lib/unified/session-canvas';
@@ -189,6 +189,18 @@ export default function SessionFrameNode({ data, selected }: NodeProps<ThoughtNo
     });
     if (ok) value.onUnbind?.(value.sessionId);
   };
+  // A pending turn was never a host fact, but it is still a composed
+  // question: ADR 0004/0012 require an explicit confirmation before discarding
+  // it, and the copy says it will not be replayed (#46).
+  const removePending = async (nodeId: string) => {
+    const ok = await confirmDialog({
+      title: ti('confirm.removePendingTitle'),
+      message: ti('confirm.removePendingMsg'),
+      confirmLabel: ti('session.pending.remove'),
+      danger: true,
+    });
+    if (ok) value.onRemovePendingTurn?.(value.sessionId, nodeId);
+  };
   // Force is the one destructive takeover path: it needs a second, explicit
   // confirmation that names the risk (#42).
   const forceUnlock = async () => {
@@ -222,6 +234,7 @@ export default function SessionFrameNode({ data, selected }: NodeProps<ThoughtNo
   };
 
   const staged = value.stagedChips ?? [];
+  const pendingTurns = value.pendingTurns ?? [];
   // Display-only: the payload is never truncated or blocked by this number.
   const estimate = value.estimatePayload?.(value.sessionId, draft);
   const stagePath = () => {
@@ -493,6 +506,103 @@ export default function SessionFrameNode({ data, selected }: NodeProps<ThoughtNo
           </div>,
           document.body,
         )}
+      {/* A pending approval is a reminder, not a control: the ribbon jumps to
+          the DSH session, where the composer is the only answer entry (#46). */}
+      {!collapsed && (value.approvals?.length ?? 0) > 0 && (
+        <button
+          type="button"
+          className={`nodrag shrink-0 mx-3 mt-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-2.5 py-1.5 text-2xs text-amber-700 flex items-center gap-1.5 text-left ${
+            value.canOpenSession ? 'hover:bg-amber-500/20' : 'opacity-80'
+          }`}
+          disabled={!value.canOpenSession}
+          title={value.openSessionDisabledReason
+            ? t(`session.openSession.disabled.${value.openSessionDisabledReason}` as MessageKey)
+            : t('session.approval.ribbonHint')}
+          data-session-approval-ribbon
+          onClick={(event) => {
+            event.stopPropagation();
+            if (value.canOpenSession) value.onOpenSession?.(value.sessionId);
+          }}
+        >
+          <ShieldAlert size={11} strokeWidth={2} className="shrink-0" />
+          <span className="flex-1 leading-snug">
+            {fmt(t('session.approval.ribbon'), { n: value.approvals?.length ?? 0 })}
+          </span>
+          <span className="shrink-0 underline">{t('session.approval.ribbonHint')}</span>
+        </button>
+      )}
+      {/* An orphaned record outlives its DSH session; the frame keeps the last
+          projection read-only and offers the two explicit exits (#46). */}
+      {!collapsed && value.status === 'orphaned' && (
+        <div
+          className="shrink-0 mx-3 mt-2 rounded-lg border border-red-500/30 bg-red-500/5 px-2.5 py-1.5 text-2xs text-red-700"
+          data-session-orphaned
+        >
+          <div className="flex items-start gap-1.5">
+            <AlertTriangle size={11} strokeWidth={2} className="shrink-0 mt-0.5" />
+            <span className="flex-1 leading-snug">{t('session.orphaned.hint')}</span>
+            {!isViewerMode && (
+              <span className="shrink-0 flex gap-2">
+                {value.canReimport && (
+                  <button
+                    type="button"
+                    className="nodrag underline hover:no-underline flex items-center gap-0.5"
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      value.onReimport?.(value.sessionId);
+                    }}
+                    data-session-reimport
+                  >
+                    <Download size={10} strokeWidth={2} />
+                    {t('session.orphaned.reimport')}
+                  </button>
+                )}
+                {value.canForget && (
+                  <button
+                    type="button"
+                    className="nodrag underline hover:no-underline flex items-center gap-0.5"
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      value.onForget?.(value.sessionId);
+                    }}
+                    data-session-forget
+                  >
+                    <Trash2 size={10} strokeWidth={2} />
+                    {t('session.orphaned.forget')}
+                  </button>
+                )}
+              </span>
+            )}
+          </div>
+        </div>
+      )}
+      {/* The registry lost or refused the record: read-only until it is
+          repaired; re-import only when the source is still known (#46). */}
+      {!collapsed && value.status === 'unregistered' && (
+        <div
+          className="shrink-0 mx-3 mt-2 rounded-lg border border-red-500/30 bg-red-500/5 px-2.5 py-1.5 text-2xs text-red-700"
+          data-session-unregistered
+        >
+          <div className="flex items-start gap-1.5">
+            <AlertTriangle size={11} strokeWidth={2} className="shrink-0 mt-0.5" />
+            <span className="flex-1 leading-snug">{t('session.unregistered.hint')}</span>
+            {!isViewerMode && value.canReimport && (
+              <button
+                type="button"
+                className="nodrag shrink-0 underline hover:no-underline flex items-center gap-0.5"
+                onClick={(event) => {
+                  event.stopPropagation();
+                  value.onReimport?.(value.sessionId);
+                }}
+                data-session-reimport
+              >
+                <Download size={10} strokeWidth={2} />
+                {t('session.unregistered.reimport')}
+              </button>
+            )}
+          </div>
+        </div>
+      )}
       {/* A redo or a standalone file restore moved files back before an
           earlier turn: this conversation no longer describes its working
           tree. The banner names the turn, not the action; only the frame's
@@ -723,9 +833,74 @@ export default function SessionFrameNode({ data, selected }: NodeProps<ThoughtNo
         </div>
       )}
       {!collapsed && value.status === 'tombstone' && (
-        <div className="flex-1 flex items-start justify-center pt-4 text-xs text-ink-faint">
-          {t('session.status.tombstoneHint')}
+        <div
+          className="shrink-0 mx-3 mt-2 rounded-lg border border-red-500/30 bg-red-500/5 px-2.5 py-1.5 text-2xs text-red-700"
+          data-session-tombstone
+        >
+          <div className="flex items-start gap-1.5">
+            <AlertTriangle size={11} strokeWidth={2} className="shrink-0 mt-0.5" />
+            <span className="flex-1 leading-snug">{t('session.status.tombstoneHint')}</span>
+            {!isViewerMode && value.canUnbind && (
+              <button
+                type="button"
+                className="nodrag shrink-0 underline hover:no-underline"
+                onClick={(event) => {
+                  event.stopPropagation();
+                  void unbind();
+                }}
+                data-session-tombstone-unbind
+              >
+                {t('session.tombstone.unbind')}
+              </button>
+            )}
+          </div>
         </div>
+      )}
+      {/* A pending node a demoted home can no longer send is kept, marked
+          read-only with its reason, and removable. The canvas never replays
+          it on its own (#46). */}
+      {!collapsed && pendingTurns.length > 0 && (
+        <ul className="shrink-0 mx-3 mt-2 space-y-1" data-session-pending-turns>
+          {pendingTurns.map((pending) => (
+            <li
+              key={pending.nodeId}
+              className="rounded border border-line bg-card/70 px-2 py-1 text-2xs"
+              data-session-pending-turn={pending.nodeId}
+            >
+              <div className="flex items-start gap-1.5">
+                <span className="shrink-0 text-ink-faint font-mono">
+                  {fmt(t('session.pending.label'), { n: pending.index })}
+                </span>
+                <span className="flex-1 min-w-0 text-ink-muted whitespace-pre-wrap [overflow-wrap:anywhere] line-clamp-2">
+                  {pending.question || t('session.composer.placeholder')}
+                </span>
+                {!isViewerMode && pending.canRemove && (
+                  <button
+                    type="button"
+                    className="nodrag shrink-0 text-ink-faint hover:text-red-500 flex items-center gap-0.5"
+                    title={t('session.pending.remove')}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      void removePending(pending.nodeId);
+                    }}
+                    data-session-pending-remove
+                  >
+                    <X size={10} strokeWidth={2.25} />
+                    {t('session.pending.remove')}
+                  </button>
+                )}
+              </div>
+              {pending.readOnlyReason && (
+                <div className="mt-0.5 text-ink-faint" data-session-pending-reason>
+                  {t(DISABLED_KEY[pending.readOnlyReason])}
+                </div>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      {!collapsed && value.status === 'tombstone' && value.pendingCount === 0 && (
+        <div className="flex-1" />
       )}
       {/* A session that cannot take a turn has no composer, but a pending node
           the person typed must say why it is stuck (#32). */}

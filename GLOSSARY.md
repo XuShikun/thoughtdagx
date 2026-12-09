@@ -172,9 +172,21 @@ _Avoid_: link ledger (that is the provider-anchor half), database
 A session's turns as rendered from DSH snapshots and events rather than stored copies.
 _Avoid_: mirror, snapshot
 
+**Approval observation**:
+The host's read-only record of an approval request or agent question raised during a session turn; it carries the request, its turn, and (after the person answers in the DSH composer) the decision, and the canvas never answers it.
+_Avoid_: approval card, approval action
+
 **Orphaned session**:
 A session registry record whose DSH session no longer exists; kept for lineage and re-import until explicitly forgotten.
 _Avoid_: deleted session
+
+**Unregistered session**:
+A session the registry cannot vouch for because its record is corrupt or missing; the canvas keeps the last projection read-only and offers re-import, but not writes.
+_Avoid_: orphaned (the DSH session is missing there, not the registry record)
+
+**Tombstone**:
+A session frame whose DSH session was deleted; it keeps the last projection read-only until unbound or removed from the canvas.
+_Avoid_: orphaned, archived
 
 **Subagent run**:
 One execution of a canvas branch by a subagent under a session; its result is the dispatch turn's `tool_result`, and its host-side record is not a session turn.
