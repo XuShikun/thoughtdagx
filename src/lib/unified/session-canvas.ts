@@ -202,6 +202,7 @@ export type RetrySubagentReason =
   | 'read-only'
   | 'read-only-link'
   | 'turn-in-progress'
+  | 'source-missing'
   | 'unsupported';
 
 export type RetrySubagentResult =
@@ -535,6 +536,10 @@ export interface SessionTurnData {
   /** Retry a settled run: a new dispatch turn, pre-filled in this session's
    *  composer. Only the Agent card offers it (#48). */
   onRetrySubagent?: (sessionId: string, runId: string) => void;
+  /** Whether retry may be offered for a run: the session can take a new turn
+   *  and the source branch is still on the canvas. The card hides the action
+   *  rather than offering a click that the action would refuse (#48). */
+  canRetrySubagent?: (runId: string) => boolean;
   /** The run a badge or run-record click asked to reveal. The Agent card
    *  expands again when the token changes (#48). */
   focusedSubagentRunId?: string;
@@ -1144,6 +1149,7 @@ export class SessionCanvas {
               : this.dispatchErrors.get(entry.turn.turnId),
             onCancelSubagent: this.handleCancelSubagent,
             onRetrySubagent: this.handleRetrySubagent,
+            canRetrySubagent: (runId: string) => this.canRetrySubagent(frame.sessionId, runId),
             ...(this.subagentFocus
               && entry.turn.subagentRuns?.some((run) => run.runId === this.subagentFocus?.runId)
               ? {
@@ -3707,10 +3713,16 @@ export class SessionCanvas {
     return target;
   }
 
-  /** Retry a settled run: a new dispatch turn, pre-filled in the run's own
-   *  session composer. The run is the authority for the branch; the host
-   *  treats the new turn id as the new dispatch's idempotency key (#48). */
-  retrySubagent(sessionId: string, runId: string): RetrySubagentResult {
+  /** Whether the Agent card may offer retry for this run. The card and the
+   *  action share one gate, so the button never invites a refusal (#48). */
+  canRetrySubagent(sessionId: string, runId: string): boolean {
+    return this.retryTarget(sessionId, runId).ok;
+  }
+
+  /** The gate behind `retrySubagent` and `canRetrySubagent`. */
+  private retryTarget(sessionId: string, runId: string):
+    | { ok: true; run: SubagentRun }
+    | { ok: false; reason: RetrySubagentReason } {
     if (!this.provider || typeof this.provider.dispatchSubagent !== 'function') {
       return { ok: false, reason: 'unsupported' };
     }
@@ -3724,7 +3736,28 @@ export class SessionCanvas {
     if (!this.writable) return { ok: false, reason: 'read-only' };
     if (!this.isHome(frame)) return { ok: false, reason: 'read-only-link' };
     if (!this.canSend(frame)) return { ok: false, reason: 'turn-in-progress' };
-    const draft = this.prefillDispatchDraft(sessionId, run.sourceBranchNodeId);
+    // The subagent reads the branch payload through the canvas tool, so a
+    // branch the person deleted has nothing to read. The host ledger keeps
+    // the run; only the retry is gone (#48).
+    if (!this.sourceBranchPresent(run.sourceBranchNodeId)) {
+      return { ok: false, reason: 'source-missing' };
+    }
+    return { ok: true, run };
+  }
+
+  /** An absent resolver cannot answer; an `undefined` kind means the node is
+   *  no longer on the canvas. */
+  private sourceBranchPresent(sourceBranchNodeId: string): boolean {
+    return this.nodeKind === undefined || this.nodeKind(sourceBranchNodeId) !== undefined;
+  }
+
+  /** Retry a settled run: a new dispatch turn, pre-filled in the run's own
+   *  session composer. The run is the authority for the branch; the host
+   *  treats the new turn id as the new dispatch's idempotency key (#48). */
+  retrySubagent(sessionId: string, runId: string): RetrySubagentResult {
+    const target = this.retryTarget(sessionId, runId);
+    if (!target.ok) return { ok: false, reason: target.reason };
+    const draft = this.prefillDispatchDraft(sessionId, target.run.sourceBranchNodeId);
     if (!draft) return { ok: false, reason: 'turn-in-progress' };
     return { ok: true, sessionId, nodeId: draft.nodeId };
   }

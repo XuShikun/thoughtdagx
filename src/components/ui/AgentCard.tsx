@@ -35,13 +35,16 @@ interface RunCardProps {
   onCancel?: (runId: string) => void;
   /** Retry belongs to the card only: a list row never offers it (#48). */
   onRetry?: (runId: string) => void;
+  /** The session can take a new turn and the source branch still exists;
+   *  absent means the caller did not gate it. */
+  canRetry?: boolean;
   /** A badge/run-record click asked to reveal this run; the token is what
    *  re-expands a card the person collapsed. */
   focusRunId?: string;
   focusToken?: number;
 }
 
-function RunCard({ run, onCancel, onRetry, focusRunId, focusToken }: RunCardProps) {
+function RunCard({ run, onCancel, onRetry, canRetry, focusRunId, focusToken }: RunCardProps) {
   const t = useT();
   const lang = useI18n((state) => state.lang);
   const active = isActiveRun(run);
@@ -117,7 +120,7 @@ function RunCard({ run, onCancel, onRetry, focusRunId, focusToken }: RunCardProp
             <CircleX size={11} strokeWidth={2} />
           </button>
         )}
-        {!active && onRetry && (
+        {!active && onRetry && canRetry !== false && (
           <button
             type="button"
             className="nodrag text-ink-faint hover:text-accent w-5 h-5 rounded flex items-center justify-center hover:bg-wash transition-colors"
@@ -192,6 +195,9 @@ export interface AgentCardProps {
   runs: SubagentRun[];
   onCancel?: (runId: string) => void;
   onRetry?: (runId: string) => void;
+  /** The per-run retry gate: read-only sessions and deleted source branches
+   *  hide the action instead of letting it fail silently (#48). */
+  canRetrySubagent?: (runId: string) => boolean;
   focusRunId?: string;
   focusToken?: number;
 }
@@ -199,7 +205,7 @@ export interface AgentCardProps {
 /** All runs on one dispatch turn. A person sees one card in the normal case;
  *  a host that retained a retry on the same turn shows both, oldest first. */
 export default function AgentCard({
-  runs, onCancel, onRetry, focusRunId, focusToken,
+  runs, onCancel, onRetry, canRetrySubagent, focusRunId, focusToken,
 }: AgentCardProps) {
   if (runs.length === 0) return null;
   return (
@@ -210,6 +216,7 @@ export default function AgentCard({
           run={run}
           onCancel={onCancel}
           onRetry={onRetry}
+          canRetry={canRetrySubagent ? canRetrySubagent(run.runId) : undefined}
           focusRunId={focusRunId}
           focusToken={focusToken}
         />

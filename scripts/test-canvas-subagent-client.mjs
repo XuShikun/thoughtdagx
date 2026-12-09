@@ -398,9 +398,13 @@ try {
     const storage = memoryStorage();
     const canvasId = 'canvas-multi-run';
     await seedFrames(storage, canvasId, ['s1'], canvasDocumentKey);
+    // The source branch is a project node, not part of the session document;
+    // the resolver is how the canvas learns whether it still exists.
+    let sourcePresent = true;
     const canvas = new SessionCanvas({
       provider, storage, canvasId,
       upstreamOf: (nodeId) => [nodeId],
+      nodeKind: (nodeId) => (sourcePresent && nodeId === 'bypass-root' ? 'canvas-node' : undefined),
     });
     await canvas.load();
 
@@ -466,6 +470,26 @@ try {
     const refused = canvas.retrySubagent('s1', 'run-b');
     ok('an active run cannot be retried',
       !refused.ok && refused.reason === 'active', JSON.stringify(refused));
+
+    ok('the card offers retry while the source branch is present',
+      canvas.canRetrySubagent('s1', 'run-a') === true);
+    ok('the dispatch turn carries the retry gate',
+      canvas.nodes().find((node) => node.id === 'session-turn:s1:t1')
+        ?.data.canRetrySubagent?.('run-a') === true);
+    ok('an unknown run cannot be retried',
+      canvas.canRetrySubagent('s1', 'run-missing') === false);
+
+    // The person deletes the source branch from the canvas (AC-10): the run
+    // stays in the host ledger, but there is no branch payload to retry.
+    sourcePresent = false;
+    const deadSource = canvas.retrySubagent('s1', 'run-a');
+    ok('deleting the source branch refuses a retry',
+      !deadSource.ok && deadSource.reason === 'source-missing', JSON.stringify(deadSource));
+    ok('the card stops offering retry once the source branch is gone',
+      canvas.canRetrySubagent('s1', 'run-a') === false);
+    ok('the turn data gate follows the source branch',
+      canvas.nodes().find((node) => node.id === 'session-turn:s1:t1')
+        ?.data.canRetrySubagent?.('run-a') === false);
 
     await canvas.persist();
     const saved = await loadCanvasDocument(storage, canvasId);
