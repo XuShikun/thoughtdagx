@@ -314,6 +314,26 @@ console.log('\nThe host-fork fallback runs the payload as an external subagent')
   ok('the fallback is unavailable without the provider',
     createFallbackSubagentRunner({ ctx: fakeDshHost({ provider: null }).ctx }).available === false)
 
+  // Cordis's context proxy throws on a bare `ctx.<service>` the fiber did not
+  // inject; the fallback must read optional services through `ctx.get`.
+  const services = {
+    agents: { get: () => undefined },
+    subagents: {
+      getProvider: () => ({ name: 'claude-code', start: async () => ({}) }),
+      startActivation: async () => {},
+    },
+    sessionController: null,
+  }
+  const cordisCtx = new Proxy({ get: (name) => services[name] }, {
+    get(target, prop) {
+      if (prop in target) return target[prop]
+      if (typeof prop === 'symbol' || prop === 'then' || prop.startsWith('_')) return undefined
+      throw new Error(`cannot get property "${String(prop)}" without inject`)
+    },
+  })
+  ok('optional services are read without an inject declaration',
+    createFallbackSubagentRunner({ ctx: cordisCtx, logger: { warn() {} } }).available === true)
+
   const pending = runner.run(runContext({ mode: 'fallback' }))
   await tick()
   const spec = starts[0]

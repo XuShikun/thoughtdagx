@@ -333,6 +333,23 @@ export function createNativeSubagentRunner({
 }
 
 /**
+ * Read an optional service without declaring it in the plugin's `inject`.
+ * Cordis's context proxy throws on a bare `ctx.<name>` access for a service
+ * the fiber did not inject; `ctx.get(name)` reads the same store directly and
+ * answers `undefined` when the host does not provide it. A plain object (the
+ * S2 fakes) has no `get` and is read by property.
+ */
+function optionalService(ctx, name) {
+  if (!ctx) return null
+  if (typeof ctx.get === 'function') return ctx.get(name) ?? null
+  try {
+    return ctx[name] ?? null
+  } catch {
+    return null
+  }
+}
+
+/**
  * The host-fork fallback (#50): run the compiled branch as an external DSH
  * subagent. The provider owns the process, workspace and credentials; this
  * adapter owns the run's identity and its terminal mapping.
@@ -347,7 +364,7 @@ export function createFallbackSubagentRunner({
   providerName = DEFAULT_FALLBACK_PROVIDER,
   logger = console,
 } = {}) {
-  const subagents = ctx?.subagents ?? null
+  const subagents = optionalService(ctx, 'subagents')
   const provider = typeof subagents?.getProvider === 'function'
     ? subagents.getProvider(providerName)
     : undefined
@@ -362,11 +379,13 @@ export function createFallbackSubagentRunner({
   /** The DSH subagent seam requires the exact live parent agent. A cold parent
    *  is resumed through the harness's own resolver, never guessed here. */
   async function liveParent(sessionId) {
-    const live = typeof ctx?.agents?.get === 'function' ? ctx.agents.get(sessionId) : undefined
+    const agents = optionalService(ctx, 'agents')
+    const live = typeof agents?.get === 'function' ? agents.get(sessionId) : undefined
     if (live !== undefined) return live
-    if (typeof ctx?.sessionController?.resolveAgent !== 'function') return null
+    const sessionController = optionalService(ctx, 'sessionController')
+    if (typeof sessionController?.resolveAgent !== 'function') return null
     try {
-      const resolved = await ctx.sessionController.resolveAgent(sessionId)
+      const resolved = await sessionController.resolveAgent(sessionId)
       return resolved && typeof resolved === 'object' && 'agent' in resolved ? resolved.agent ?? null : null
     } catch (error) {
       logger.warn?.(`[subagent] could not resume ${sessionId}: ${messageOf(error)}`)
