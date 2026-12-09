@@ -126,6 +126,7 @@ try {
         if (nodeId === 'plain-node') return ['plain-node', 'material-2'];
         return [nodeId];
       },
+      resolveCanvasSource: branchFacts,
       onFreezeSources: (nodeIds, at) => frozen.push({ nodeIds, at }),
     });
     await canvas.load();
@@ -178,6 +179,15 @@ try {
       dispatched?.instruction === sent?.input.question, JSON.stringify({
         instruction: dispatched?.instruction, question: sent?.input.question,
       }));
+    ok('the dispatch carries the compiled branch out of band',
+      typeof dispatched?.payload === 'string'
+      && dispatched.payload.includes('the branch task')
+      && dispatched.payload.includes('the upstream material'),
+      JSON.stringify(dispatched?.payload));
+    ok('the branch payload is not the dispatch turn and has no question marker',
+      !dispatched?.payload.includes('Use the Agent tool')
+      && !dispatched?.payload.includes('[Question]'),
+      JSON.stringify(dispatched?.payload));
     ok('the source branch and its upstream are frozen, and only those',
       same([...(frozen[0]?.nodeIds ?? [])].sort(), ['bypass-root', 'material-1']),
       JSON.stringify(frozen));
@@ -215,6 +225,7 @@ try {
     const options = {
       provider, storage, canvasId,
       upstreamOf: (nodeId) => (nodeId === 'bypass-root' ? ['bypass-root', 'material-1'] : [nodeId]),
+      resolveCanvasSource: branchFacts,
     };
     const first = new SessionCanvas(options);
     await first.load();
@@ -247,6 +258,10 @@ try {
     ok('the reloaded run repeats the drafted instruction',
       provider.dispatches[0]?.instruction === resent?.input.question,
       JSON.stringify({ instruction: provider.dispatches[0]?.instruction, question: resent?.input.question }));
+    ok('the reloaded dispatch recompiles the branch payload',
+      typeof provider.dispatches[0]?.payload === 'string'
+      && provider.dispatches[0].payload.includes('the branch task'),
+      JSON.stringify(provider.dispatches[0]?.payload));
     const turnNode = second.nodes().find(
       (node) => node.data.stepKind === 'session-turn' && node.data.turnId === 'sent-1',
     );
@@ -275,6 +290,17 @@ try {
   }
 } finally {
   rmSync(tmp, { recursive: true, force: true });
+}
+
+/** The content the branch closure resolves to: the dispatch payload's bytes. */
+function branchFacts(nodeId) {
+  if (nodeId === 'bypass-root') {
+    return { kind: 'note', nodeId, text: 'the branch task', archived: false };
+  }
+  if (nodeId === 'material-1') {
+    return { kind: 'note', nodeId, text: 'the upstream material', archived: false };
+  }
+  return undefined;
 }
 
 function sessionFixtures() {

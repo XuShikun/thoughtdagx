@@ -3323,11 +3323,10 @@ export class SessionCanvas {
     if (dispatchSource) {
       // After dispatch the branch and everything upstream of it are frozen:
       // changing either needs a new branch (ADR 0008).
-      const freezeNodeIds = new Set([
-        dispatchSource.sourceBranchNodeId,
-        ...(this.upstreamOf?.(dispatchSource.sourceBranchNodeId) ?? []),
-      ]);
-      this.onFreezeSources?.([...freezeNodeIds], submittedAt);
+      this.onFreezeSources?.(
+        this.branchClosureOf(dispatchSource.sourceBranchNodeId),
+        submittedAt,
+      );
     } else {
       // Freeze the node ids that actually entered the payload, plus named
       // nodes the app cannot resolve yet: a named source is still a source the
@@ -3405,6 +3404,28 @@ export class SessionCanvas {
     }
   }
 
+  /** The branch node and its structural upstream, in walk order. This is the
+   *  closure that is frozen after dispatch and the payload the subagent reads;
+   *  both use one list so the read and the freeze cannot drift apart. */
+  private branchClosureOf(sourceBranchNodeId: string): string[] {
+    const upstream = this.upstreamOf?.(sourceBranchNodeId);
+    const nodeIds = upstream && upstream.length > 0 ? upstream : [sourceBranchNodeId];
+    return [...new Set(nodeIds)];
+  }
+
+  /** Compile the branch exactly as an injection into the session would carry
+   *  it, but without a question: the dispatch turn carries the instruction,
+   *  the subagent's canvas tool carries these bytes. `undefined` when nothing
+   *  in the closure resolves to a source. */
+  private compileBranchPayload(sourceBranchNodeId: string): string | undefined {
+    const sources = this.branchClosureOf(sourceBranchNodeId)
+      .map((nodeId, order) => this.stagedSourceOfNode(nodeId, order))
+      .filter((source): source is StagedSource => source !== undefined);
+    if (sources.length === 0) return undefined;
+    const compilation = compileTurnPayload(sources, '');
+    return compilation.included.length > 0 ? compilation.payload : undefined;
+  }
+
   /** Start the run for a dispatch turn the host named. The turn is already
    *  sent: a refusal here is shown on the turn (`subagentError`), never by
    *  resending the question. The host treats the turn id as the dispatch's
@@ -3422,11 +3443,15 @@ export class SessionCanvas {
       this.notify();
       return;
     }
+    // The payload rides the dispatch, not the turn: the session's history
+    // stays clean and the subagent still gets the exact branch bytes.
+    const payload = this.compileBranchPayload(sourceBranchNodeId);
     try {
       await provider.dispatchSubagent(sessionId, {
         sourceBranchNodeId,
         dispatchTurnId,
         instruction,
+        ...(payload !== undefined ? { payload } : {}),
       });
       this.dispatchErrors.delete(dispatchTurnId);
     } catch (error) {

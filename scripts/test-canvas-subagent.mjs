@@ -173,6 +173,7 @@ console.log('The run record is the dispatch turn\'s account');
     sourceBranchNodeId: 'canvas-7',
     dispatchTurnId: 'turn-4',
     instruction: 'read the branch',
+    payload: 'the branch bytes',
   });
   await tick();
   ok('dispatch names the run and the native mode', dispatched.runId === 'run-1' && dispatched.mode === 'native', JSON.stringify(dispatched));
@@ -196,6 +197,15 @@ console.log('The run record is the dispatch turn\'s account');
     && nativeRunner.runs[0].context.agent?.canvasBranchTool === CANVAS_BRANCH_TOOL
     && nativeRunner.runs[0].context.agent?.allowAgentTool === false,
     JSON.stringify(nativeRunner.runs[0]?.context));
+  ok('the runner can read the branch payload the dispatch carried',
+    nativeRunner.runs[0].context.payload === 'the branch bytes'
+    && await nativeRunner.runs[0].context.resolvePayload() === 'the branch bytes',
+    JSON.stringify(nativeRunner.runs[0]?.context.payload));
+  ok('the payload never enters the run record or the ledger',
+    run.input?.payload === undefined
+    && registry.runsOf('s1')[0]?.input?.payload === undefined
+    && !JSON.stringify(registry.runsOf('s1')[0]).includes('the branch bytes'),
+    JSON.stringify(registry.runsOf('s1')[0]));
   ok('the ledger already has the running record', registry.runsOf('s1')[0]?.status === 'running',
     JSON.stringify(registry.runsOf('s1')));
   ok('the run is active until it settles', isActiveSubagentStatus(run.status) === true);
@@ -225,6 +235,31 @@ console.log('The run record is the dispatch turn\'s account');
   ok('the end timestamp is the clock at settle', finished.endedAt === clock.now(), JSON.stringify(finished.endedAt));
   ok('the settled record is persisted', registry.runsOf('s1')[0].status === 'completed',
     JSON.stringify(registry.runsOf('s1')));
+}
+
+console.log('\nA host resolver owns the canvas tool when one is configured');
+{
+  const registry = fakeRegistry();
+  const asked = [];
+  const { driver, nativeRunner } = harness({
+    registry,
+    resolvePayload: async (ctx) => { asked.push(ctx); return 'resolved bytes'; },
+  });
+  await driver.dispatchSubagent('s1', {
+    sourceBranchNodeId: 'canvas-7',
+    dispatchTurnId: 'turn-4',
+    payload: 'sent bytes',
+  });
+  await tick();
+  ok('the configured resolver answers instead of the dispatched payload',
+    await nativeRunner.runs[0].context.resolvePayload() === 'resolved bytes',
+    JSON.stringify(nativeRunner.runs[0]?.context.payload));
+  ok('the resolver is told the run and the branch it reads',
+    asked[0]?.runId === 'run-1'
+    && asked[0]?.sessionId === 's1'
+    && asked[0]?.sourceBranchNodeId === 'canvas-7'
+    && asked[0]?.dispatchTurnId === 'turn-4',
+    JSON.stringify(asked[0]));
 }
 
 console.log('\nTerminal states are closed and decided once');
@@ -328,6 +363,22 @@ console.log('\nTimeout and cancel are terminal, and the runner is asked to stop'
   const missing = await rejection(Promise.resolve().then(() => driver.cancelSubagent('s1', 'never')));
   ok('cancelling an unknown run is not-found', missing instanceof SessionError && missing.code === 'not-found',
     missing && missing.code);
+}
+
+console.log('\nCancelling the dispatch turn settles the run it started');
+{
+  const { driver, nativeRunner } = harness();
+  await driver.dispatchSubagent('s1', { sourceBranchNodeId: 'b', dispatchTurnId: 't1' });
+  await tick();
+  ok('a turn with no matching run is a no-op', driver.cancelRunForTurn('s1', 't2') === null);
+  ok('the run on another turn stays active', driver.runsOf('s1')[0].status === 'running',
+    driver.runsOf('s1')[0].status);
+  const settled = driver.cancelRunForTurn('s1', 't1');
+  ok('the run anchored to the cancelled turn is `cancelled`',
+    settled?.status === 'cancelled' && driver.activeRunOf('s1') === null, JSON.stringify(settled));
+  ok('the turn cancel asked the runner to stop',
+    nativeRunner.cancels.some((call) => call.reason === 'user'), JSON.stringify(nativeRunner.cancels));
+  ok('a second turn cancel is a no-op', driver.cancelRunForTurn('s1', 't1') === null);
 }
 
 console.log('\nRetry is a new dispatch turn; the old record stays');

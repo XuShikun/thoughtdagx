@@ -1632,6 +1632,16 @@ export async function apply(ctx, config) {
       ...claudeSubagent,
       ...claudeImport,
       ...claudeRecovery,
+      // Cancelling the dispatch turn is also the run's cancel (ADR 0008): the
+      // turn halves the interrupt; the subagent half settles the record even
+      // if the turn was already gone.
+      async cancelTurn(sessionId, turnId) {
+        try {
+          await claudeTurns.cancelTurn(sessionId, turnId)
+        } finally {
+          claudeSubagent.cancelRunForTurn(sessionId, turnId)
+        }
+      },
       // The merge of the halves: the read half's usage/compaction facts plus
       // the blank, fork and redo halves' switches (the later spread would
       // otherwise drop the read half's declarations).

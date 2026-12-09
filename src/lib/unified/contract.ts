@@ -598,8 +598,10 @@ export interface SubagentDispatchInput {
    *  reference; the payload is loaded by the subagent's read-only canvas
    *  tool, never serialized into the turn (ADR 0008). */
   sourceBranchNodeId: string;
-  /** Opaque payload reference; the subagent loads it through canvas tools. */
-  payloadRef?: unknown;
+  /** The branch's compiled payload, sent out of band with the dispatch and
+   *  read by the subagent's canvas tool. It is never put into the dispatch
+   *  turn and never stored on the run record (ADR 0008). */
+  payload?: string;
   /** The turn the person sent. It anchors the Agent card and makes a retry a
    *  visibly new dispatch. */
   dispatchTurnId?: string;

@@ -83,9 +83,10 @@ function classifyError(error) {
  *   runner: `{ available?: boolean, run(ctx) }` or a function.
  * @param {object|Function|null} [options.fallback] - the host-fork runner with
  *   the same shape; it gets its own runtime key.
- * @param {(ref: unknown) => Promise<string>} [options.resolvePayload] - the
- *   read-only canvas tool's data source. The branch payload is resolved here,
- *   never carried by the dispatch turn.
+ * @param {(ctx: object) => Promise<string|null>} [options.resolvePayload] -
+ *   the read-only canvas tool's data source. It receives the run and the
+ *   branch id; by default the tool returns the payload sent with the dispatch.
+ *   The payload is never carried by the dispatch turn.
  * @param {() => number} [options.clock]
  * @param {number} [options.timeoutMs]
  * @param {Function} [options.setTimer]
@@ -227,7 +228,7 @@ export function createSubagentDriver({
     return next
   }
 
-  function start(runId, record, runner, mode) {
+  function start(runId, record, runner, mode, payload) {
     const timeout = setTimer(() => {
       try {
         runner.cancel?.({ runId, reason: 'timeout' })
@@ -237,6 +238,20 @@ export function createSubagentDriver({
     timers.set(runId, timeout)
     // `unref` so a pending run never keeps the host process alive on its own.
     timeout?.unref?.()
+
+    // The adapter reads the branch through this function, like a tool call:
+    // the injected resolver wins (a host store or an external source), and the
+    // payload sent with the dispatch is the default. The payload is never on
+    // the dispatch turn or the persisted record (ADR 0008).
+    const payloadOf = resolvePayload
+      ? async () => resolvePayload({
+        runId,
+        sessionId: record.parentSessionId,
+        sourceBranchNodeId: record.sourceBranchNodeId,
+        dispatchTurnId: record.dispatchTurnId,
+        payload,
+      })
+      : async () => payload ?? null
 
     Promise.resolve()
       .then(() => runner.run({
@@ -255,7 +270,8 @@ export function createSubagentDriver({
           canvasBranchTool: CANVAS_BRANCH_TOOL,
           allowAgentTool: false,
         },
-        resolvePayload,
+        payload,
+        resolvePayload: payloadOf,
       }))
       .then((answer) => {
         const status = settleStatus(answer?.status, answer?.result)
@@ -323,6 +339,9 @@ export function createSubagentDriver({
     const useNative = Boolean(nativeRunner?.available)
     const runner = useNative ? nativeRunner : fallbackRunner
     const runId = newId()
+    // The branch payload is a dispatch argument, not a run fact: keep it off
+    // the persisted record so every snapshot read stays small.
+    const { payload = null, ...turnInput } = input
     const record = {
       runId,
       parentSessionId: sessionId,
@@ -338,7 +357,7 @@ export function createSubagentDriver({
       sidechainPath: null,
       error: null,
       mode: useNative ? 'native' : 'fallback',
-      input,
+      input: turnInput,
     }
     runs.set(runId, record)
     active.set(sessionId, runId)
@@ -366,7 +385,7 @@ export function createSubagentDriver({
     }
     void persist(record)
     notify(sessionId)
-    start(runId, record, runner, useNative ? 'native' : 'fallback')
+    start(runId, record, runner, useNative ? 'native' : 'fallback', payload)
     return { runId, mode: useNative ? 'native' : 'fallback' }
   }
 
@@ -405,6 +424,17 @@ export function createSubagentDriver({
     return finish(runId, 'cancelled', { error: 'cancelled by the user' })
   }
 
+  /** The dispatch turn was cancelled (or released): settle the run it started.
+   *  A turn with no active run is not an error — the turn may have finished
+   *  before the cancel arrived. */
+  function cancelRunForTurn(sessionId, turnId) {
+    if (typeof turnId !== 'string' || turnId === '') return null
+    const record = runsOf(sessionId).find(
+      (candidate) => candidate.dispatchTurnId === turnId && isActiveSubagentStatus(candidate.status),
+    )
+    return record ? cancelSubagent(sessionId, record.runId) : null
+  }
+
   /** Host restart: every active run becomes `interrupted`. The dispatch turn
    *  is the record's anchor; a retry is a new turn. */
   async function reconcile() {
@@ -441,6 +471,7 @@ export function createSubagentDriver({
     markApproval,
     clearApproval,
     cancelSubagent,
+    cancelRunForTurn,
     reconcile,
     /** Read by the projection: the session's runs, oldest first. */
     runsOf,

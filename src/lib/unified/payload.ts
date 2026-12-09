@@ -403,10 +403,14 @@ export function compileTurnPayload(
   const header = blocks.length > 0 ? TURN_PAYLOAD_HEADER : undefined;
   const contextBlocks = header ? [header, ...blocks] : blocks;
   // Blocks are separated by a blank line; the marker introduces the question
-  // on the next line, so the question stays the last line verbatim.
+  // on the next line, so the question stays the last line verbatim. A caller
+  // compiling context alone (a subagent's branch) passes no question and gets
+  // no empty marker.
   const payload = blocks.length === 0
     ? question
-    : [...contextBlocks, `[Question]\n${question}`].join('\n\n');
+    : question === ''
+      ? contextBlocks.join('\n\n')
+      : [...contextBlocks, `[Question]\n${question}`].join('\n\n');
 
   const hits = sensitiveHits(sources);
   return {
